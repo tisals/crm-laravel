@@ -10,6 +10,7 @@ use App\Empresas\Infrastructure\Mcp\McpEmpresaClientRestFake;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use App\Empresas\Providers\EmpresasServiceProvider;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\ConfigDefaults;
 use Tests\TestCase;
 
 /**
@@ -72,39 +73,8 @@ class EmpresasServiceProviderTest extends TestCase
     public function empresas_config_declares_the_documented_defaults(): void
     {
         // The DEFAULTS (what the module falls back to when the env is absent)
-        // must not depend on the developer's .env — so the env is cleared and
-        // the config file is evaluated again.
-        $vars = [
-            'EMPRESAS_MCP_URL',
-            'EMPRESAS_MCP_TIMEOUT',
-            'EMPRESAS_MCP_TTL',
-            'EMPRESAS_MCP_MAX_RETRIES',
-            'EMPRESAS_MCP_HABEAS_DATA_MODE',
-            'EMPRESAS_MCP_SOCRATA_APP_TOKEN',
-            'EMIT_EMPRESAS_ENRIQUECIMIENTO',
-        ];
-
-        $backup = [];
-
-        foreach ($vars as $var) {
-            $backup[$var] = $_ENV[$var] ?? $_SERVER[$var] ?? getenv($var);
-            putenv($var);
-            unset($_ENV[$var], $_SERVER[$var]);
-        }
-
-        try {
-            $defaults = require config_path('empresas.php');
-        } finally {
-            foreach ($backup as $var => $value) {
-                if ($value === false || $value === null) {
-                    continue;
-                }
-
-                putenv("{$var}={$value}");
-                $_ENV[$var] = $value;
-                $_SERVER[$var] = $value;
-            }
-        }
+        // must not depend on the developer's .env.
+        $defaults = ConfigDefaults::of('empresas.php');
 
         $this->assertSame('http://localhost:8000', $defaults['mcp_url']);
         $this->assertSame(10, $defaults['mcp_timeout']);
