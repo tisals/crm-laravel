@@ -13,6 +13,7 @@ scraping.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Iterable, Mapping, Optional
 
 import httpx
@@ -21,6 +22,11 @@ import httpx
 DEFAULT_BASE_URL = "https://www.datos.gov.co/resource/jdru-qe2j.json"
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_LIMIT = 5
+
+#: The dataset is published by the Cámara de Comercio de Pereira (Risaralda).
+#: Socrata's own field names differ from the CRM's: the tax id is
+#: ``identificacion`` and the city is ``mun_comercial``.
+CAMARA_COMERCIO = os.getenv("SOCRATA_CAMARA_COMERCIO", "Cámara de Comercio de Pereira")
 
 
 class SocrataRateLimitError(RuntimeError):
@@ -87,16 +93,17 @@ async def socrata_query_by_name(
         client = httpx.AsyncClient(timeout=timeout_s)
 
     try:
-        response = await client.post(
-            base_url,
-            params=params,
-            headers=headers,
-        )
+        # Socrata answers POST requests on a dataset endpoint with
+        # "authentication_required" (it demands an X-App-Token), while the
+        # public GET works without one — so the query goes out as a GET with
+        # the filters in the query string.
+        response = await client.get(base_url, params=params, headers=headers)
     except httpx.HTTPError:
         # Network/transport failures (timeout, connection reset, DNS).
         return []
-    if owns_client:
-        await client.aclose()
+    finally:
+        if owns_client:
+            await client.aclose()
 
     if response.status_code == 429:
         raise SocrataRateLimitError(
@@ -115,7 +122,13 @@ async def socrata_query_by_name(
     if not isinstance(payload, list):
         return []
 
-    return [record for record in payload if isinstance(record, dict)]
+    # Stamp the provenance the CRM expects on every candidate: the chamber the
+    # record comes from and the source itself.
+    return [
+        {**record, "camara_comercio": CAMARA_COMERCIO, "fuente": "socrata"}
+        for record in payload
+        if isinstance(record, dict)
+    ]
 
 
 def json_invalid(response: httpx.Response) -> type[ValueError]:

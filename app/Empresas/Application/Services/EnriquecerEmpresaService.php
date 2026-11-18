@@ -10,6 +10,7 @@ use App\Empresas\Domain\Events\EmpresaEnriquecida as EmpresaEnriquecidaEvent;
 use App\Empresas\Domain\Events\EmpresaEnriquecimientoNecesitaSeleccion;
 use App\Empresas\Domain\Ports\EnriquecimientoRepository;
 use App\Empresas\Domain\Ports\McpEmpresaClient;
+use App\Empresas\Domain\Services\CiiuSectorResolver;
 use App\Empresas\Infrastructure\Decreto\Decreto768Lookup;
 use App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
@@ -62,10 +63,17 @@ class EnriquecerEmpresaService
     /**
      * Execute the enrichment pipeline for one entity.
      *
+     * @param  string|null  $razonSocialONit  Resolve the company by name/tax id
+     *                                          instead of by domain (skips the
+     *                                          candidate-discovery step).
      * @return ServiceResult ALWAYS non-null — callers branch on `status`.
      */
-    public function execute(int $entidadId, string $dominio, bool $forceFresh = false): ServiceResult
-    {
+    public function execute(
+        int $entidadId,
+        string $dominio,
+        bool $forceFresh = false,
+        ?string $razonSocialONit = null,
+    ): ServiceResult {
         // 1. Kill-switch
         if (! (bool) config('empresas.enable_emission', true)) {
             return new ServiceResult(ServiceResultStatus::SkippedKillSwitch);
@@ -108,7 +116,7 @@ class EnriquecerEmpresaService
         // wait up to 5s for the leader to populate the cache.
         try {
             $result = Cache::lock($lockKey, 10)->block(5, function () use (
-                $entidadId, $dominio, $cacheKey, $inflightKey, $forceFresh
+                $entidadId, $dominio, $cacheKey, $inflightKey, $forceFresh, $razonSocialONit
             ) {
                 // 3a. Re-check the cache under the lock (another worker
                 // may have populated it while we waited for the lock).
@@ -132,7 +140,7 @@ class EnriquecerEmpresaService
                 Cache::add($inflightKey, true, 30);
 
                 try {
-                    return $this->runFreshLookup($entidadId, $dominio, $cacheKey);
+                    return $this->runFreshLookup($entidadId, $dominio, $cacheKey, $razonSocialONit);
                 } finally {
                     Cache::forget($inflightKey);
                 }
@@ -151,10 +159,106 @@ class EnriquecerEmpresaService
     }
 
     /**
-     * Run the MCP + Habeas + Decreto + persist pipeline (cache miss path).
+     * Resolve one homonymia candidate and persist the enrichment.
+     *
+     * Used by `POST /api/v1/entidad/{id}/enriquecer/seleccionar` when the
+     * first lookup found more than one company for the domain: the user
+     * picks one and the pipeline finishes for that candidate.
+     *
+     * @return ServiceResult ALWAYS non-null — callers branch on `status`.
      */
-    private function runFreshLookup(int $entidadId, string $dominio, string $cacheKey): ServiceResult
+    public function seleccionarCandidato(int $entidadId, string $razonSocial, string $nit): ServiceResult
     {
+        $query = trim($razonSocial) !== '' ? trim($razonSocial) : trim($nit);
+
+        if ($query === '') {
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        try {
+            $raw = $this->mcp->consultarEnriquecida($query);
+        } catch (Throwable $e) {
+            $this->logger->error('empresa_enrichment.mcp_failure', [
+                'stage' => 'consultarEnriquecida',
+                'entidad_id' => $entidadId,
+                'error' => $e->getMessage(),
+            ]);
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        try {
+            $enriched = $this->hydrateFromMcp((array) $raw);
+        } catch (Throwable $e) {
+            $this->logger->error('empresa_enrichment.payload_decode_failed', [
+                'entidad_id' => $entidadId,
+                'error' => $e->getMessage(),
+            ]);
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        $tipoPersona = $this->detectTipoPersona($entidadId);
+        $filtered = $this->habeasFilter->apply($enriched, $tipoPersona, null, $entidadId);
+
+        if ($filtered === null) {
+            $this->logger->info('empresa_enrichment.habeas_excluded', [
+                'entidad_id' => $entidadId,
+                'modo' => config('empresas.habeas_data_mode', 'mask'),
+            ]);
+            return new ServiceResult(ServiceResultStatus::SkippedHabeas);
+        }
+
+        $enriched = $filtered;
+
+        $decreto = Decreto768Lookup::lookup($enriched->ciiu_codigo, $enriched->ciiu_descripcion);
+        $enriched = $this->applyOverrides($enriched, $decreto);
+
+        $this->repository->upsert($entidadId, $enriched);
+
+        $event = new EmpresaEnriquecidaEvent(
+            $entidadId,
+            $enriched->fuente_origen,
+            $enriched->enriquecido_at,
+            $enriched->enriquecimiento_hash,
+        );
+        Event::dispatch($event);
+
+        $this->logDecision('selection', $enriched->fuente_origen, 1, 'selection', $entidadId, $event->event_id);
+
+        return new ServiceResult(ServiceResultStatus::Enriched, $enriched, $event->event_id);
+    }
+
+    /**
+     * Run the MCP + Habeas + Decreto + persist pipeline (cache miss path).
+     *
+     * @param  string|null  $razonSocialONit  When given, the company is
+     *                                          resolved directly (MCP
+     *                                          second-step) and the
+     *                                          candidate-discovery step is
+     *                                          skipped.
+     */
+    private function runFreshLookup(
+        int $entidadId,
+        string $dominio,
+        string $cacheKey,
+        ?string $razonSocialONit = null,
+    ): ServiceResult {
+        if ($razonSocialONit !== null && trim($razonSocialONit) !== '') {
+            // Direct resolution — the caller already knows the company.
+            try {
+                $enrichedRaw = $this->mcp->consultarEnriquecida(trim($razonSocialONit));
+            } catch (Throwable $e) {
+                $this->logger->error('empresa_enrichment.mcp_failure', [
+                    'stage' => 'consultarEnriquecida',
+                    'entidad_id' => $entidadId,
+                    'dominio' => $dominio,
+                    'error' => $e->getMessage(),
+                ]);
+                return new ServiceResult(ServiceResultStatus::Failed);
+            }
+
+            return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $enrichedRaw);
+        }
+
         // 4. MCP first-step
         try {
             $candidatosRaw = $this->mcp->buscarPorDominio($dominio);
@@ -244,8 +348,23 @@ class EnriquecerEmpresaService
             return new ServiceResult(ServiceResultStatus::Failed);
         }
 
+        return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $enrichedRaw);
+    }
+
+    /**
+     * Habeas filter + Decreto override + persist + emit (shared tail of the
+     * lookup pipeline).
+     *
+     * @param  array<string, mixed>  $enrichedRaw
+     */
+    private function finalizeLookup(
+        int $entidadId,
+        string $dominio,
+        string $cacheKey,
+        array $enrichedRaw,
+    ): ServiceResult {
         try {
-            $enriched = EmpresaEnriquecida::fromArray((array) $enrichedRaw);
+            $enriched = $this->hydrateFromMcp($enrichedRaw);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.payload_decode_failed', [
                 'entidad_id' => $entidadId,
@@ -269,14 +388,14 @@ class EnriquecerEmpresaService
         }
         $enriched = $filtered;
 
-        // 7. Decreto lookup — overrides the MCP class_riesgo + sector
-        // when the matrix has an exact match for the 4-digit CIIU.
-        // Falls back to inference when matrix is populated but no
-        // exact match exists.
-        $decreto = Decreto768Lookup::lookup($enriched->ciiu_codigo);
-        if ($decreto !== null) {
-            $enriched = $this->applyDecretoOverride($enriched, $decreto);
-        }
+        // 7. Decreto lookup — overrides the MCP class_riesgo when the matrix
+        // resolves the CIIU. The description of the activity is required for
+        // the CIIU codes that carry more than one risk class (129 of the 493
+        // codes in the Decreto table); without a confident match the lookup
+        // returns null and the MCP value stands. The economic sector is
+        // derived from the CIIU itself (DANE section/division).
+        $decreto = Decreto768Lookup::lookup($enriched->ciiu_codigo, $enriched->ciiu_descripcion);
+        $enriched = $this->applyOverrides($enriched, $decreto);
 
         // 8. Persist + cache + emit
         $this->repository->upsert($entidadId, $enriched);
@@ -335,23 +454,52 @@ class EnriquecerEmpresaService
         return 'Juridica';
     }
 
-    private function applyDecretoOverride(EmpresaEnriquecida $data, array $decreto): EmpresaEnriquecida
+    /**
+     * Apply the normative overrides on top of the MCP payload:
+     *   - the risk class comes from the Decreto 768/2022 matrix when it
+     *     resolves the CIIU (the MCP value is the fallback);
+     *   - the economic sector is derived from the CIIU itself (DANE section
+     *     letter / division), because the Decreto table carries no sector
+     *     column.
+     *
+     * @param  array<string, mixed>|null  $decreto
+     */
+    private function applyOverrides(EmpresaEnriquecida $data, ?array $decreto): EmpresaEnriquecida
     {
-        // The Decreto matrix is authoritative for clase_riesgo + sector;
-        // the MCP-provided values are fallback only when the matrix has no row.
+        $sector = CiiuSectorResolver::resolve($data->ciiu_codigo);
+
         return new EmpresaEnriquecida(
             razon_social: $data->razon_social,
             nit: $data->nit,
             numero_empleados: $data->numero_empleados,
             ciiu_codigo: $data->ciiu_codigo,
             ciiu_descripcion: $data->ciiu_descripcion,
-            clase_riesgo_num: (int) ($decreto['clase_riesgo_ul_num'] ?? $data->clase_riesgo_num),
+            clase_riesgo_num: $decreto['clase_riesgo_ul_num'] ?? $data->clase_riesgo_num,
             clase_riesgo_desc: (string) ($decreto['clase_riesgo_ul_desc'] ?? $data->clase_riesgo_desc),
-            sector_economico: (string) ($decreto['sector_economico'] ?? $data->sector_economico),
+            sector_economico: $sector
+                ?? (string) ($decreto['sector_economico'] ?? $data->sector_economico),
             fuente_origen: $data->fuente_origen,
             enriquecido_at: $data->enriquecido_at,
             enriquecimiento_hash: $data->enriquecimiento_hash,
         );
+    }
+
+    /**
+     * Hydrate the raw MCP payload into the domain entity.
+     *
+     * The MCP server does not stamp `enriquecido_at` / `enriquecimiento_hash`
+     * — those are Laravel-side facts (when the enrichment happened and the
+     * hash of the payload), so they are stamped here.
+     */
+    private function hydrateFromMcp(array $payload): EmpresaEnriquecida
+    {
+        $payload['enriquecido_at'] = $payload['enriquecido_at'] ?? now()->toIso8601String();
+        $payload['enriquecimiento_hash'] = $payload['enriquecimiento_hash'] ?? hash(
+            'sha256',
+            (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+        );
+
+        return EmpresaEnriquecida::fromArray($payload);
     }
 
     private function payloadForCache(EmpresaEnriquecida $data): array

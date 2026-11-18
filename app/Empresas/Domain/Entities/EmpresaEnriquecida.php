@@ -28,7 +28,7 @@ final class EmpresaEnriquecida
         public readonly int $numero_empleados,
         public readonly string $ciiu_codigo,
         public readonly string $ciiu_descripcion,
-        public readonly int $clase_riesgo_num,
+        public readonly ?int $clase_riesgo_num,
         public readonly string $clase_riesgo_desc,
         public readonly string $sector_economico,
         public readonly string $fuente_origen,
@@ -59,9 +59,11 @@ final class EmpresaEnriquecida
         $enriquecido_at = trim((string) ($data['enriquecido_at'] ?? ''));
         $enriquecimiento_hash = trim((string) ($data['enriquecimiento_hash'] ?? ''));
         $numero_empleados = (int) ($data['numero_empleados'] ?? 0);
-        $clase_riesgo_num = (int) ($data['clase_riesgo_num'] ?? 0);
+        $clase_riesgo_num = array_key_exists('clase_riesgo_num', $data) && $data['clase_riesgo_num'] !== null
+            ? (int) $data['clase_riesgo_num']
+            : null;
 
-        if (!in_array($fuente_origen, self::VALID_FUENTES, true)) {
+        if ($fuente_origen === '' || !in_array($fuente_origen, self::VALID_FUENTES, true)) {
             throw new \InvalidArgumentException(sprintf(
                 'fuente_origen must be one of [%s]; got "%s".',
                 implode(', ', self::VALID_FUENTES),
@@ -69,7 +71,11 @@ final class EmpresaEnriquecida
             ));
         }
 
-        if (!in_array($clase_riesgo_num, self::VALID_CLASES, true)) {
+        // The risk class is nullable: the Decreto 768/2022 assigns a class to
+        // an ACTIVITY, so an activity the table does not list has no class —
+        // the rest of the payload (NIT, employees, CIIU, sector) is still
+        // valid and must not be dropped.
+        if ($clase_riesgo_num !== null && !in_array($clase_riesgo_num, self::VALID_CLASES, true)) {
             throw new \InvalidArgumentException(sprintf(
                 'clase_riesgo_num must be one of [%s]; got %d.',
                 implode(', ', self::VALID_CLASES),

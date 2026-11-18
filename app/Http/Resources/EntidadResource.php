@@ -25,6 +25,9 @@ class EntidadResource extends JsonResource
             'rut' => $this->rut,
             'logo' => $this->logo,
             'estado' => $this->estado,
+            // PR5 of `complementar-entidad`: 'pending' | 'enriched' |
+            // 'needs_selection' | 'failed' | 'skipped'.
+            'enrichment_status' => $this->enrichment_status,
             'created_by' => $this->created_by,
             'updated_by' => $this->updated_by,
             'created_at' => $this->created_at,

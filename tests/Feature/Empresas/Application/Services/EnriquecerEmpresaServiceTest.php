@@ -253,14 +253,6 @@ class EnriquecerEmpresaServiceTest extends TestCase
     public function decreto_lookup_runs_and_persists_class_riesgo(): void
     {
         config()->set('empresas.enable_emission', true);
-        config()->set('decreto_768.entries', [
-            '6202' => [
-                'clase_riesgo_ul_num' => 3,
-                'clase_riesgo_ul_desc' => 'Medio',
-                'sector_economico' => 'Servicios',
-                'fuente' => 'decreto_768/2022',
-            ],
-        ]);
 
         $this->fakeClient->setCandidatos('acmein.com', [
             [
@@ -275,10 +267,11 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'razon_social' => 'ACME',
             'nit' => '900',
             'numero_empleados' => 5,
+            // CIIU 6202 (software) carries class I in the Decreto table.
             'ciiu_codigo' => '6202',
             'ciiu_descripcion' => 'X',
-            'clase_riesgo_num' => 1, // overridden by Decreto if exact match
-            'clase_riesgo_desc' => 'Tercero',
+            'clase_riesgo_num' => 3, // overridden by Decreto
+            'clase_riesgo_desc' => 'MCP',
             'sector_economico' => 'Servicios',
             'fuente_origen' => 'socrata',
             'enriquecido_at' => '2026-10-03T12:00:00Z',
@@ -293,8 +286,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
         $this->assertNotNull($row);
         // Decreto overrode the MCP class_riesgo value:
-        $this->assertSame(3, (int) $row->clase_riesgo_ul_num);
-        $this->assertSame('Medio', $row->clase_riesgo_ul_desc);
+        $this->assertSame(1, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('I', $row->clase_riesgo_ul_desc);
     }
 
     // ── PR4: cache stampede + inflight flag ───────────────────────────────
@@ -527,20 +520,12 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame('900123456-7', $row->nit);
     }
 
-    // ── PR4: Decree inference fallback when no exact match ───────────────
+    // ── PR6: the Decreto matrix overrides the MCP class ────────────────────
 
     #[Test]
-    public function decreto_inference_fallback_applies_when_no_exact_match(): void
+    public function decreto_matrix_overrides_the_mcp_risk_class(): void
     {
         config()->set('empresas.enable_emission', true);
-        config()->set('decreto_768.entries', [
-            '9999' => [
-                'clase_riesgo_ul_num' => 3,
-                'clase_riesgo_ul_desc' => 'Primario',
-                'sector_economico' => 'Primario',
-                'fuente' => 'decreto_768/2022',
-            ],
-        ]);
 
         $this->fakeClient->setCandidatos('acmein.com', [
             [
@@ -555,8 +540,48 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'razon_social' => 'ACME',
             'nit' => '900',
             'numero_empleados' => 0,
-            // CIIU 8500 starts with 8 → inference → Terciario / I (1).
-            'ciiu_codigo' => '8500',
+            // CIIU 0111 (cultivo de cereales) carries class II in the
+            // Decreto 768/2022 table — the matrix wins over the MCP value.
+            'ciiu_codigo' => '0111',
+            'ciiu_descripcion' => 'Cultivo de cereales (excepto arroz)',
+            'clase_riesgo_num' => 5,
+            'clase_riesgo_desc' => 'MCP',
+            'sector_economico' => 'MCP',
+            'fuente_origen' => 'socrata',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $this->assertNotNull($row);
+        $this->assertSame(2, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('II', $row->clase_riesgo_ul_desc);
+    }
+
+    #[Test]
+    public function mcp_risk_class_stands_when_the_decreto_matrix_does_not_know_the_ciiu(): void
+    {
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'socrata',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME', [
+            'razon_social' => 'ACME',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            // CIIU 1234 is not in the Decreto table → no class, no inference.
+            'ciiu_codigo' => '1234',
             'ciiu_descripcion' => 'X',
             'clase_riesgo_num' => 5,
             'clase_riesgo_desc' => 'MCP',
@@ -572,9 +597,9 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
         $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
         $this->assertNotNull($row);
-        // Inference rule for first digit '8' → Terciario / ARL class 1.
-        $this->assertSame(1, (int) $row->clase_riesgo_ul_num);
-        $this->assertSame('Terciario', $row->clase_riesgo_ul_desc);
+        // The Decreto does not list that CIIU: the MCP value stands untouched.
+        $this->assertSame(5, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('MCP', $row->clase_riesgo_ul_desc);
     }
 
     // ── PR4: homonimia persists candidates_json via repository ───────────

@@ -12,6 +12,7 @@ use App\Http\Controllers\API\CuentaController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\DetalleOportunidadController;
 use App\Http\Controllers\API\DetalleServicioController;
+use App\Empresas\Http\Controllers\EmpresasEnrichmentController;
 use App\Http\Controllers\API\EntidadController;
 use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
@@ -182,6 +183,16 @@ Route::prefix('v1')->group(function () {
             Route::get('/entidad/{id}', [EntidadController::class, 'show'])->name('entidad.show');
             Route::put('/entidad/{id}', [EntidadController::class, 'update'])->name('entidad.update');
             Route::delete('/entidad/{id}', [EntidadController::class, 'destroy'])->name('entidad.destroy');
+        });
+
+        // Enriquecimiento de entidades (complemento de datos de prospectos)
+        Route::middleware('rbac')->group(function () {
+            Route::post('/entidad/{id}/enriquecer', [EmpresasEnrichmentController::class, 'enriquecer'])
+                ->name('entidad.enriquecer');
+            Route::get('/entidad/{id}/enriquecimiento/candidatos', [EmpresasEnrichmentController::class, 'candidatos'])
+                ->name('entidad.enriquecimiento.candidatos');
+            Route::post('/entidad/{id}/enriquecer/seleccionar', [EmpresasEnrichmentController::class, 'seleccionar'])
+                ->name('entidad.enriquecer.seleccionar');
         });
 
         // Contacto (Moved to Modules/CRM)

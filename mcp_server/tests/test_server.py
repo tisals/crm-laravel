@@ -89,7 +89,7 @@ async def test_buscar_por_dominio_returns_candidates(
         {"razon_social": "TECNOINNSOFT SAS", "nit": "900123456-7"},
         {"razon_social": "TECNOINNSOFT ANDINA", "nit": "800111222-3"},
     ]
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=socrata_fixture))
 
@@ -102,7 +102,10 @@ async def test_buscar_por_dominio_returns_candidates(
     first = result[0]
     assert first["razon_social"] == "TECNOINNSOFT SAS"
     assert first["nit"] == "900123456-7"
-    assert first["fuente"] == "socrata"
+    # The candidate shape matches EmpresaCandidato on the Laravel side.
+    assert first["camara_comercio"] == "Cámara de Comercio de Pereira"
+    assert first["ciudad"] == ""
+    assert first["fuente_origen"] == "socrata"
 
 
 @pytest.mark.asyncio
@@ -110,7 +113,7 @@ async def test_buscar_por_dominio_returns_empty_on_no_match(
     server_module, mock_transport
 ) -> None:
     """Empty Socrata result + empty RUES result MUST return ``[]``."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
     mock_transport.post("https://www.rues.org.co/").mock(
@@ -131,7 +134,7 @@ async def test_buscar_por_dominio_falls_back_to_rues_on_socrata_5xx(
     server_module, mock_transport
 ) -> None:
     """Socrata 5xx MUST trigger the RUES fallback."""
-    socrata_route = mock_transport.post(
+    socrata_route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(503, text="Service Unavailable"))
 
@@ -158,14 +161,14 @@ async def test_buscar_por_dominio_falls_back_to_rues_on_socrata_5xx(
     assert rues_route.called
     assert isinstance(result, list)
     assert len(result) >= 1
-    assert result[0]["fuente"] == "rues"
+    assert result[0]["fuente_origen"] == "rues"
 
 
 @pytest.mark.asyncio
 async def test_consultar_empresa_returns_enriched_with_decreto_lookup(
     server_module, mock_transport
 ) -> None:
-    """``consultar_empresa`` MUST combine Socrata + Decreto inference."""
+    """``consultar_empresa`` MUST combine Socrata + the Decreto 768/2022 table."""
     socrata_full = [
         {
             "razon_social": "TECNOINNSOFT SAS",
@@ -175,7 +178,7 @@ async def test_consultar_empresa_returns_enriched_with_decreto_lookup(
             "municipio": "Bogota",
         }
     ]
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=socrata_full))
 
@@ -186,11 +189,13 @@ async def test_consultar_empresa_returns_enriched_with_decreto_lookup(
     assert result is not None
     assert result["nit"] == "900123456-7"
     assert result["ciiu_codigo"] == "6202"
-    # Decreto inference for "6202" → first digit 6 → Terciario/I per PR2
-    # empty matrix (no exact match) → inference rule.
-    assert "clase_riesgo_arl_num" in result
-    assert "sector_economico" in result
-    assert result["fuente"] == "socrata"
+    assert result["numero_empleados"] == 42
+    # The Decreto table assigns class I to CIIU 6202 (software).
+    assert result["clase_riesgo_num"] == 1
+    assert result["clase_riesgo_desc"] == "I"
+    # The sector comes from the CIIU itself (DANE division 62 → Terciario).
+    assert result["sector_economico"] == "Terciario"
+    assert result["fuente_origen"] == "socrata"
 
 
 @pytest.mark.asyncio
@@ -198,7 +203,7 @@ async def test_consultar_empresa_handles_5xx_from_socrata(
     server_module, mock_transport
 ) -> None:
     """Socrata 5xx MUST be handled gracefully (return None or empty)."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(503, text="Service Unavailable"))
     mock_transport.post("https://www.rues.org.co/").mock(
@@ -220,7 +225,7 @@ async def test_consultar_empresa_falls_back_to_rues_when_socrata_empty(
     server_module, mock_transport
 ) -> None:
     """Empty Socrata → RUES scrape → enriched result from RUES."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
     rues_html = (
@@ -244,5 +249,5 @@ async def test_consultar_empresa_falls_back_to_rues_when_socrata_empty(
     # record with fuente='rues'. If it returns None / empty (because
     # RUES partial data cannot populate Decreto fields), that's also OK.
     if result:
-        assert result.get("fuente") == "rues"
+        assert result.get("fuente_origen") == "rues"
         assert result["nit"] == "900-rues-2"
