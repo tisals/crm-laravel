@@ -19,9 +19,10 @@ trait DispatchesEnrichment
     /**
      * Queue the enrichment job for an entity that carries a domain.
      *
-     * The job is dispatched with `afterCommit()` so a caller that wraps the
-     * use case in a transaction never lets the worker read a row that is not
-     * committed yet.
+     * The job is dispatched right after the write, which is already
+     * committed (the repository's create/update are single INSERT/UPDATE
+     * statements outside an explicit transaction). The job carries the domain
+     * in its constructor, so it does not depend on reading the row back.
      */
     protected function dispatchEnrichment(mixed $entidad): void
     {
@@ -32,7 +33,7 @@ trait DispatchesEnrichment
                 return;
             }
 
-            EnriquecerEmpresaJob::dispatch((int) $entidad->id, $dominio)->afterCommit();
+            EnriquecerEmpresaJob::dispatch((int) $entidad->id, $dominio);
         } catch (Throwable $e) {
             // The enrichment is a side effect — it must not fail the write.
             Log::warning('Enrichment dispatch falló (no crítico)', [

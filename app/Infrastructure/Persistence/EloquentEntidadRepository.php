@@ -32,7 +32,9 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
         return $model->newQuery()
             ->withCount(['contactos', 'oportunidades'])
-            ->with(['usuarios', 'ciudad']);
+            // `enrichment_status` (PR5) reads the annex row: eager-load it so
+            // the resource does not fire one query per entity.
+            ->with(['usuarios', 'ciudad', 'enriquecimiento']);
     }
 
     protected function mapModelToEntity(Model $model): mixed

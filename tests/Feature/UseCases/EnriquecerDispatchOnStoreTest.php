@@ -4,7 +4,7 @@ namespace Tests\Feature\UseCases;
 
 use App\Application\UseCases\Entidad\StoreEntidadUseCase;
 use App\Empresas\Infrastructure\Jobs\EnriquecerEmpresaJob;
-use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -12,14 +12,10 @@ use Tests\TestCase;
 /**
  * PR5 of `complementar-entidad` — the enrichment hook fires when an entity
  * is created with a domain.
- *
- * `DatabaseTruncation` (not `RefreshDatabase`): the job is dispatched with
- * `afterCommit()`, and `RefreshDatabase` wraps every test in a transaction
- * that is never committed — the dispatch would never happen.
  */
 class EnriquecerDispatchOnStoreTest extends TestCase
 {
-    use DatabaseTruncation;
+    use RefreshDatabase;
 
     private function data(?string $dominio): array
     {

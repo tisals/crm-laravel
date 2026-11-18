@@ -7,9 +7,14 @@ use App\Traits\DispatchesEnrichment;
 
 /**
  * PR5 of `complementar-entidad` — the enrichment hook fires after the
- * entity's domain CHANGES. An update that touches anything else (name,
- * phone, logo…) does not re-run the lookup: the complement data of an
- * unchanged domain is already there.
+ * entity's domain is written.
+ *
+ * The trigger is the payload: when the update carries a domain, the entity's
+ * complement data is stale and gets refreshed. Reading the PREVIOUS domain
+ * to compare would go through the repository's read connection, which does
+ * not see the row while the write is still inside a transaction — so the
+ * comparison is not worth a cross-connection read. Writing the same domain
+ * again is harmless: the enrichment is cached per domain.
  */
 class UpdateEntidadUseCase
 {
@@ -21,13 +26,11 @@ class UpdateEntidadUseCase
 
     public function execute(int $id, array $data): mixed
     {
-        $previousDominio = $this->dominioOf($this->repository->findById($id));
-
         $entidad = $this->repository->update($id, $data);
 
-        $currentDominio = $this->dominioOf($entidad);
+        $dominio = trim((string) ($data['dominio'] ?? ''));
 
-        if ($currentDominio !== null && $currentDominio !== $previousDominio) {
+        if ($dominio !== '') {
             $this->dispatchEnrichment($entidad);
         }
 
