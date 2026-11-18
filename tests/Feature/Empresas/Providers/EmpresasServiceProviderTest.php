@@ -59,11 +59,58 @@ class EmpresasServiceProviderTest extends TestCase
     #[Test]
     public function empresas_config_is_merged_from_default_path(): void
     {
+        // The runtime config must expose every key the module reads.
         $this->assertNotNull(config('empresas.mcp_url'));
-        $this->assertSame(86400, config('empresas.cache_ttl'));
-        $this->assertSame('mask', config('empresas.habeas_data_mode'));
+        $this->assertGreaterThan(0, config('empresas.cache_ttl'));
+        $this->assertContains(config('empresas.habeas_data_mode'), ['mask', 'exclude', 'raw']);
         $this->assertTrue(config('empresas.enable_emission'));
-        $this->assertSame(10, config('empresas.mcp_timeout'));
-        $this->assertSame(3, config('empresas.mcp_max_retries'));
+        $this->assertGreaterThan(0, config('empresas.mcp_timeout'));
+        $this->assertGreaterThan(0, config('empresas.mcp_max_retries'));
+    }
+
+    #[Test]
+    public function empresas_config_declares_the_documented_defaults(): void
+    {
+        // The DEFAULTS (what the module falls back to when the env is absent)
+        // must not depend on the developer's .env — so the env is cleared and
+        // the config file is evaluated again.
+        $vars = [
+            'EMPRESAS_MCP_URL',
+            'EMPRESAS_MCP_TIMEOUT',
+            'EMPRESAS_MCP_TTL',
+            'EMPRESAS_MCP_MAX_RETRIES',
+            'EMPRESAS_MCP_HABEAS_DATA_MODE',
+            'EMPRESAS_MCP_SOCRATA_APP_TOKEN',
+            'EMIT_EMPRESAS_ENRIQUECIMIENTO',
+        ];
+
+        $backup = [];
+
+        foreach ($vars as $var) {
+            $backup[$var] = $_ENV[$var] ?? $_SERVER[$var] ?? getenv($var);
+            putenv($var);
+            unset($_ENV[$var], $_SERVER[$var]);
+        }
+
+        try {
+            $defaults = require config_path('empresas.php');
+        } finally {
+            foreach ($backup as $var => $value) {
+                if ($value === false || $value === null) {
+                    continue;
+                }
+
+                putenv("{$var}={$value}");
+                $_ENV[$var] = $value;
+                $_SERVER[$var] = $value;
+            }
+        }
+
+        $this->assertSame('http://localhost:8000', $defaults['mcp_url']);
+        $this->assertSame(10, $defaults['mcp_timeout']);
+        $this->assertSame(86400, $defaults['cache_ttl']);
+        $this->assertSame(3, $defaults['mcp_max_retries']);
+        $this->assertSame('mask', $defaults['habeas_data_mode']);
+        $this->assertTrue($defaults['enable_emission']);
     }
 }
