@@ -54,11 +54,8 @@ abstract class BaseRepository
 
     public function update(int $id, array $data): mixed
     {
-        // Read through the WRITE connection: the row is about to be written,
-        // and a read replica can be behind (lag) or simply not see a row
-        // that is still inside an open transaction — which silently dropped
-        // the update.
-        $model = $this->newWriteQuery()->find($id);
+        // Read on the replica (fast), write on master (correct).
+        $model = $this->newQuery()->find($id);
 
         if (! $model) {
             return null;

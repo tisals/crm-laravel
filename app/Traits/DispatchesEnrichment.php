@@ -33,11 +33,31 @@ trait DispatchesEnrichment
                 return;
             }
 
-            EnriquecerEmpresaJob::dispatch((int) $entidad->id, $dominio);
+            $this->dispatchEnrichmentFor((int) $entidad->id, $dominio);
         } catch (Throwable $e) {
             // The enrichment is a side effect — it must not fail the write.
             Log::warning('Enrichment dispatch falló (no crítico)', [
                 'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Queue the enrichment job for an entity id + domain.
+     *
+     * Used by the update path, where the trigger is the payload: reading the
+     * entity back would go through the read connection, which does not see
+     * the row while the write is still inside a transaction.
+     */
+    protected function dispatchEnrichmentFor(int $entidadId, string $dominio): void
+    {
+        try {
+            EnriquecerEmpresaJob::dispatch($entidadId, $dominio);
+        } catch (Throwable $e) {
+            // The enrichment is a side effect — it must not fail the write.
+            Log::warning('Enrichment dispatch falló (no crítico)', [
+                'error' => $e->getMessage(),
+                'entidad_id' => $entidadId,
             ]);
         }
     }

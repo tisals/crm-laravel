@@ -31,7 +31,11 @@ class UpdateEntidadUseCase
         $dominio = trim((string) ($data['dominio'] ?? ''));
 
         if ($dominio !== '') {
-            $this->dispatchEnrichment($entidad);
+            // The id and the domain come from the request, not from the
+            // entity read-back: the read connection is a different session
+            // and does not see the row while the write is still inside a
+            // transaction.
+            $this->dispatchEnrichmentFor($id, $dominio);
         }
 
         return $entidad;
