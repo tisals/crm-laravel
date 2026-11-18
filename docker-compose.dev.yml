@@ -44,6 +44,9 @@ services:
       - ./routes:/var/www/html/routes
       - ./storage:/var/www/html/storage
       - ./tests:/var/www/html/tests
+      # The phpunit.xml lives in the repo but was baked into the image, so the
+      # container ran a stale copy (different env vars, no memory limit).
+      - ./phpunit.xml:/var/www/html/phpunit.xml
       - ./.env:/var/www/html/.env
       - ./vendor:/var/www/html/vendor
       - ./Modules:/var/www/html/Modules
