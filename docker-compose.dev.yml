@@ -61,6 +61,38 @@ services:
       - dev
       - sailus-shared
 
+  # Queue worker for the 'webhooks' queue — the enrichment job
+  # (EnriquecerEmpresaJob) runs here. Without it the job stays in the
+  # `jobs` table until someone runs `queue:work` by hand.
+  crm-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: minerva-worker
+    command: php artisan queue:work --queue=webhooks,default --sleep=3 --tries=3 --timeout=120 --verbose
+    environment:
+      - APP_ENV=local
+      - APP_DEBUG=true
+      - DB_CONNECTION=mysql
+      - DB_HOST=mariadb
+      - DB_PORT=3306
+      - DB_DATABASE=minerva
+      - DB_USERNAME=root
+      - DB_PASSWORD=sailus_root_dev
+    volumes:
+      - ./app:/var/www/html/app
+      - ./config:/var/www/html/config
+      - ./database:/var/www/html/database
+      - ./resources:/var/www/html/resources
+      - ./bootstrap:/var/www/html/bootstrap
+      - ./storage:/var/www/html/storage
+      - ./.env:/var/www/html/.env
+      - ./vendor:/var/www/html/vendor
+      - ./Modules:/var/www/html/Modules
+    networks:
+      - dev
+      - sailus-shared
+
   dashboard:
     build:
       context: ../dashboard-crm
