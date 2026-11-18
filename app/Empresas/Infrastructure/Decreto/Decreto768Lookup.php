@@ -2,112 +2,229 @@
 
 namespace App\Empresas\Infrastructure\Decreto;
 
+use Illuminate\Support\Str;
+
 /**
- * PR1 of `complementar-entidad` — decreto_768-risk-matrix D1.
+ * Decreto 768/2022 lookup — CIIU → risk class.
  *
- * Stateless lookup over the Decreto 768/2022 CIIU → ARL risk class +
- * economic sector matrix. The matrix lives in `config/decreto_768.php`
- * (Laravel) and is mirrored at `mcp_server/resources/decreto_768.json`
- * (Python); CI enforces identical SHA256 of the two.
+ * Reads the canonical matrix derived from `database/csv/decreto_768.csv`
+ * (the official "Anexo técnico" table of Decreto 768 de 2022) through
+ * {@see Decreto768Matrix}, which exposes two structures:
+ *   - `entries`:      4-digit CIIU → risk class (single class for all its
+ *                     activities).
+ *   - `alternativas`: 4-digit CIIU → the normative rows for the codes that
+ *                     carry MORE THAN ONE risk class.
  *
  * Contract:
- *   - Input: any CIIU string (4-digit or 7-digit, with optional spaces).
- *   - Normalisation: digits 2-5 of a 7-digit code, or the 4-digit code as-is.
- *   - On exact match: returns the matrix entry unchanged.
- *   - On miss: applies the inference rule by the FIRST digit of the 4-digit
- *     code (see `inferByFirstDigit()`).
- *   - When the matrix has NO entries (PR1 placeholder), returns null even
- *     for the inference branch — there is no data to fall back to.
+ *   - Input may be a 4-digit CIIU ("6202"), the 7-digit code printed by the
+ *     Decreto ("1620201" = risk digit + CIIU + subactivity), or the Socrata
+ *     form ("S6202 ** Comercio al por mayor de ...").
+ *   - A CIIU with a single class resolves directly.
+ *   - A CIIU with several classes is resolved by the description of the
+ *     activity, as the Decreto's Anexo técnico (literal B.3) prescribes.
+ *   - An unknown CIIU, a missing description or an unconvincing match return
+ *     null. NOTHING is inferred: the risk class belongs to the ACTIVITY, so
+ *     the first-digit inference that used to live here (0|1 → III,
+ *     2|3|4 → IV, else → I) contradicted the official table and is gone.
  *
  * @see https://www.mintrabajo.gov.co/documents/20147/0/Decreto+768+del+16+de+mayo+de+2022.pdf
  */
 class Decreto768Lookup
 {
     /**
-     * Resolve a Decreto 768/2022 risk entry for the given CIIU code.
-     *
-     * @return array{clase_riesgo_ul_num:int, clase_riesgo_ul_desc:string, sector_economico:string, fuente:string}|null
+     * Similarity threshold under which a description match is rejected.
      */
-    public static function lookup(string $ciiu): ?array
+    public const MATCH_THRESHOLD = 0.8;
+
+    /**
+     * Resolve the Decreto 768/2022 risk entry for the given CIIU.
+     *
+     * @param  string       $ciiu        CIIU code in any accepted shape.
+     * @param  string|null  $descripcion Description of the economic activity;
+     *                                    required to disambiguate the CIIU
+     *                                    codes that carry several classes.
+     * @return array{clase_riesgo_ul_num:int, clase_riesgo_ul_desc:string, fuente:string, codigo_adicional?:string, descripcion?:string}|null
+     */
+    public static function lookup(string $ciiu, ?string $descripcion = null): ?array
     {
-        $normalized = self::normalizeToFourDigits($ciiu);
+        $parsed = self::parse($ciiu);
 
-        if ($normalized === null) {
+        if ($parsed === null) {
             return null;
         }
 
-        $entries = (array) config('decreto_768.entries', []);
+        $code = $parsed['ciiu'];
+        $entries = Decreto768Matrix::entries();
 
-        if (array_key_exists($normalized, $entries)) {
-            return $entries[$normalized];
+        if (isset($entries[$code])) {
+            return $entries[$code];
         }
 
-        // Inference fallback only kicks in once the matrix has data; an empty
-        // matrix means PR1 (no Decreto rows seeded yet) → return null.
-        if (empty($entries)) {
+        $alternativas = Decreto768Matrix::alternatives();
+        $candidates = $alternativas[$code] ?? null;
+
+        if (!is_array($candidates) || $candidates === []) {
             return null;
         }
 
-        return self::inferByFirstDigit($normalized);
+        $text = ($descripcion !== null && trim($descripcion) !== '')
+            ? trim($descripcion)
+            : $parsed['descripcion'];
+
+        if ($text === null || $text === '') {
+            // Ambiguous CIIU with no description to disambiguate it.
+            return null;
+        }
+
+        $match = self::bestMatch($text, $candidates);
+
+        if ($match === null) {
+            return null;
+        }
+
+        return [
+            'clase_riesgo_ul_num' => (int) $match['clase_riesgo_ul_num'],
+            'clase_riesgo_ul_desc' => (string) $match['clase_riesgo_ul_desc'],
+            'fuente' => (string) ($match['fuente'] ?? 'decreto_768/2022'),
+            'codigo_adicional' => (string) ($match['codigo_adicional'] ?? ''),
+            'descripcion' => (string) ($match['descripcion'] ?? ''),
+        ];
     }
 
     /**
-     * Normalise a CIIU string to its 4-digit core.
+     * Split a CIIU input into its 4-digit code and the description it may carry.
      *
-     * Strips non-digits, then:
-     *   - if exactly 7 digits, returns digits 2-5 (the "class" code),
-     *   - if exactly 4 digits, returns it as-is,
-     *   - otherwise returns null (unrecognised shape).
+     * @return array{ciiu:string, descripcion:string|null}|null
      */
-    private static function normalizeToFourDigits(string $ciiu): ?string
+    private static function parse(string $ciiu): ?array
     {
-        $digits = preg_replace('/\D+/', '', $ciiu) ?? '';
+        $raw = trim($ciiu);
 
-        if (strlen($digits) === 4) {
-            return $digits;
+        if ($raw === '') {
+            return null;
         }
 
+        $descripcion = null;
+
+        if (str_contains($raw, '**')) {
+            $descripcion = trim(explode('**', $raw, 2)[1]);
+            $descripcion = $descripcion === '' ? null : $descripcion;
+        }
+
+        // Socrata form: section letter + 4-digit code ("S6202 ** ...").
+        if (preg_match('/^\s*([A-Za-z])\s*[-.]?\s*(\d{4})\b/', $raw, $matches) === 1) {
+            return ['ciiu' => $matches[2], 'descripcion' => $descripcion];
+        }
+
+        $digits = preg_replace('/\D+/', '', $raw) ?? '';
+
+        // The Decreto prints the risk class first and the CIIU in 2..5.
         if (strlen($digits) === 7) {
-            // CIIU 7-digit format: AABBBBB. Digits 2-5 (BBBB) carry the class.
-            return substr($digits, 1, 4);
+            return ['ciiu' => substr($digits, 1, 4), 'descripcion' => $descripcion];
+        }
+
+        if (strlen($digits) === 4) {
+            return ['ciiu' => $digits, 'descripcion' => $descripcion];
         }
 
         return null;
     }
 
     /**
-     * Inference rule per Decreto 768/2022 §3.3 (paraphrased):
-     *   - first digit 0|1 → Primario  / ARL class III (3)
-     *   - first digit 2|3|4 → Secundario / ARL class IV (4)
-     *   - else           → Terciario / ARL class I   (1)
+     * Score how well a candidate description matches the given description.
+     *
+     * 1.0  exact match after normalisation
+     * 0.9  one text contains the other (the RUT description is usually a
+     *      prefix of the Decreto's "descripción de actividad económica
+     *      final"). Both texts must carry at least three tokens, otherwise a
+     *      one-word description would match any text containing that word.
+     * else token overlap (Jaccard), which penalises a short description
+     *      against a long one.
      */
-    private static function inferByFirstDigit(string $normalizedFourDigits): array
+    private static function similarity(string $candidate, string $target): float
     {
-        $first = $normalizedFourDigits[0] ?? '9';
+        $left = self::normalizeText($candidate);
+        $right = self::normalizeText($target);
 
-        if (in_array($first, ['0', '1'], true)) {
-            return [
-                'clase_riesgo_ul_num' => 3,
-                'clase_riesgo_ul_desc' => 'Primario',
-                'sector_economico' => 'Primario',
-                'fuente' => 'decreto_768/2022/inference',
-            ];
+        if ($left === '' || $right === '') {
+            return 0.0;
         }
 
-        if (in_array($first, ['2', '3', '4'], true)) {
-            return [
-                'clase_riesgo_ul_num' => 4,
-                'clase_riesgo_ul_desc' => 'Secundario',
-                'sector_economico' => 'Secundario',
-                'fuente' => 'decreto_768/2022/inference',
-            ];
+        if ($left === $right) {
+            return 1.0;
         }
 
-        return [
-            'clase_riesgo_ul_num' => 1,
-            'clase_riesgo_ul_desc' => 'Terciario',
-            'sector_economico' => 'Terciario',
-            'fuente' => 'decreto_768/2022/inference',
-        ];
+        $leftTokens = explode(' ', $left);
+        $rightTokens = explode(' ', $right);
+
+        if (count($leftTokens) >= 3 && count($rightTokens) >= 3) {
+            if (str_contains($left, $right) || str_contains($right, $left)) {
+                return 0.9;
+            }
+        }
+
+        $union = array_unique(array_merge($leftTokens, $rightTokens));
+
+        if ($union === []) {
+            return 0.0;
+        }
+
+        return count(array_intersect($leftTokens, $rightTokens)) / count($union);
+    }
+
+    /**
+     * Pick the candidate that best matches the description.
+     *
+     * Ties between candidates with DIFFERENT risk classes resolve to null:
+     * the Decreto does not allow guessing the class of an activity.
+     *
+     * @param  array<int, array<string, mixed>>  $candidates
+     * @return array<string, mixed>|null
+     */
+    private static function bestMatch(string $descripcion, array $candidates): ?array
+    {
+        $bestScore = 0.0;
+        $best = [];
+
+        foreach ($candidates as $candidate) {
+            if (!is_array($candidate)) {
+                continue;
+            }
+
+            $score = self::similarity((string) ($candidate['descripcion'] ?? ''), $descripcion);
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $best = [$candidate];
+            } elseif ($score === $bestScore && $score > 0.0) {
+                $best[] = $candidate;
+            }
+        }
+
+        if ($best === [] || $bestScore < self::MATCH_THRESHOLD) {
+            return null;
+        }
+
+        $classes = array_unique(array_map(
+            static fn (array $row): int => (int) ($row['clase_riesgo_ul_num'] ?? 0),
+            $best
+        ));
+
+        if (count($classes) > 1) {
+            return null;
+        }
+
+        return $best[0];
+    }
+
+    /**
+     * Lowercase, strip accents and punctuation, collapse whitespace.
+     */
+    private static function normalizeText(string $text): string
+    {
+        $ascii = Str::ascii($text);
+        $cleaned = preg_replace('/[^a-z0-9]+/u', ' ', strtolower($ascii)) ?? '';
+
+        return trim(preg_replace('/\s+/', ' ', $cleaned) ?? '');
     }
 }
