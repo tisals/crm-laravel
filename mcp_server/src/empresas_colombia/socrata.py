@@ -20,7 +20,7 @@ import httpx
 
 
 DEFAULT_BASE_URL = "https://www.datos.gov.co/resource/jdru-qe2j.json"
-DEFAULT_TIMEOUT_S = 10.0
+DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_LIMIT = 5
 
 #: The dataset is published by the Cámara de Comercio de Pereira (Risaralda).

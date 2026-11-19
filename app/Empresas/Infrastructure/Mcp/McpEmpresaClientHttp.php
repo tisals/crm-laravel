@@ -45,17 +45,18 @@ class McpEmpresaClientHttp implements McpEmpresaClient
     ) {}
 
     /**
-     * First-step MCP call: look up homonymia candidates by domain.
+     * First-step MCP call: look up homonymia candidates.
      *
-     * Returns the raw JSON array the FastMCP server emits; the
-     * application layer is responsible for hydrating each element via
-     * `EmpresaCandidato::fromArray()`.
-     *
+     * @param  string       $dominio  The entity's domain (fallback term).
+     * @param  string|null  $nombre   The entity's legal name (preferred term).
      * @return array<int, array<string, mixed>>
      */
-    public function buscarPorDominio(string $dominio): array
+    public function buscarPorDominio(string $dominio, ?string $nombre = null): array
     {
-        $response = $this->post('/tools/buscar_por_dominio', ['dominio' => $dominio]);
+        $response = $this->post('/tools/buscar_por_dominio', [
+            'dominio' => $dominio,
+            'nombre' => (string) $nombre,
+        ]);
 
         $decoded = $response->json();
 

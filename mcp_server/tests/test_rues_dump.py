@@ -1,0 +1,109 @@
+"""Tests for the national registry client (Confecamaras / RUES)."""
+from __future__ import annotations
+
+import httpx
+import pytest
+from urllib.parse import unquote_plus
+
+from empresas_colombia import rues_dump
+
+
+@pytest.fixture()
+def mock_transport():
+    return httpx.MockTransport(lambda request: httpx.Response(200, json=[]))
+
+
+def _row(**overrides):
+    row = {
+        "razon_social": "ALTYCOMBPO S.A.S",
+        "nit": "901222067",
+        "digito_verificacion": "4",
+        "camara_comercio": "BARRANQUILLA",
+        "matricula": "857999",
+        "cod_ciiu_act_econ_pri": "8220",
+        "cod_ciiu_act_econ_sec": "0",
+        "estado_matricula": "ACTIVA",
+        "tipo_sociedad": "SOCIEDAD COMERCIAL",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_normalize_drops_spaces_and_punctuation() -> None:
+    assert rues_dump.normalize("ALTYCOM BPO S.A.S") == "ALTYCOMBPOSAS"
+    assert rues_dump.normalize("altycom-bpo") == "ALTYCOMBPO"
+
+
+def test_name_clause_matches_ignoring_spaces_and_dots() -> None:
+    clause = rues_dump.name_clause("ALTYCOM BPO S.A.S")
+    assert "replace(replace(upper(razon_social),' ',''),'.','')" in clause
+    assert "LIKE '%ALTYCOMBPOSAS%'" in clause
+
+
+def test_nit_clause_uses_the_first_nine_digits() -> None:
+    assert "LIKE '901222067%'" in rues_dump.nit_clause("901222067-4")
+    assert "LIKE '901222067%'" in rues_dump.nit_clause("9012220674")
+
+
+def test_nit_clause_rejects_a_short_id() -> None:
+    with pytest.raises(ValueError):
+        rues_dump.nit_clause("123")
+
+
+async def test_search_returns_mapped_records(mock_transport) -> None:
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(200, json=[_row()])
+
+    transport = httpx.MockTransport(handler)
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        records = await rues_dump.search(nombre="ALTYCOM BPO S.A.S", client=client)
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["razon_social"] == "ALTYCOMBPO S.A.S"
+    # The CRM stores the tax id without the check digit (9 digits).
+    assert record["nit"] == "901222067"
+    assert record["nit_digito_verificacion"] == "9012220674"
+    assert record["camara_comercio"] == "BARRANQUILLA"
+    assert record["ciiu_codigo"] == "8220"
+    assert record["fuente"] == "rues"
+
+    url = unquote_plus(captured["url"])
+    assert "estado_matricula='ACTIVA'" in url
+    # The lookup starts with the indexed prefix query (two words first).
+    assert "LIKE 'ALTYCOM BPO%'" in url
+
+
+async def test_search_filters_cancelled_registrations(mock_transport) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[_row(estado_matricula="MATRÍCULA CANCELADA POR TRASLADO")],
+        )
+
+    transport = httpx.MockTransport(handler)
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        records = await rues_dump.search(nombre="ALTYCOM", client=client, only_active=False)
+
+    assert len(records) == 1
+    assert "CANCELADA" in records[0]["estado_matricula"]
+
+
+async def test_search_returns_empty_without_a_term(mock_transport) -> None:
+    async with httpx.AsyncClient(transport=mock_transport) as client:
+        assert await rues_dump.search(client=client) == []
+
+
+async def test_search_degrades_on_transport_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom")
+
+    transport = httpx.MockTransport(handler)
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await rues_dump.search(nombre="X", client=client) == []

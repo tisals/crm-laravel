@@ -232,4 +232,57 @@ def lookup(ciiu: str, descripcion: str | None = None) -> Optional[dict[str, Any]
     }
 
 
-__all__ = ["lookup", "reload_matrix", "normalize_ciiu", "MATCH_THRESHOLD"]
+def lookup_many(
+    ciius: "list[str] | tuple[str, ...]",
+    descripciones: "dict[str, str] | None" = None,
+) -> Optional[dict[str, Any]]:
+    """Look up the risk class of a company that has SEVERAL activities.
+
+    A company can register up to four economic activities (primary,
+    secondary, third and fourth). The Decreto 768/2022 classifies each
+    ACTIVITY, and the level that applies to the employer is the HIGHEST
+    risk among the registered ones: the risk classes run I (minimo) to
+    V (maximo), so the highest number is the highest risk.
+
+    Activities the Decreto does not classify (unknown CIIU, or a CIIU that
+    carries several classes and cannot be told apart without the description
+    of the specific activity) are simply skipped — they never lower the
+    result.
+
+    Args:
+        ciius: The CIIU codes of the company's activities.
+        descripciones: Optional map of CIIU code -> description of the
+            activity, used to disambiguate the CIIU codes that carry more
+            than one class.
+
+    Returns:
+        The winning entry (same shape as :func:`lookup`) plus the CIIU it
+        came from; ``None`` when no activity could be classified.
+    """
+    best: Optional[dict[str, Any]] = None
+    best_class = 0
+
+    for raw in ciius or ():
+        code = normalize_ciiu(str(raw or ""))
+        if code is None:
+            continue
+
+        description = (descripciones or {}).get(code)
+        entry = lookup(code, description)
+
+        if entry is None:
+            continue
+
+        value = entry.get("clase_riesgo_ul_num")
+        if not isinstance(value, int):
+            continue
+
+        if value > best_class:
+            best_class = value
+            best = dict(entry)
+            best["ciiu"] = code
+
+    return best
+
+
+__all__ = ["lookup", "lookup_many", "reload_matrix", "normalize_ciiu", "MATCH_THRESHOLD"]

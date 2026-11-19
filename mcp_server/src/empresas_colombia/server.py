@@ -38,7 +38,7 @@ from fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from empresas_colombia import ciiu_sector, decreto_768, rues_scraper, socrata
+from empresas_colombia import ciiu_sector, decreto_768, rues_dump, rues_scraper, socrata
 
 
 SOCRATA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN") or None
@@ -165,6 +165,127 @@ def _split_ciiu(raw: str) -> tuple[str, Optional[str]]:
     return code, description
 
 
+def _looks_like_nit(value: str) -> bool:
+    """Whether the value is a tax id (9+ digits) rather than a name."""
+    digits = "".join(ch for ch in (value or "") if ch.isdigit())
+    return len(digits) >= 9 and len(digits) >= len(value.strip()) * 0.8
+
+
+#: Where each source publishes the codes of the registered activities.
+CIIU_CODIGO_KEYS = ("ciiu_codigo", "ciiu_secundario", "ciiu_tercero", "ciiu_cuarto")
+CIIU_DESCRIPCION_KEYS = ("ciiu_1", "ciiu_2", "ciiu_3", "ciiu_4")
+
+
+def _collect_ciius(record: dict[str, Any], primary: str = "") -> list[str]:
+    """Every economic activity the company has registered, primary first.
+
+    A company can register up to FOUR activities: the primary one and up to
+    three secondary ones. The national registry publishes their codes
+    (``cod_ciiu_act_econ_pri`` / ``_sec`` / ``ciiu3`` / ``ciiu4``); the
+    regional dataset publishes them as ``ciiu_1`` .. ``ciiu_4`` together with
+    the description of the activity.
+    """
+    codes: list[str] = []
+
+    def add(value: Any) -> None:
+        code = str(value or "").strip()
+
+        if code in ("", "0") or not code.isdigit() or len(code) != 4:
+            return
+
+        if code not in codes:
+            codes.append(code)
+
+    add(primary)
+
+    for key in CIIU_CODIGO_KEYS:
+        add(record.get(key))
+
+    for key in CIIU_DESCRIPCION_KEYS:
+        raw = record.get(key)
+
+        if not raw:
+            continue
+
+        code, _description = _split_ciiu(str(raw))
+        add(code)
+
+    for code in record.get("ciius") or []:
+        add(code)
+
+    return codes
+
+
+def _merge_candidates(
+    national: list[dict[str, Any]], regional: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Merge the two sources into the CRM candidate shape.
+
+    The regional dataset (Chamber of Commerce of Pereira) carries the number
+    of employees and the CIIU description; the national registry carries the
+    legal name, the tax id, the chamber and the CIIU code.
+    """
+    by_name = {
+        rues_dump.normalize(str(row.get("razon_social") or "")): row for row in regional
+    }
+
+    merged: list[dict[str, Any]] = []
+
+    for candidate in national:
+        record = {
+            "razon_social": str(candidate.get("razon_social") or "").strip(),
+            "nit": str(candidate.get("nit") or "").strip(),
+            "camara_comercio": str(candidate.get("camara_comercio") or "").strip(),
+            "ciudad": "",
+            "ciiu_codigo": str(candidate.get("ciiu_codigo") or "").strip(),
+            "fuente_origen": str(candidate.get("fuente") or "rues").strip(),
+        }
+
+        record["ciiu_codigos"] = _collect_ciius(candidate, record["ciiu_codigo"])
+
+        extra = by_name.get(rues_dump.normalize(record["razon_social"]))
+
+        if extra is not None:
+            personal = extra.get("personal")
+
+            record["numero_empleados"] = int(personal) if str(personal or "").isdigit() else None
+
+            _, ciiu_description = _split_ciiu(str(extra.get("ciiu_1") or ""))
+
+            if ciiu_description:
+                record["ciiu_descripcion"] = ciiu_description
+
+            record["ciiu_fuente"] = "socrata"
+
+        merged.append(record)
+
+    if merged:
+        return merged
+
+    # The national registry had nothing: the regional dataset answers alone.
+    fallback: list[dict[str, Any]] = []
+
+    for row in regional:
+        ciiu_code, ciiu_description = _split_ciiu(str(row.get("ciiu_1") or ""))
+        personal = row.get("personal")
+
+        fallback.append(
+            {
+                "razon_social": str(row.get("razon_social") or "").strip(),
+                "nit": str(row.get("nit") or row.get("identificacion") or "").strip(),
+                "camara_comercio": str(row.get("camara_comercio") or "").strip(),
+                "ciudad": str(row.get("mun_comercial") or "").strip(),
+                "ciiu_codigo": ciiu_code,
+                "ciiu_codigos": _collect_ciius(row, ciiu_code),
+                "ciiu_descripcion": ciiu_description or "",
+                "numero_empleados": int(personal) if str(personal or "").isdigit() else None,
+                "fuente_origen": "socrata",
+            }
+        )
+
+    return fallback
+
+
 # ---------------------------------------------------------------------------
 # REST adapter (for the Laravel client)
 # ---------------------------------------------------------------------------
@@ -227,43 +348,32 @@ def decreto_768_matrix() -> str:
 
 
 @mcp.tool
-async def buscar_por_dominio(dominio: str) -> list[dict[str, Any]]:
-    """Search for candidate companies by their public domain name.
+async def buscar_por_dominio(dominio: str, nombre: str = "") -> list[dict[str, Any]]:
+    """Search for candidate companies by domain (or by legal name).
 
-    Primary path is Socrata ``jdru-qe2j`` (case-insensitive LIKE on the
-    derived razon_social segment). On Socrata 5xx, falls back to RUES
-    HTML scraping.
+    The primary source is the NATIONAL registry (Confecamaras / RUES), which
+    covers the whole country; the secondary source is the Socrata dataset of
+    the Chamber of Commerce of Pereira, which adds the number of employees.
 
     Args:
-        dominio: Public domain string (e.g. ``tecnoinnsoft.com``).
+        dominio: Public domain (e.g. ``tecnoinnsoft.com``). Its label is used
+            as the search term when no name is given.
+        nombre: Legal name of the company (preferred: the registry spells the
+            name as the chamber wrote it, so the CRM's name matches better).
 
     Returns:
-        A list of up to 5 candidate dicts ``{razon_social, nit, municipio, fuente}``.
-        Empty list when nothing matches.
+        A list of up to 5 candidate dicts ``{razon_social, nit,
+        camara_comercio, ciiu_codigo, numero_empleados, fuente}``.
     """
-    hint = _split_dominio(dominio)
-    if not hint:
+    term = (nombre or "").strip() or _split_dominio(dominio)
+
+    if not term:
         return []
 
-    # Socrata primary.
-    try:
-        records = await socrata.socrata_query_by_name(
-            razon_social=hint,
-            limit=MAX_CANDIDATES,
-            app_token=SOCRATA_APP_TOKEN,
-            base_url=SOCRATA_BASE_URL,
-        )
-        if records:
-            return _filter_candidates(records)
-    except socrata.SocrataRateLimitError:
-        # Rate-limited — try RUES as a recovery path.
-        pass
+    national = await rues_dump.search(nombre=term, limit=MAX_CANDIDATES)
+    regional = await socrata.socrata_query_by_name(term, limit=MAX_CANDIDATES)
 
-    # RUES fallback.
-    rues_records = await rues_scraper.rues_scrape(
-        keyword=hint, limit=MAX_CANDIDATES, base_url=RUES_BASE_URL
-    )
-    return _filter_candidates(rues_records)
+    return _merge_candidates(national, regional)
 
 
 @mcp.tool
@@ -273,40 +383,71 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
     Returns the Socrata first-match enriched with the Decreto 768/2022 risk
     class (resolved from the CIIU code and the description of the activity;
     ``None`` when the Decreto does not assign a class to that activity).
-    On Socrata 5xx, falls back to RUES; on no matches anywhere, returns
-    ``None``.
+    The primary source is the national registry (Confecamaras); the regional
+    Socrata dataset is used when the registry has no match.
+    On no matches anywhere, returns ``None``.
     """
     query = (razon_social_o_nit or "").strip()
     if not query:
         return None
 
     record: Optional[dict[str, Any]] = None
-    fuente = "socrata"
+    fuente = "rues"
 
-    try:
-        records = await socrata.socrata_query_by_name(
-            razon_social=query,
-            limit=1,
-            app_token=SOCRATA_APP_TOKEN,
-            base_url=SOCRATA_BASE_URL,
-        )
+    # The national registry answers by tax id (exact) or by legal name.
+    if _looks_like_nit(query):
+        found = await rues_dump.search(nit=query, limit=1)
+    else:
+        found = await rues_dump.search(nombre=query, limit=1)
+
+    if found:
+        record = found[0]
+
+        # The regional dataset adds the number of employees and the CIIU
+        # description (the registry only carries the code).
+        try:
+            regional = await socrata.socrata_query_by_name(
+                razon_social=record.get("razon_social") or query,
+                limit=1,
+                app_token=SOCRATA_APP_TOKEN,
+                base_url=SOCRATA_BASE_URL,
+            )
+        except socrata.SocrataRateLimitError:
+            regional = []
+
+        if regional:
+            extra = regional[0]
+            personal = extra.get("personal")
+
+            if personal is not None:
+                record["personal"] = int(personal) if str(personal).isdigit() else None
+
+            _, ciiu_description = _split_ciiu(str(extra.get("ciiu_1") or ""))
+
+            if ciiu_description:
+                record["ciiu_1"] = f"{extra.get('ciiu_1')}"
+    else:
+        # Regional dataset (it carries the number of employees).
+        try:
+            records = await socrata.socrata_query_by_name(
+                razon_social=query,
+                limit=1,
+                app_token=SOCRATA_APP_TOKEN,
+                base_url=SOCRATA_BASE_URL,
+            )
+        except socrata.SocrataRateLimitError:
+            records = []
+
         if records:
             record = records[0]
-    except socrata.SocrataRateLimitError:
-        record = None
-
-    if record is None:
-        # RUES fallback (search by NIT if it looks numeric, else by query).
-        rues_records = await rues_scraper.rues_scrape(
-            keyword=query, limit=1, base_url=RUES_BASE_URL
-        )
-        if rues_records:
-            record = rues_records[0]
-            fuente = "rues"
+            fuente = "socrata"
 
     if record is None:
         return None
 
+    # The company may have up to FOUR registered activities. The national
+    # registry publishes their codes; the regional dataset publishes the
+    # description of the main one.
     ciiu_raw = (
         record.get("ciiu_1")
         or record.get("ciiu_codigo")
@@ -314,13 +455,27 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
         or ""
     )
     ciiu_codigo, ciiu_descripcion = _split_ciiu(str(ciiu_raw))
-    decreto = decreto_768.lookup(ciiu_codigo, ciiu_descripcion) or {}
 
-    cantidad_empleados = record.get("personal") or record.get("cantidad_empleados")
+    if not ciiu_codigo:
+        ciiu_codigo = str(record.get("ciiu_codigo") or "").strip()
+
+    ciiu_codigos = _collect_ciius(record, ciiu_codigo)
+    descripciones = {ciiu_codigo: ciiu_descripcion} if ciiu_codigo else {}
+
+    # The class that applies to the employer is the HIGHEST risk among its
+    # registered activities (the Decreto classifies each activity).
+    decreto = decreto_768.lookup_many(ciiu_codigos, descripciones) or {}
+
+    cantidad_empleados = record.get("personal") or record.get("numero_empleados")
+
+    if str(cantidad_empleados or "").isdigit():
+        cantidad_empleados = int(cantidad_empleados)
+    else:
+        cantidad_empleados = None
 
     # The payload matches `EmpresaEnriquecida::fromArray()` on the Laravel
     # side (razon_social, nit, numero_empleados, ciiu_codigo,
-    # ciiu_descripcion, clase_riesgo_num, clase_riesgo_desc,
+    # ciiu_codigos, ciiu_descripcion, clase_riesgo_num, clase_riesgo_desc,
     # sector_economico, fuente_origen). `enriquecido_at` and
     # `enriquecimiento_hash` are stamped Laravel-side.
     return {
@@ -328,10 +483,12 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
         "nit": str(record.get("nit") or record.get("identificacion") or "").strip(),
         "numero_empleados": cantidad_empleados,
         "ciiu_codigo": ciiu_codigo,
+        "ciiu_codigos": ciiu_codigos,
         "ciiu_descripcion": ciiu_descripcion or "",
         "clase_riesgo_num": decreto.get("clase_riesgo_ul_num"),
         "clase_riesgo_desc": decreto.get("clase_riesgo_ul_desc"),
-        "sector_economico": ciiu_sector.resolve(str(ciiu_raw)),
+        # The economic sector follows the MAIN activity (the primary CIIU).
+        "sector_economico": ciiu_sector.resolve(ciiu_codigo or str(ciiu_raw)),
         "fuente_origen": fuente,
     }
 

@@ -1,0 +1,392 @@
+"""National company registry client (Confecamaras / RUES).
+
+The Socrata dataset ``c82u-588k`` ("Personas Naturales, Personas Juridicas y
+Entidades Sin Animo de Lucro", published by Confecamaras, Bogota D.C.) is the
+national registry: ~9.4 million registrations with the company's legal name,
+its tax id, its chamber of commerce and its CIIU codes.
+
+It is the source with actual coverage for the CRM's directory (the other
+Socrata dataset used so far, ``jdru-qe2j``, is the Chamber of Commerce of
+Pereira and only covers Risaralda).
+
+Matching notes:
+
+* The registry stores the name as the chamber wrote it ("ALTYCOMBPO S.A.S"),
+  while the CRM usually has it spelled out ("ALTYCOM BPO S.A.S"). The SoQL
+  query therefore compares the name with spaces and dots removed.
+* The tax id is stored without the check digit (``nit`` + ``digito_verificacion``
+  make the full number), so a CRM tax id is matched by its first nine digits.
+* Only ``ACTIVA`` registrations are of interest; the dump also holds cancelled
+  and inactive ones.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any, Optional
+
+import httpx
+
+
+DEFAULT_BASE_URL = "https://www.datos.gov.co/resource/c82u-588k.json"
+DEFAULT_TIMEOUT_S = 90.0
+DEFAULT_LIMIT = 5
+
+#: Only these registrations are worth enriching.
+ACTIVE_STATE = "ACTIVA"
+
+#: The registry occasionally hangs for more than a minute on a query that
+#: usually answers in a second. One attempt is capped so the retry still
+#: fits in the caller's budget (the Laravel side waits 120s).
+ATTEMPT_TIMEOUT_S = 45.0
+
+#: How many times a failed attempt is repeated.
+MAX_ATTEMPTS = 2
+
+#: Pause between attempts.
+RETRY_BACKOFF_S = 2.0
+
+#: How many rows the coarse prefix query pulls. The prefix narrows the
+#: search space cheaply; the similarity decides which one is the company.
+PREFIX_LIMIT = 50
+
+#: Minimum similarity for a candidate to be a plausible match. Below it the
+#: candidate is noise from the prefix (companies that merely start with the
+#: same word) and must not reach the homonymia branch.
+MATCH_THRESHOLD = 0.6
+
+
+def normalize(text: str) -> str:
+    """Uppercase and drop every non-alphanumeric character."""
+    return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+
+
+def name_clause(term: str) -> str:
+    """SoQL clause matching the company name ignoring spaces and dots.
+
+    This is the SLOW way: ``replace()`` over 9.4 million rows takes ~10s.
+    Prefer the prefix clause (see :func:`prefix_clause`), which is indexed.
+    """
+    normalized = normalize(term)
+
+    if not normalized:
+        raise ValueError("the search term is empty")
+
+    return (
+        "replace(replace(upper(razon_social),' ',''),'.','') "
+        f"LIKE '%{normalized}%'"
+    )
+
+
+def prefix_clause(prefix: str) -> str:
+    """SoQL clause matching a name PREFIX — the indexed (fast) variant.
+
+    The column is compared with ``upper()``, so the pattern MUST be
+    uppercase too: ``upper(razon_social) LIKE 'ALTYCOM%'``.
+    """
+    cleaned = re.sub(r"[^A-Za-z0-9 ]", " ", (prefix or "")).strip().upper()
+
+    if not cleaned:
+        raise ValueError("the search prefix is empty")
+
+    return f"upper(razon_social) LIKE '{cleaned}%'"
+
+
+def prefixes(nombre: str) -> list[str]:
+    """Name prefixes worth trying, longest first.
+
+    The registry keeps the name as the chamber wrote it, which is usually
+    the CRM's name verbatim ("IPS OCUPACIONAL SANTA CLARA S.A.S."), so the
+    two-word prefix is the most selective one. It sometimes drops the
+    spaces ("ALTYCOMBPO S.A.S"), which is why the single-word prefix is
+    tried as well: it matches every company starting with that word, and
+    the similarity decides which one is the company.
+    """
+    words = re.sub(r"[^A-Za-z0-9 ]", " ", (nombre or "")).split()
+    out: list[str] = []
+
+    for count in (2, 1):
+        candidate = " ".join(words[:count]).strip()
+
+        if candidate and candidate not in out:
+            out.append(candidate)
+
+    return out
+
+
+#: The legal form of the company ("S.A.S", "LTDA", ...). It says nothing
+#: about WHICH company it is, so it is dropped before comparing names —
+#: otherwise "CX COMPUTERS S.A.S." and "CX COLOMBIA S.A.S." look alike.
+LEGAL_FORM = re.compile(
+    r"\b(?:S\.?\s*A\.?\s*S\.?|S\.?\s*A\.?|LTDA|LIMITADA|S\.?\s*R\.?\s*L\.?|"
+    r"E\.?\s*U\.?|C\.?\s*I\.?\s*A\.?|COMPANIA)\b",
+    re.IGNORECASE,
+)
+
+
+def _tokens(text: str) -> set[str]:
+    """The words of a name, without its legal form."""
+    cleaned = LEGAL_FORM.sub(" ", text or "")
+
+    return {token for token in re.findall(r"[A-Z0-9]+", cleaned.upper()) if token}
+
+
+def similarity(left: str, right: str) -> float:
+    """How close two company names are.
+
+    1.0  the same name, ignoring spaces and punctuation
+         ("ALTYCOM BPO S.A.S" == "ALTYCOMBPO S.A.S");
+    0.9  one name contains the other — the registry spells the full legal
+         name, so the CRM's shorter name matches it;
+    else word overlap (Jaccard) over the words of each name, ignoring the
+    legal form.
+    """
+    flat_left = normalize(left)
+    flat_right = normalize(right)
+
+    if not flat_left or not flat_right:
+        return 0.0
+
+    if flat_left == flat_right:
+        return 1.0
+
+    if flat_left in flat_right or flat_right in flat_left:
+        return 0.9
+
+    left_tokens = _tokens(left)
+    right_tokens = _tokens(right)
+
+    if not left_tokens or not right_tokens:
+        return 0.0
+
+    return len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
+
+
+def nit_clause(nit: str) -> str:
+    """SoQL clause matching the tax id.
+
+    The registry stores the id without the check digit, which is exactly how
+    the CRM stores it too (9 digits), so the comparison is literal.
+    """
+    digits = re.sub(r"\D", "", nit or "")
+
+    if len(digits) < 9:
+        raise ValueError(f"the tax id {nit!r} is too short")
+
+    return f"replace(nit,'','') LIKE '{digits[:9]}%'"
+
+
+#: The registry publishes up to FOUR economic activities per company, in
+#: this order: primary, secondary, third and fourth. Only the primary one is
+#: the "main" activity, but ALL of them count when the risk class is
+#: resolved (see :func:`empresas_colombia.decreto_768.lookup_many`).
+CIIU_FIELDS = (
+    ("cod_ciiu_act_econ_pri", "ciiu_codigo"),
+    ("cod_ciiu_act_econ_sec", "ciiu_secundario"),
+    ("ciiu3", "ciiu_tercero"),
+    ("ciiu4", "ciiu_cuarto"),
+)
+
+
+def _clean_ciiu(value: Any) -> str:
+    """A CIIU code, or empty when the registry left it unset ('0')."""
+    code = str(value or "").strip()
+
+    if code in ("", "0") or not code.isdigit() or len(code) != 4:
+        return ""
+
+    return code
+
+
+def _to_record(row: dict[str, Any]) -> dict[str, Any]:
+    """Map a registry row to the CRM candidate shape."""
+    nit = str(row.get("nit") or "").strip()
+    digito = str(row.get("digito_verificacion") or "").strip()
+
+    record: dict[str, Any] = {
+        "razon_social": str(row.get("razon_social") or "").strip(),
+        # The CRM stores the tax id without the check digit (9 digits).
+        "nit": nit,
+        "nit_digito_verificacion": f"{nit}{digito}" if nit else "",
+        "camara_comercio": str(row.get("camara_comercio") or "").strip(),
+        "matricula": str(row.get("matricula") or "").strip(),
+        "estado_matricula": str(row.get("estado_matricula") or "").strip(),
+        "tipo_sociedad": str(row.get("tipo_sociedad") or "").strip(),
+        "fuente": "rues",
+    }
+
+    for field, key in CIIU_FIELDS:
+        record[key] = _clean_ciiu(row.get(field))
+
+    # Every activity the company has registered, in registry order. The
+    # primary one always comes first.
+    record["ciius"] = [
+        code
+        for code in (record[key] for _field, key in CIIU_FIELDS)
+        if code
+    ]
+
+    return record
+
+
+async def _query(
+    client: httpx.AsyncClient,
+    where: str,
+    limit: int,
+    base_url: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Run one SoQL query.
+
+    Returns the rows and whether the attempt FAILED (transport error or a
+    5xx). A failed attempt is worth repeating: the registry sometimes hangs
+    for more than a minute on a query that answers in a second.
+    """
+    try:
+        response = await client.get(
+            base_url,
+            params={"$where": where, "$limit": str(max(1, int(limit))), "$order": "razon_social"},
+        )
+    except httpx.HTTPError:
+        return [], True
+
+    if response.status_code >= 500:
+        return [], True
+
+    if response.status_code >= 400:
+        return [], False
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return [], False
+
+    if not isinstance(payload, list):
+        return [], False
+
+    return [row for row in payload if isinstance(row, dict)], False
+
+
+async def _query_with_retry(
+    client: httpx.AsyncClient,
+    where: str,
+    limit: int,
+    base_url: str,
+) -> list[dict[str, Any]]:
+    """Run a query, repeating it once when the attempt failed."""
+    for attempt in range(MAX_ATTEMPTS):
+        rows, failed = await _query(client, where, limit, base_url)
+
+        if not failed or attempt == MAX_ATTEMPTS - 1:
+            return rows
+
+        await asyncio.sleep(RETRY_BACKOFF_S)
+
+    return []
+
+
+async def search(
+    nombre: str = "",
+    nit: str = "",
+    *,
+    limit: int = DEFAULT_LIMIT,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    client: Optional[httpx.AsyncClient] = None,
+    only_active: bool = True,
+) -> list[dict[str, Any]]:
+    """Search the national registry by company name and/or tax id.
+
+    The lookup tries the FAST (indexed) queries first and only falls back to the
+    slow space-insensitive scan:
+
+    1. the tax id, when given (indexed, ~0.4s);
+    2. the name prefixes, longest first (indexed, ~0.4s) — the best match is
+       picked locally by name similarity;
+    3. the space-insensitive full name (~10s), as the last resort.
+
+    A failed attempt (transport error or 5xx) is repeated once: the
+    registry occasionally hangs for more than a minute on a query that
+    usually answers in a second.
+
+    Args:
+        nombre: Company name (spaces and dots are ignored when matching).
+        nit: Tax id (matched by its first nine digits).
+        limit: Maximum records to return.
+        only_active: Keep only ``ACTIVA`` registrations.
+
+    Returns:
+        A list of CRM-shaped records; empty on any failure.
+    """
+    if not nombre and not nit:
+        return []
+
+    owns_client = client is None
+
+    if owns_client:
+        # Cap the attempt so the retry still fits in the caller's budget.
+        client = httpx.AsyncClient(timeout=min(timeout_s, ATTEMPT_TIMEOUT_S))
+
+    try:
+        state = f" AND estado_matricula='{ACTIVE_STATE}'" if only_active else ""
+
+        # 1. The tax id — indexed and exact.
+        if nit:
+            rows = await _query_with_retry(client, nit_clause(nit) + state, limit, base_url)
+
+            if rows:
+                return [_to_record(row) for row in rows]
+
+        if not nombre:
+            return []
+
+        # 2. The name prefixes — indexed; the best match wins locally.
+        for prefix in prefixes(nombre):
+            rows = await _query_with_retry(
+                client, prefix_clause(prefix) + state, PREFIX_LIMIT, base_url
+            )
+
+            if not rows:
+                continue
+
+            records = [
+                record
+                for record in (_to_record(row) for row in rows)
+                if similarity(nombre, record["razon_social"]) >= MATCH_THRESHOLD
+            ]
+            records.sort(key=lambda record: similarity(nombre, record["razon_social"]), reverse=True)
+
+            if records:
+                return records[:limit]
+
+            # The prefix was too coarse: no candidate looks like the
+            # company, so the precise scan answers.
+
+        # 3. The slow, space-insensitive scan.
+        rows = await _query_with_retry(client, name_clause(nombre) + state, limit, base_url)
+
+        records = [
+            record
+            for record in (_to_record(row) for row in rows)
+            if similarity(nombre, record["razon_social"]) >= MATCH_THRESHOLD
+        ]
+
+        return records[:limit]
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
+__all__ = [
+    "search",
+    "normalize",
+    "name_clause",
+    "prefix_clause",
+    "prefixes",
+    "similarity",
+    "nit_clause",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_LIMIT",
+    "DEFAULT_TIMEOUT_S",
+    "ACTIVE_STATE",
+]

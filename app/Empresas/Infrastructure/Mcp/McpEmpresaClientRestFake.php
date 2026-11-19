@@ -67,7 +67,7 @@ class McpEmpresaClientRestFake implements McpEmpresaClient
         $this->delayMs = $ms;
     }
 
-    public function buscarPorDominio(string $dominio): array
+    public function buscarPorDominio(string $dominio, ?string $nombre = null): array
     {
         $this->buscarCalls++;
         $this->maybeThrow();
