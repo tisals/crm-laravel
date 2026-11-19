@@ -29,7 +29,7 @@ return [
     /*
     | MCP HTTP timeout in seconds.
     */
-    'mcp_timeout' => (int) env('EMPRESAS_MCP_TIMEOUT', 10),
+    'mcp_timeout' => (int) env('EMPRESAS_MCP_TIMEOUT', 120),
 
     /*
     | Cache TTL (seconds) for `Cache::remember` on enrichment payloads.

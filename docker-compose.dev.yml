@@ -69,7 +69,13 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: minerva-worker
-    command: php artisan queue:work --queue=webhooks,default --sleep=3 --tries=3 --timeout=120 --verbose
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        chown -R www-data:www-data storage/logs storage/framework bootstrap/cache 2>/dev/null || true
+        # The national registry takes 5-40s per lookup -> a generous timeout.
+        php artisan queue:work --queue=webhooks,default --sleep=3 --tries=3 --timeout=300 --verbose
     environment:
       - APP_ENV=local
       - APP_DEBUG=true

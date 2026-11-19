@@ -41,7 +41,7 @@ class EnriquecerEmpresaJob implements ShouldQueue
 
     public int $tries = 3;
 
-    public int $failOnTimeout = 30;
+    public int $failOnTimeout = 180;
 
     public function __construct(
         public readonly int $entidadId,
