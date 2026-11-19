@@ -6,15 +6,16 @@ namespace App\Empresas\Domain\Entities;
  * PR3 of `complementar-entidad` — entity-empresa-enrichment D1.
  *
  * Pure-PHP value object for the final enrichment payload (post-Habeas
- * filter) that the application service persists into the annex table
- * `entidad_enriquecimiento`. Lives in `Domain/Entities` with zero
- * framework dependencies — strictly `final` and `readonly` so it can
- * be passed across the queue boundary safely.
+ * filter) that the application service persists into the `entidad` table.
+ * Lives in `Domain/Entities` with zero framework dependencies — strictly
+ * `final` and `readonly` so it can be passed across the queue boundary
+ * safely.
  *
  * Per design §3 / §11 the canonical fields are:
  *   razon_social, nit, numero_empleados, ciiu_codigo, ciiu_codigos,
  *   ciiu_descripcion, clase_riesgo_num (1..5), clase_riesgo_desc,
- *   sector_economico, fuente_origen (socrata|rues|manual), enriquecido_at
+ *   sector_economico, camara_comercio, matricula,
+ *   fuente_origen (socrata|rues|manual), enriquecido_at
  *   (ISO 8601), enriquecimiento_hash (64-char SHA-256 hex).
  */
 final class EmpresaEnriquecida
@@ -41,6 +42,10 @@ final class EmpresaEnriquecida
          * @var array<int, string>
          */
         public readonly array $ciiu_codigos = [],
+        /** The chamber of commerce the company is registered in. */
+        public readonly string $camara_comercio = '',
+        /** The commercial registry number ("matricula mercantil"). */
+        public readonly string $matricula = '',
     ) {}
 
     /**
@@ -63,6 +68,8 @@ final class EmpresaEnriquecida
         $ciiu_descripcion = trim((string) ($data['ciiu_descripcion'] ?? ''));
         $clase_riesgo_desc = trim((string) ($data['clase_riesgo_desc'] ?? ''));
         $sector_economico = trim((string) ($data['sector_economico'] ?? ''));
+        $camara_comercio = trim((string) ($data['camara_comercio'] ?? ''));
+        $matricula = trim((string) ($data['matricula'] ?? ''));
         $fuente_origen = trim((string) ($data['fuente_origen'] ?? ''));
         $enriquecido_at = trim((string) ($data['enriquecido_at'] ?? ''));
         $enriquecimiento_hash = trim((string) ($data['enriquecimiento_hash'] ?? ''));
@@ -99,18 +106,20 @@ final class EmpresaEnriquecida
         }
 
         return new self(
-            $razon_social,
-            $nit,
-            $numero_empleados,
-            $ciiu_codigo,
-            $ciiu_descripcion,
-            $clase_riesgo_num,
-            $clase_riesgo_desc,
-            $sector_economico,
-            $fuente_origen,
-            $enriquecido_at,
-            $enriquecimiento_hash,
-            $ciiu_codigos,
+            razon_social: $razon_social,
+            nit: $nit,
+            numero_empleados: $numero_empleados,
+            ciiu_codigo: $ciiu_codigo,
+            ciiu_descripcion: $ciiu_descripcion,
+            clase_riesgo_num: $clase_riesgo_num,
+            clase_riesgo_desc: $clase_riesgo_desc,
+            sector_economico: $sector_economico,
+            fuente_origen: $fuente_origen,
+            enriquecido_at: $enriquecido_at,
+            enriquecimiento_hash: $enriquecimiento_hash,
+            ciiu_codigos: $ciiu_codigos,
+            camara_comercio: $camara_comercio,
+            matricula: $matricula,
         );
     }
 

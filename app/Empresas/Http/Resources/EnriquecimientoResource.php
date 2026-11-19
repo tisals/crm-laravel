@@ -31,6 +31,8 @@ class EnriquecimientoResource extends JsonResource
             'clase_riesgo_num' => $enriched->clase_riesgo_num,
             'clase_riesgo_desc' => $enriched->clase_riesgo_desc,
             'sector_economico' => $enriched->sector_economico,
+            'camara_comercio' => $enriched->camara_comercio,
+            'matricula' => $enriched->matricula,
             'fuente_origen' => $enriched->fuente_origen,
             'enriquecido_at' => $enriched->enriquecido_at,
         ];

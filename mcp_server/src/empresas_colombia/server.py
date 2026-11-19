@@ -482,6 +482,8 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
         "razon_social": str(record.get("razon_social") or "").strip(),
         "nit": str(record.get("nit") or record.get("identificacion") or "").strip(),
         "numero_empleados": cantidad_empleados,
+        "camara_comercio": str(record.get("camara_comercio") or "").strip(),
+        "matricula": str(record.get("matricula") or "").strip(),
         "ciiu_codigo": ciiu_codigo,
         "ciiu_codigos": ciiu_codigos,
         "ciiu_descripcion": ciiu_descripcion or "",

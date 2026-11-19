@@ -13,7 +13,6 @@ use App\Empresas\Domain\Ports\McpEmpresaClient;
 use App\Empresas\Domain\Services\CiiuSectorResolver;
 use App\Empresas\Infrastructure\Decreto\Decreto768Lookup;
 use App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable;
-use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -309,12 +308,10 @@ class EnriquecerEmpresaService
                 $candidatos,
             );
 
-            // Persist the candidates via the repository so the GET
+            // Persist the candidates so the GET
             // /api/v1/entidad/{id}/enriquecimiento/candidatos endpoint
             // (PR5) can serve them back without re-running MCP.
-            if ($this->repository instanceof EloquentEnriquecimientoRepository) {
-                $this->repository->recordNeedsSelection($entidadId, $candidatesPayload);
-            }
+            $this->repository->recordNeedsSelection($entidadId, $candidatesPayload);
 
             $event = new EmpresaEnriquecimientoNecesitaSeleccion(
                 $entidadId,
@@ -511,6 +508,8 @@ class EnriquecerEmpresaService
             clase_riesgo_desc: (string) ($decreto['clase_riesgo_ul_desc'] ?? $data->clase_riesgo_desc),
             sector_economico: $sector
                 ?? (string) ($decreto['sector_economico'] ?? $data->sector_economico),
+            camara_comercio: $data->camara_comercio,
+            matricula: $data->matricula,
             fuente_origen: $data->fuente_origen,
             enriquecido_at: $data->enriquecido_at,
             enriquecimiento_hash: $data->enriquecimiento_hash,
@@ -547,6 +546,8 @@ class EnriquecerEmpresaService
             'clase_riesgo_num' => $data->clase_riesgo_num,
             'clase_riesgo_desc' => $data->clase_riesgo_desc,
             'sector_economico' => $data->sector_economico,
+            'camara_comercio' => $data->camara_comercio,
+            'matricula' => $data->matricula,
             'fuente_origen' => $data->fuente_origen,
             'enriquecido_at' => $data->enriquecido_at,
             'enriquecimiento_hash' => $data->enriquecimiento_hash,

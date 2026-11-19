@@ -4,7 +4,6 @@ namespace Tests\Feature\API;
 
 use App\Empresas\Domain\Ports\McpEmpresaClient;
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use App\Models\Permiso;
 use App\Models\Rol;
 use App\Models\Usuario;
@@ -76,10 +75,9 @@ class SeleccionarCandidatoEndpointTest extends TestCase
         $entidad = $this->makeEntidad();
         $this->primeMcp();
 
-        EntidadEnriquecimiento::create([
-            'entidad_id' => $entidad->id,
+        $entidad->forceFill([
             'enrichment_status' => 'needs_selection',
-            'candidatos_json' => json_encode([
+            'candidatos_json' => [
                 [
                     'razon_social' => 'Tecnoinnsoft S.A.S.',
                     'nit' => '900123456',
@@ -87,8 +85,8 @@ class SeleccionarCandidatoEndpointTest extends TestCase
                     'ciudad' => 'MEDELLÍN',
                     'fuente_origen' => 'socrata',
                 ],
-            ], JSON_UNESCAPED_UNICODE),
-        ]);
+            ],
+        ])->save();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson("/api/v1/entidad/{$entidad->id}/enriquecer/seleccionar", [
@@ -104,8 +102,8 @@ class SeleccionarCandidatoEndpointTest extends TestCase
             ->assertJsonPath('data.clase_riesgo_num', 1)
             ->assertJsonPath('data.sector_economico', 'Terciario');
 
-        $this->assertDatabaseHas('entidad_enriquecimiento', [
-            'entidad_id' => $entidad->id,
+        $this->assertDatabaseHas('entidad', [
+            'id' => $entidad->id,
             'nit' => '900123456',
             'enrichment_status' => 'enriched',
         ]);

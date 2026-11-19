@@ -25,6 +25,19 @@ class EntidadResource extends JsonResource
             'rut' => $this->rut,
             'logo' => $this->logo,
             'estado' => $this->estado,
+            // PR1 of `complementar-entidad`: the company's public data,
+            // resolved from the national registry (Confecamaras) and the
+            // Decreto 768/2022 table.
+            'nit' => $this->nit,
+            'ciiu_codigo' => $this->ciiu_codigo,
+            'ciiu_codigos' => $this->ciiu_codigos ?? [],
+            'clase_riesgo_ul_num' => $this->clase_riesgo_ul_num,
+            'clase_riesgo_ul_desc' => $this->clase_riesgo_ul_desc,
+            'sector_economico' => $this->sector_economico,
+            'camara_comercio' => $this->camara_comercio,
+            'matricula' => $this->matricula,
+            'fuente_enriquecimiento' => $this->fuente_enriquecimiento,
+            'enriquecido_at' => $this->enriquecido_at?->toIso8601String(),
             // PR5 of `complementar-entidad`: 'pending' | 'enriched' |
             // 'needs_selection' | 'failed' | 'skipped'.
             'enrichment_status' => $this->enrichment_status,

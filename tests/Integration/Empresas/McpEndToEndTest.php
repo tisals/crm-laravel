@@ -3,7 +3,6 @@
 namespace Tests\Integration\Empresas;
 
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use App\Models\Permiso;
 use App\Models\Rol;
 use App\Models\Usuario;
@@ -104,8 +103,8 @@ class McpEndToEndTest extends TestCase
             ->assertJsonPath('data.sector_economico', 'Terciario')
             ->assertJsonPath('data.fuente_origen', 'socrata');
 
-        $this->assertDatabaseHas('entidad_enriquecimiento', [
-            'entidad_id' => $entidad->id,
+        $this->assertDatabaseHas('entidad', [
+            'id' => $entidad->id,
             'nit' => '8914085845',
             'sector_economico' => 'Terciario',
             'enrichment_status' => 'enriched',
@@ -113,7 +112,7 @@ class McpEndToEndTest extends TestCase
 
         $this->assertSame(
             'enriched',
-            EntidadEnriquecimiento::where('entidad_id', $entidad->id)->value('enrichment_status'),
+            Entidad::where('id', $entidad->id)->value('enrichment_status'),
         );
     }
 }

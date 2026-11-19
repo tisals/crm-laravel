@@ -3,7 +3,6 @@
 namespace Tests\Feature\API;
 
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use App\Models\Permiso;
 use App\Models\Rol;
 use App\Models\Usuario;
@@ -68,11 +67,10 @@ class CandidatosEndpointTest extends TestCase
         $token = $this->authenticate();
         $entidad = $this->makeEntidad();
 
-        EntidadEnriquecimiento::create([
-            'entidad_id' => $entidad->id,
+        $entidad->forceFill([
             'enrichment_status' => 'enriched',
             'enriquecido_at' => now(),
-        ]);
+        ])->save();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson("/api/v1/entidad/{$entidad->id}/enriquecimiento/candidatos");
@@ -86,10 +84,9 @@ class CandidatosEndpointTest extends TestCase
         $token = $this->authenticate();
         $entidad = $this->makeEntidad();
 
-        EntidadEnriquecimiento::create([
-            'entidad_id' => $entidad->id,
+        $entidad->forceFill([
             'enrichment_status' => 'needs_selection',
-            'candidatos_json' => json_encode([
+            'candidatos_json' => [
                 [
                     'razon_social' => 'Tecnoinnsoft S.A.S.',
                     'nit' => '900123456',
@@ -104,8 +101,8 @@ class CandidatosEndpointTest extends TestCase
                     'ciudad' => 'MEDELLÍN',
                     'fuente_origen' => 'socrata',
                 ],
-            ], JSON_UNESCAPED_UNICODE),
-        ]);
+            ],
+        ])->save();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson("/api/v1/entidad/{$entidad->id}/enriquecimiento/candidatos");

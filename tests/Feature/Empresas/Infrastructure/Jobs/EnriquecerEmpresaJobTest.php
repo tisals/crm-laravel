@@ -283,7 +283,7 @@ $service = $this->createMock(EnriquecerEmpresaService::class);
 
         // Side effect: the EnriquecerEmpresaService ran and persisted
         // an annex row.
-        $row = \App\Models\EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = \App\Models\Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900', $row->nit);
     }

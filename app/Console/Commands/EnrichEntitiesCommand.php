@@ -44,11 +44,9 @@ class EnrichEntitiesCommand extends Command
                 ->orderBy('id');
 
             if (! $this->option('force')) {
-                $query->whereNotExists(function ($sub) {
-                    $sub->select(DB::raw(1))
-                        ->from('entidad_enriquecimiento')
-                        ->whereColumn('entidad_enriquecimiento.entidad_id', 'entidad.id');
-                });
+                // The enrichment lives in the entity's own columns: anything
+                // that already went through the pipeline is skipped.
+                $query->where('enrichment_status', 'pending');
             }
 
             $limit = (int) $this->option('limit');

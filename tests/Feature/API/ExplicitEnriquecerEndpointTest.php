@@ -169,8 +169,8 @@ class ExplicitEnriquecerEndpointTest extends TestCase
             ->assertJsonPath('data.sector_economico', 'Terciario')
             ->assertJsonPath('data.fuente_origen', 'socrata');
 
-        $this->assertDatabaseHas('entidad_enriquecimiento', [
-            'entidad_id' => $entidad->id,
+        $this->assertDatabaseHas('entidad', [
+            'id' => $entidad->id,
             'nit' => '900123456',
             'clase_riesgo_ul_num' => 1,
             'sector_economico' => 'Terciario',

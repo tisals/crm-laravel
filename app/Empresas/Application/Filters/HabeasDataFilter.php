@@ -123,6 +123,8 @@ final class HabeasDataFilter
             clase_riesgo_num: $data->clase_riesgo_num,
             clase_riesgo_desc: $data->clase_riesgo_desc,
             sector_economico: $data->sector_economico,
+            camara_comercio: $data->camara_comercio,
+            matricula: $data->matricula,
             fuente_origen: $data->fuente_origen,
             enriquecido_at: $data->enriquecido_at,
             enriquecimiento_hash: $data->enriquecimiento_hash,

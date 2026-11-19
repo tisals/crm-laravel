@@ -93,9 +93,10 @@ class PortContractTest extends TestCase
         $this->assertSame('entidadId', $m->getParameters()[0]->getName());
 
         $returnType = (string) $m->getReturnType();
-        // Return is `?EntidadEnriquecimiento` so the type may be reported as
-        // 'App\Models\EntidadEnriquecimiento' or prefixed nullable.
-        $this->assertStringContainsString('EntidadEnriquecimiento', $returnType);
+        // Return is `?Entidad` so the type may be reported as
+        // 'App\Models\Entidad' or prefixed nullable.
+        $this->assertStringContainsString('Entidad', $returnType);
+        $this->assertStringNotContainsString('EntidadEnriquecimiento', $returnType);
     }
 
     #[Test]

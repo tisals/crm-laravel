@@ -13,7 +13,6 @@ use App\Empresas\Infrastructure\Decreto\Decreto768Lookup;
 use App\Empresas\Infrastructure\Mcp\McpEmpresaClientRestFake;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -82,7 +81,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertInstanceOf(ServiceResult::class, $result);
         $this->assertSame(ServiceResultStatus::SkippedKillSwitch, $result->status);
-        $this->assertNull(EntidadEnriquecimiento::find($entidad->id)); // no annex row
+        // The kill switch leaves the entity untouched.
+        $this->assertSame('pending', Entidad::find($entidad->id)->enrichment_status);
     }
 
     // ── cache hit ──────────────────────────────────────────────────────
@@ -156,7 +156,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame(1, $this->fakeClient->consultarCalls);
 
         // Annex row exists.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
         $this->assertSame('6202', $row->ciiu_codigo);
@@ -200,7 +200,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         // serve the candidates list back without re-running MCP.
         $this->assertSame(0, $this->fakeClient->consultarCalls);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('needs_selection', $row->enrichment_status);
 
@@ -244,7 +244,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::SkippedHabeas, $result->status);
-        $this->assertNull(EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first());
+        // Nothing was written: the entity stays pending.
+        $this->assertSame('pending', Entidad::find($entidad->id)->enrichment_status);
     }
 
     // ── Decreto matrix enriches the persisted payload ──────────────────
@@ -283,7 +284,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         // Decreto overrode the MCP class_riesgo value:
         $this->assertSame(1, (int) $row->clase_riesgo_ul_num);
@@ -423,7 +424,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame(1, $this->fakeClient->buscarCalls);
 
         // Annex row carries the FRESH values, not the cached STALE ones.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('NEW', $row->nit);
     }
@@ -515,7 +516,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
     }
@@ -556,7 +557,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame(2, (int) $row->clase_riesgo_ul_num);
         $this->assertSame('II', $row->clase_riesgo_ul_desc);
@@ -597,7 +598,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame(4, (int) $row->clase_riesgo_ul_num);
         $this->assertSame('IV', $row->clase_riesgo_ul_desc);
@@ -640,7 +641,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         // The Decreto does not list that CIIU: the MCP value stands untouched.
         $this->assertSame(5, (int) $row->clase_riesgo_ul_num);
@@ -685,7 +686,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame('222', $candidates[1]['nit']);
 
         // enrichment_status='needs_selection' is stamped on the annex row.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('needs_selection', $row->enrichment_status);
     }

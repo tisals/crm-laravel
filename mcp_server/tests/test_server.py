@@ -237,6 +237,9 @@ async def test_consultar_empresa_returns_enriched_with_decreto_lookup(
     assert result["nit"] == "900123456"
     assert result["ciiu_codigo"] == "6202"
     assert result["numero_empleados"] == 42
+    # The registry also carries the chamber and the commercial registry number.
+    assert result["camara_comercio"] == "BOGOTA"
+    assert result["matricula"] == "1234567"
     # The Decreto table assigns class I to CIIU 6202 (software).
     assert result["clase_riesgo_num"] == 1
     assert result["clase_riesgo_desc"] == "I"

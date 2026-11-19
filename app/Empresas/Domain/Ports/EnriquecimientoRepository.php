@@ -3,14 +3,15 @@
 namespace App\Empresas\Domain\Ports;
 
 use App\Empresas\Domain\Entities\EmpresaEnriquecida;
-use App\Models\EntidadEnriquecimiento;
+use App\Models\Entidad;
 
 /**
  * PR3 of `complementar-entidad` — entity-empresa-enrichment D-port.
  *
- * Persistence contract for the `entidad_enriquecimiento` 1:1 annex table.
- * The application layer depends ONLY on this interface; the Eloquent
- * implementation lives in `Infrastructure/Persistence/`.
+ * Persistence contract for the enrichment data. The data lives in the
+ * `entidad` table itself (the enrichment completes the entity's own
+ * fields), so there is NO annex table: the front reads the company data
+ * from the record it already consumes.
  *
  * Implementations:
  *   - `EloquentEnriquecimientoRepository` — production
@@ -19,17 +20,15 @@ use App\Models\EntidadEnriquecimiento;
 interface EnriquecimientoRepository
 {
     /**
-     * Insert-or-update the annex row for `$entidadId` with the resolved
-     * enrichment payload. The 1:1 contract means at most one row per
-     * `entidad_id` (UNIQUE index on the schema).
+     * Write the resolved enrichment payload onto the entity.
      */
     public function upsert(int $entidadId, EmpresaEnriquecida $data): void;
 
     /**
-     * Read the current annex row for `$entidadId`, or null when none
-     * exists yet.
+     * Read the entity that carries the enrichment, or null when it does
+     * not exist.
      */
-    public function findByEntidadId(int $entidadId): ?EntidadEnriquecimiento;
+    public function findByEntidadId(int $entidadId): ?Entidad;
 
     /**
      * Return the cached candidates array (from the most recent homonimia
@@ -41,8 +40,16 @@ interface EnriquecimientoRepository
     public function candidatos(int $entidadId): array;
 
     /**
-     * Convenience check: returns true iff the annex row exists AND its
-     * `enrichment_status` column equals 'needs_selection'.
+     * Convenience check: returns true iff the entity carries the
+     * `enrichment_status` value 'needs_selection'.
      */
     public function needsSelection(int $entidadId): bool;
+
+    /**
+     * Persist the homonimia candidate list and move the entity to the
+     * 'needs_selection' state.
+     *
+     * @param array<int, array<string, mixed>> $candidatos
+     */
+    public function recordNeedsSelection(int $entidadId, array $candidatos): void;
 }

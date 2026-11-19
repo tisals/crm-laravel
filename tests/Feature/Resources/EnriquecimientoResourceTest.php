@@ -44,6 +44,8 @@ class EnriquecimientoResourceTest extends TestCase
             'clase_riesgo_num',
             'clase_riesgo_desc',
             'sector_economico',
+            'camara_comercio',
+            'matricula',
             'fuente_origen',
             'enriquecido_at',
         ], array_keys($array));

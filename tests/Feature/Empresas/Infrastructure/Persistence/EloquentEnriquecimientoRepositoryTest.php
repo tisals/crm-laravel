@@ -6,7 +6,6 @@ use App\Empresas\Domain\Entities\EmpresaEnriquecida;
 use App\Empresas\Domain\Ports\EnriquecimientoRepository;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -15,8 +14,8 @@ use Tests\TestCase;
  * PR3 of `complementar-entidad` — work-unit 3.9 (RED).
  *
  * Verifies the Eloquent adapter fulfils the repository port:
- *   - upsert: idempotent insert-or-update keyed by entidad_id
- *   - findByEntidadId: returns the row or null
+ *   - upsert: completes the entity's own columns
+ *   - findByEntidadId: returns the entity or null
  *   - candidatos: returns the stored candidate list
  *   - needsSelection: reads the enrichment_status column
  */
@@ -42,10 +41,13 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
             'nit' => '900123456-7',
             'numero_empleados' => 25,
             'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202', '5310'],
             'ciiu_descripcion' => 'Desarrollo de sistemas',
             'clase_riesgo_num' => 1,
             'clase_riesgo_desc' => 'Terciario',
             'sector_economico' => 'Servicios',
+            'camara_comercio' => 'BOGOTA',
+            'matricula' => '1234567',
             'fuente_origen' => 'socrata',
             'enriquecido_at' => '2026-10-03T12:00:00Z',
             'enriquecimiento_hash' => str_repeat('a', 64),
@@ -58,22 +60,27 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function upsert_inserts_a_new_annex_row(): void
+    public function upsert_completes_the_entity_columns(): void
     {
         $entidad = $this->makeEntidad();
         $payload = $this->makePayload();
 
         $this->repo()->upsert($entidad->id, $payload);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
         $this->assertSame('6202', $row->ciiu_codigo);
+        $this->assertSame(['6202', '5310'], $row->ciiu_codigos);
+        $this->assertSame('BOGOTA', $row->camara_comercio);
+        $this->assertSame('1234567', $row->matricula);
         $this->assertSame('enriched', $row->enrichment_status);
+        // The headcount the source resolved fills the entity's own column.
+        $this->assertSame(25, $row->cantidad_empleados);
     }
 
     #[Test]
-    public function upsert_overwrites_existing_row_in_place(): void
+    public function upsert_overwrites_the_entity_in_place(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
@@ -94,39 +101,63 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
 
         $this->repo()->upsert($entidad->id, $payload2);
 
-        $rows = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->get();
-        $this->assertCount(1, $rows, '1:1 contract MUST keep one row per entidad.');
-        $this->assertSame('999', $rows->first()->nit);
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('999', $row->nit);
+        $this->assertSame('6203', $row->ciiu_codigo);
     }
 
     #[Test]
-    public function find_by_entidad_id_returns_null_when_no_row(): void
+    public function upsert_keeps_the_headcount_when_the_source_does_not_know_it(): void
     {
         $entidad = $this->makeEntidad();
-        $this->assertNull($this->repo()->findByEntidadId($entidad->id));
+        $entidad->forceFill(['cantidad_empleados' => 12])->save();
+
+        $payload = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'socrata',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->repo()->upsert($entidad->id, $payload);
+
+        $this->assertSame(12, Entidad::find($entidad->id)->cantidad_empleados);
     }
 
     #[Test]
-    public function find_by_entidad_id_returns_the_eloquent_model(): void
+    public function find_by_entidad_id_returns_null_when_the_entity_does_not_exist(): void
+    {
+        $this->assertNull($this->repo()->findByEntidadId(999999));
+    }
+
+    #[Test]
+    public function find_by_entidad_id_returns_the_entity(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
 
         $row = $this->repo()->findByEntidadId($entidad->id);
 
-        $this->assertInstanceOf(EntidadEnriquecimiento::class, $row);
-        $this->assertSame($entidad->id, $row->entidad_id);
+        $this->assertInstanceOf(Entidad::class, $row);
+        $this->assertSame($entidad->id, $row->id);
     }
 
     #[Test]
-    public function candidatos_returns_empty_when_no_annex_row(): void
+    public function candidatos_returns_empty_when_the_entity_has_none(): void
     {
         $entidad = $this->makeEntidad();
         $this->assertSame([], $this->repo()->candidatos($entidad->id));
     }
 
     #[Test]
-    public function candidatos_returns_empty_when_annex_has_no_candidates(): void
+    public function candidatos_returns_empty_after_the_enrichment_finished(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
@@ -146,33 +177,28 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
             ['razon_social' => 'B', 'nit' => '222', 'fuente_origen' => 'socrata'],
         ];
 
-        // recordNeedsSelection is a PR3-only helper on the Eloquent impl.
-        if (method_exists($repo, 'recordNeedsSelection')) {
-            $repo->recordNeedsSelection($entidad->id, $candidates);
-        }
+        $repo->recordNeedsSelection($entidad->id, $candidates);
 
         $this->assertSame($candidates, $repo->candidatos($entidad->id));
     }
 
     #[Test]
-    public function needs_selection_returns_false_when_no_annex(): void
+    public function needs_selection_returns_false_when_nothing_is_pending(): void
     {
         $entidad = $this->makeEntidad();
         $this->assertFalse($this->repo()->needsSelection($entidad->id));
     }
 
     #[Test]
-    public function needs_selection_returns_true_when_annex_status_is_needs_selection(): void
+    public function needs_selection_returns_true_when_the_status_is_needs_selection(): void
     {
         $entidad = $this->makeEntidad();
         /** @var EloquentEnriquecimientoRepository $repo */
         $repo = $this->app->make(EnriquecimientoRepository::class);
 
-        if (method_exists($repo, 'recordNeedsSelection')) {
-            $repo->recordNeedsSelection($entidad->id, [
-                ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
-            ]);
-        }
+        $repo->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
 
         $this->assertTrue($repo->needsSelection($entidad->id));
     }
