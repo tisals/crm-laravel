@@ -8,13 +8,40 @@ ARL y sector económico) y de dónde sale cada dato.
 
 | Dato | Origen |
 |---|---|
-| NIT, razón social, CIIU, número de empleados, ciudad, cámara de comercio | **Socrata** `jdru-qe2j` ("Empresas con Empleados", Cámara de Comercio de Pereira). Fallback: scraping de **RUES** |
+| NIT, razón social, cámara de comercio, **hasta 4 actividades CIIU** | **Registro nacional** — Socrata `c82u-588k` ("Personas Naturales, Personas Jurídicas y Entidades Sin Ánimo de Lucro", Confecámaras, 9.466.228 registros) |
+| Número de empleados, descripción de la actividad, ciudad | **Socrata** `jdru-qe2j` ("Empresas con Empleados", Cámara de Comercio de Pereira) — solo Risaralda |
 | Clase de riesgo (1..5) | **Decreto 768/2022** — Tabla de Clasificación de Actividades Económicas (`database/csv/decreto_768.csv`) |
-| Sector económico (Primario / Secundario / Terciario) | Derivado del CIIU: letra de sección o división DANE (`CiiuSectorResolver`) |
+| Sector económico (Primario / Secundario / Terciario) | Derivado del CIIU **primario**: letra de sección o división DANE (`CiiuSectorResolver`) |
 | Tasa ARL, tarifa y demás cálculos | **No forman parte de este módulo** |
 
-> El dataset de Socrata es **regional** (Cámara de Comercio de Pereira). Para
-> empresas fuera de Risaralda el camino es el fallback de RUES.
+> El dataset `jdru-qe2j` es **regional** (Cámara de Comercio de Pereira), así que
+> sólo aporta empleados y descripciones. La cobertura nacional la da el
+> registro de Confecámaras, que además publica las actividades registradas.
+
+## Una empresa puede tener hasta 4 actividades
+
+El registro publica **cuatro** actividades por empresa: la primaria, la
+secundaria, la tercera y la cuarta. No es un caso raro: **el 53,6 %** de las
+3.940.819 empresas activas del registro tiene más de una actividad
+registrada.
+
+| Campo | Significado |
+|---|---|
+| `ciiu_codigo` | la actividad **primaria** (la principal de la empresa) — de ella sale el sector económico |
+| `ciiu_codigos` | la lista completa, primaria primero (columna `entidad_enriquecimiento.ciiu_codigos`) |
+
+**La clase de riesgo es la más alta entre las actividades registradas.** El
+Decreto 768/2022 clasifica cada *actividad*, y el nivel que le aplica al
+empleador es el de mayor riesgo: las clases van de **I (mínimo)** a
+**V (máximo)**, así que "mayor riesgo" es el **número más alto**.
+
+Ejemplo real: `PAYNET S.A.S` tiene `6202` (software → I) como actividad
+principal y `5310` (almacenamiento → IV) como secundaria → la clase que
+aplica es **IV**, no I.
+
+Las actividades que el Decreto no clasifica (CIIU desconocido, o un CIIU con
+varias clases que la descripción no alcanza a desambiguar) se descartan: nunca
+bajan el resultado.
 
 ## Endpoints
 
@@ -54,6 +81,7 @@ Con `sync: true` (o `razon_social_or_nit`) la respuesta es `200` con el payload:
     "razon_social": "LA VIDA SABE A PANISSE S.A.S.",
     "numero_empleados": 103,
     "ciiu_codigo": "5611",
+    "ciiu_codigos": ["5611", "4711", "4923"],
     "ciiu_descripcion": "Expendio a la mesa de comidas preparadas",
     "clase_riesgo_num": 3,
     "clase_riesgo_desc": "III",
@@ -122,6 +150,33 @@ del Decreto llevan **más de una clase** y se distinguen por la descripción de 
 actividad. Cuando la descripción no alcanza (o la actividad no está en la tabla),
 la clase queda en `null` y el resto del payload (NIT, empleados, CIIU, sector)
 se conserva. La descripción es el campo `ciiu_descripcion` del payload.
+
+Esto es un **techo de datos**, no un defecto del pipeline: el Decreto
+distingue las clases a nivel de **subactividad de 7 dígitos** y el registro
+sólo publica el CIIU de 4. Con los datos públicos disponibles se resuelven
+**366 de los 493 códigos** (74,2 %).
+
+## Backfill
+
+```bash
+# Encolar el enriquecimiento de las entidades con dominio
+docker exec minerva-backend php artisan crm:enrich-entities
+
+# Re-enriquecer las que ya tienen datos (re-consulta el registro, salta la caché)
+docker exec minerva-backend php artisan crm:enrich-entities --force
+
+# Sólo las primeras N, o una sola entidad
+docker exec minerva-backend php artisan crm:enrich-entities --limit=100
+docker exec minerva-backend php artisan crm:enrich-entities --id=144
+```
+
+Los jobs van a la cola `webhooks`; el worker del compose (`crm-worker`) los
+procesa. El registro nacional tarda entre 0,2 y 40 s por consulta, así que el
+backfill completo (1.694 entidades) es lento por diseño.
+
+> El modo `sync: true` del endpoint da **504**: nginx usa fastcgi con 60 s y
+> la consulta al registro puede tardar más. El flujo asíncrono (202 + worker)
+> es el que funciona.
 
 ## Procedimiento de sincronización de la matriz del Decreto
 
