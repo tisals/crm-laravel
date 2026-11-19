@@ -25,6 +25,7 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
             [
                 'nit' => $data->nit,
                 'ciiu_codigo' => $data->ciiu_codigo,
+                'ciiu_codigos' => $data->ciiu_codigos,
                 'clase_riesgo_ul_num' => $data->clase_riesgo_num,
                 'clase_riesgo_ul_desc' => $data->clase_riesgo_desc,
                 'sector_economico' => $data->sector_economico,

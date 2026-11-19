@@ -118,6 +118,7 @@ final class HabeasDataFilter
             nit: $maskedNit,
             numero_empleados: $data->numero_empleados,
             ciiu_codigo: $data->ciiu_codigo,
+            ciiu_codigos: $data->ciiu_codigos,
             ciiu_descripcion: $data->ciiu_descripcion,
             clase_riesgo_num: $data->clase_riesgo_num,
             clase_riesgo_desc: $data->clase_riesgo_desc,

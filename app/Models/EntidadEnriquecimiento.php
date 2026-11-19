@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int    $entidad_id
  * @property string|null $nit
  * @property string|null $ciiu_codigo
+ * @property array|null  $ciiu_codigos
  * @property int|null    $clase_riesgo_ul_num
  * @property string|null $clase_riesgo_ul_desc
  * @property string|null $sector_economico
@@ -40,6 +41,7 @@ class EntidadEnriquecimiento extends Model
         'entidad_id',
         'nit',
         'ciiu_codigo',
+        'ciiu_codigos',
         'clase_riesgo_ul_num',
         'clase_riesgo_ul_desc',
         'sector_economico',
@@ -54,6 +56,7 @@ class EntidadEnriquecimiento extends Model
         'enriquecido_at' => 'datetime',
         'clase_riesgo_ul_num' => 'integer',
         'candidatos_json' => 'array',
+        'ciiu_codigos' => 'array',
     ];
 
     /**

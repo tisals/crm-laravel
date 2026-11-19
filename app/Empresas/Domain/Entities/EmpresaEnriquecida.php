@@ -12,10 +12,10 @@ namespace App\Empresas\Domain\Entities;
  * be passed across the queue boundary safely.
  *
  * Per design §3 / §11 the canonical fields are:
- *   razon_social, nit, numero_empleados, ciiu_codigo, ciiu_descripcion,
- *   clase_riesgo_num (1..5), clase_riesgo_desc, sector_economico,
- *   fuente_origen (socrata|rues|manual), enriquecido_at (ISO 8601),
- *   enriquecimiento_hash (64-char SHA-256 hex).
+ *   razon_social, nit, numero_empleados, ciiu_codigo, ciiu_codigos,
+ *   ciiu_descripcion, clase_riesgo_num (1..5), clase_riesgo_desc,
+ *   sector_economico, fuente_origen (socrata|rues|manual), enriquecido_at
+ *   (ISO 8601), enriquecimiento_hash (64-char SHA-256 hex).
  */
 final class EmpresaEnriquecida
 {
@@ -34,6 +34,13 @@ final class EmpresaEnriquecida
         public readonly string $fuente_origen,
         public readonly string $enriquecido_at,
         public readonly string $enriquecimiento_hash,
+        /**
+         * Every registered economic activity (primary first). A company can
+         * have up to FOUR; the risk class is resolved against all of them.
+         *
+         * @var array<int, string>
+         */
+        public readonly array $ciiu_codigos = [],
     ) {}
 
     /**
@@ -52,6 +59,7 @@ final class EmpresaEnriquecida
         $razon_social = trim((string) ($data['razon_social'] ?? ''));
         $nit = trim((string) ($data['nit'] ?? ''));
         $ciiu_codigo = trim((string) ($data['ciiu_codigo'] ?? ''));
+        $ciiu_codigos = self::parseCiius($data['ciiu_codigos'] ?? [], $ciiu_codigo);
         $ciiu_descripcion = trim((string) ($data['ciiu_descripcion'] ?? ''));
         $clase_riesgo_desc = trim((string) ($data['clase_riesgo_desc'] ?? ''));
         $sector_economico = trim((string) ($data['sector_economico'] ?? ''));
@@ -102,6 +110,46 @@ final class EmpresaEnriquecida
             $fuente_origen,
             $enriquecido_at,
             $enriquecimiento_hash,
+            $ciiu_codigos,
         );
+    }
+
+    /**
+     * Normalise the list of registered activities.
+     *
+     * A company can register up to FOUR economic activities. The primary one
+     * always comes first; the rest keep the order the registry gave them.
+     * Codes that are not a 4-digit CIIU are dropped.
+     *
+     * @param  mixed  $raw       The list (array or comma-separated string).
+     * @param  string $primario  The primary CIIU, always kept.
+     * @return array<int, string>
+     */
+    private static function parseCiius(mixed $raw, string $primario): array
+    {
+        $items = is_array($raw) ? $raw : explode(',', (string) $raw);
+
+        $codes = [];
+
+        foreach ($items as $item) {
+            $code = trim((string) $item);
+
+            if (preg_match('/^\d{4}$/', $code) !== 1) {
+                continue;
+            }
+
+            if (!in_array($code, $codes, true)) {
+                $codes[] = $code;
+            }
+        }
+
+        $primario = trim($primario);
+
+        if (preg_match('/^\d{4}$/', $primario) === 1) {
+            array_unshift($codes, $primario);
+            $codes = array_values(array_unique($codes));
+        }
+
+        return $codes;
     }
 }

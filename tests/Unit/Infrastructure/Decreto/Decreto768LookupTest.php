@@ -102,6 +102,66 @@ class Decreto768LookupTest extends TestCase
         $this->assertSame(5, $result['clase_riesgo_ul_num']);
     }
 
+    // -----------------------------------------------------------------
+    // A company can register up to FOUR activities; the level that
+    // applies to the employer is the HIGHEST risk among them (the
+    // classes run I = minimo to V = maximo).
+    // -----------------------------------------------------------------
+
+    #[Test]
+    public function lookup_many_returns_the_highest_class_of_the_activities(): void
+    {
+        // 6202 → I (software), 5310 → IV (warehousing), 0111 → II.
+        $result = Decreto768Lookup::lookupMany(['6202', '5310', '0111']);
+
+        $this->assertIsArray($result);
+        $this->assertSame(4, $result['clase_riesgo_ul_num']);
+        $this->assertSame('IV', $result['clase_riesgo_ul_desc']);
+        $this->assertSame('5310', $result['ciiu']);
+    }
+
+    #[Test]
+    public function lookup_many_ignores_the_activities_it_cannot_classify(): void
+    {
+        // 0161 carries three classes and has no description here: it is
+        // skipped, and it MUST NOT lower the result.
+        $result = Decreto768Lookup::lookupMany(['6202', '0161', '5310']);
+
+        $this->assertIsArray($result);
+        $this->assertSame(4, $result['clase_riesgo_ul_num']);
+        $this->assertSame('5310', $result['ciiu']);
+    }
+
+    #[Test]
+    public function lookup_many_resolves_an_ambiguous_activity_by_its_description(): void
+    {
+        $result = Decreto768Lookup::lookupMany(
+            ['6202', '0161'],
+            ['0161' => 'Actividades de apoyo a la agricultura, incluye la fumigación y fertilización aérea.'],
+        );
+
+        $this->assertIsArray($result);
+        $this->assertSame(5, $result['clase_riesgo_ul_num']);
+        $this->assertSame('V', $result['clase_riesgo_ul_desc']);
+    }
+
+    #[Test]
+    public function lookup_many_returns_null_when_no_activity_resolves(): void
+    {
+        $this->assertNull(Decreto768Lookup::lookupMany(['9999', '9998']));
+        $this->assertNull(Decreto768Lookup::lookupMany([]));
+    }
+
+    #[Test]
+    public function lookup_many_keeps_the_primary_when_it_is_the_highest(): void
+    {
+        $result = Decreto768Lookup::lookupMany(['5310', '6202']);
+
+        $this->assertIsArray($result);
+        $this->assertSame(4, $result['clase_riesgo_ul_num']);
+        $this->assertSame('5310', $result['ciiu']);
+    }
+
     #[Test]
     public function lookup_normalizes_the_socrata_letter_form(): void
     {

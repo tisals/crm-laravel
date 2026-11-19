@@ -209,7 +209,10 @@ class EnriquecerEmpresaService
 
         $enriched = $filtered;
 
-        $decreto = Decreto768Lookup::lookup($enriched->ciiu_codigo, $enriched->ciiu_descripcion);
+        $decreto = Decreto768Lookup::lookupMany(
+            $enriched->ciiu_codigos,
+            $enriched->ciiu_descripcion !== '' ? [$enriched->ciiu_codigo => $enriched->ciiu_descripcion] : null,
+        );
         $enriched = $this->applyOverrides($enriched, $decreto);
 
         $this->repository->upsert($entidadId, $enriched);
@@ -261,7 +264,10 @@ class EnriquecerEmpresaService
 
         // 4. MCP first-step
         try {
-            $candidatosRaw = $this->mcp->buscarPorDominio($dominio);
+            $candidatosRaw = $this->mcp->buscarPorDominio(
+                $dominio,
+                $this->detectEntidadNombre($entidadId),
+            );
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'buscarPorDominio',
@@ -394,7 +400,10 @@ class EnriquecerEmpresaService
         // codes in the Decreto table); without a confident match the lookup
         // returns null and the MCP value stands. The economic sector is
         // derived from the CIIU itself (DANE section/division).
-        $decreto = Decreto768Lookup::lookup($enriched->ciiu_codigo, $enriched->ciiu_descripcion);
+        $decreto = Decreto768Lookup::lookupMany(
+            $enriched->ciiu_codigos,
+            $enriched->ciiu_descripcion !== '' ? [$enriched->ciiu_codigo => $enriched->ciiu_descripcion] : null,
+        );
         $enriched = $this->applyOverrides($enriched, $decreto);
 
         // 8. Persist + cache + emit
@@ -455,12 +464,35 @@ class EnriquecerEmpresaService
     }
 
     /**
+     * Resolve the entidad's legal name — the term the registry answers to.
+     */
+    private function detectEntidadNombre(int $entidadId): ?string
+    {
+        try {
+            $entidad = \App\Models\Entidad::withTrashed()->find($entidadId);
+
+            if ($entidad === null) {
+                return null;
+            }
+
+            $nombre = trim((string) $entidad->nombre);
+
+            return $nombre === '' ? null : $nombre;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Apply the normative overrides on top of the MCP payload:
      *   - the risk class comes from the Decreto 768/2022 matrix when it
-     *     resolves the CIIU (the MCP value is the fallback);
-     *   - the economic sector is derived from the CIIU itself (DANE section
-     *     letter / division), because the Decreto table carries no sector
-     *     column.
+     *     resolves the CIIU (the MCP value is the fallback). A company can
+     *     have up to FOUR registered activities and the class that applies
+     *     is the HIGHEST risk among them (classes run I = minimo to
+     *     V = maximo);
+     *   - the economic sector is derived from the PRIMARY CIIU (the
+     *     company's main activity), because the Decreto table carries no
+     *     sector column.
      *
      * @param  array<string, mixed>|null  $decreto
      */
@@ -473,6 +505,7 @@ class EnriquecerEmpresaService
             nit: $data->nit,
             numero_empleados: $data->numero_empleados,
             ciiu_codigo: $data->ciiu_codigo,
+            ciiu_codigos: $data->ciiu_codigos,
             ciiu_descripcion: $data->ciiu_descripcion,
             clase_riesgo_num: $decreto['clase_riesgo_ul_num'] ?? $data->clase_riesgo_num,
             clase_riesgo_desc: (string) ($decreto['clase_riesgo_ul_desc'] ?? $data->clase_riesgo_desc),
@@ -509,6 +542,7 @@ class EnriquecerEmpresaService
             'nit' => $data->nit,
             'numero_empleados' => $data->numero_empleados,
             'ciiu_codigo' => $data->ciiu_codigo,
+            'ciiu_codigos' => $data->ciiu_codigos,
             'ciiu_descripcion' => $data->ciiu_descripcion,
             'clase_riesgo_num' => $data->clase_riesgo_num,
             'clase_riesgo_desc' => $data->clase_riesgo_desc,

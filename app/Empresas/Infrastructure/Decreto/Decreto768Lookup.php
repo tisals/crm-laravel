@@ -92,6 +92,56 @@ class Decreto768Lookup
     }
 
     /**
+     * Resolve the risk class that applies to a company with SEVERAL
+     * registered activities.
+     *
+     * A company can register up to FOUR economic activities (primary,
+     * secondary, third and fourth). The Decreto 768/2022 classifies each
+     * ACTIVITY, and the level that applies to the employer is the HIGHEST
+     * risk among them: the classes run I (minimo) to V (maximo), so the
+     * highest NUMBER is the highest risk.
+     *
+     * Activities the Decreto does not classify (unknown CIIU, or a CIIU
+     * that carries several classes and cannot be told apart without the
+     * description of the specific activity) are skipped — they never lower
+     * the result.
+     *
+     * @param  array<int, string>            $ciius        The CIIU codes of the activities.
+     * @param  array<string, string>|null     $descripciones Optional map of CIIU code => description.
+     * @return array{clase_riesgo_ul_num:int, clase_riesgo_ul_desc:string, fuente:string, ciiu:string, codigo_adicional?:string, descripcion?:string}|null
+     */
+    public static function lookupMany(array $ciius, ?array $descripciones = null): ?array
+    {
+        $best = null;
+        $bestClass = 0;
+
+        foreach ($ciius as $raw) {
+            $code = self::parse((string) $raw)['ciiu'] ?? null;
+
+            if ($code === null) {
+                continue;
+            }
+
+            $description = $descripciones[$code] ?? null;
+            $entry = self::lookup($code, $description);
+
+            if ($entry === null) {
+                continue;
+            }
+
+            $value = (int) $entry['clase_riesgo_ul_num'];
+
+            if ($value > $bestClass) {
+                $bestClass = $value;
+                $best = $entry;
+                $best['ciiu'] = $code;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
      * Split a CIIU input into its 4-digit code and the description it may carry.
      *
      * @return array{ciiu:string, descripcion:string|null}|null

@@ -11,8 +11,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * enrichment endpoints.
  *
  * Shape: `{nit, razon_social, numero_empleados, ciiu_codigo,
- * ciiu_descripcion, clase_riesgo_num, clase_riesgo_desc, sector_economico,
- * fuente_origen, enriquecido_at}`.
+ * ciiu_codigos, ciiu_descripcion, clase_riesgo_num, clase_riesgo_desc,
+ * sector_economico, fuente_origen, enriquecido_at}`.
  */
 class EnriquecimientoResource extends JsonResource
 {
@@ -26,6 +26,7 @@ class EnriquecimientoResource extends JsonResource
             'razon_social' => $enriched->razon_social,
             'numero_empleados' => $enriched->numero_empleados,
             'ciiu_codigo' => $enriched->ciiu_codigo,
+            'ciiu_codigos' => $enriched->ciiu_codigos,
             'ciiu_descripcion' => $enriched->ciiu_descripcion,
             'clase_riesgo_num' => $enriched->clase_riesgo_num,
             'clase_riesgo_desc' => $enriched->clase_riesgo_desc,

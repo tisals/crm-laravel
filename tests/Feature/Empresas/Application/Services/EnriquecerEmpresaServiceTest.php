@@ -563,6 +563,51 @@ class EnriquecerEmpresaServiceTest extends TestCase
     }
 
     #[Test]
+    public function the_highest_risk_among_the_registered_activities_wins(): void
+    {
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME', [
+            'razon_social' => 'ACME',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            // The main activity is software (class I), but the company also
+            // has warehousing registered (class IV): the highest risk wins.
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202', '5310'],
+            'ciiu_descripcion' => 'Desarrollo de sistemas informaticos',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'MCP',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $this->assertNotNull($row);
+        $this->assertSame(4, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('IV', $row->clase_riesgo_ul_desc);
+        // Every registered activity is persisted.
+        $this->assertSame(['6202', '5310'], $row->ciiu_codigos);
+        // The sector still follows the MAIN activity.
+        $this->assertSame('Terciario', $row->sector_economico);
+    }
+
+    #[Test]
     public function mcp_risk_class_stands_when_the_decreto_matrix_does_not_know_the_ciiu(): void
     {
         config()->set('empresas.enable_emission', true);

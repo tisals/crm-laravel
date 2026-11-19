@@ -29,6 +29,7 @@ class EnriquecimientoResourceTest extends TestCase
             fuente_origen: 'socrata',
             enriquecido_at: '2026-11-18T10:00:00Z',
             enriquecimiento_hash: str_repeat('a', 64),
+            ciiu_codigos: ['6202', '5310'],
         );
 
         $array = (new EnriquecimientoResource($enriched))->toArray(Request::create('/'));
@@ -38,6 +39,7 @@ class EnriquecimientoResourceTest extends TestCase
             'razon_social',
             'numero_empleados',
             'ciiu_codigo',
+            'ciiu_codigos',
             'ciiu_descripcion',
             'clase_riesgo_num',
             'clase_riesgo_desc',
@@ -50,6 +52,8 @@ class EnriquecimientoResourceTest extends TestCase
         $this->assertSame(12, $array['numero_empleados']);
         $this->assertSame(1, $array['clase_riesgo_num']);
         $this->assertSame('Terciario', $array['sector_economico']);
+        // Every registered activity is exposed.
+        $this->assertSame(['6202', '5310'], $array['ciiu_codigos']);
     }
 
     #[Test]
