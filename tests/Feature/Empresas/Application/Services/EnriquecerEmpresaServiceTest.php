@@ -69,6 +69,73 @@ class EnriquecerEmpresaServiceTest extends TestCase
         ]);
     }
 
+    #[Test]
+    public function it_looks_the_company_up_by_its_legal_name(): void
+    {
+        // The registry matches companies by name and publishes no domain:
+        // the legal name is the term, the domain is only a hint.
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME S.A.S.',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame('ACME S.A.S.', $this->fakeClient->lastSearchName);
+    }
+
+    #[Test]
+    public function it_enriches_an_entity_without_a_domain(): void
+    {
+        // Only 69% of the entities carry a domain; the rest must still be
+        // enrichable, because the legal name is what finds the company.
+        config()->set('empresas.enable_emission', true);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900123456-8',
+            'nombre' => 'ACME S.A.S.',
+        ]);
+
+        $this->fakeClient->setCandidatos('', [
+            [
+                'razon_social' => 'ACME S.A.S.',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME S.A.S.', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Terciario',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $result = $this->service->execute($entidad->id, '');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('900', $row->nit);
+    }
+
     // ── kill-switch ────────────────────────────────────────────────────
 
     #[Test]
@@ -106,7 +173,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'enriquecido_at' => '2026-10-03T12:00:00Z',
             'enriquecimiento_hash' => str_repeat('c', 64),
         ];
-        Cache::put(CacheKeyDeriver::derive('acmein.com'), $payload, 300);
+        Cache::put(CacheKeyDeriver::derive('ACME S.A.S.'), $payload, 300);
 
         $entidad = $this->makeEntidad();
         $result = $this->service->execute($entidad->id, 'acmein.com');
@@ -324,8 +391,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad = $this->makeEntidad();
         $this->service->execute($entidad->id, 'acmein.com');
 
-        // Cache key derived from dominio.
-        $key = \App\Empresas\Application\Support\CacheKeyDeriver::derive('acmein.com');
+        // Cache key derived from the lookup term (the legal name).
+        $key = \App\Empresas\Application\Support\CacheKeyDeriver::derive('ACME S.A.S.');
         $cached = Cache::get($key);
 
         $this->assertIsArray($cached);
@@ -364,7 +431,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad = $this->makeEntidad();
         $this->service->execute($entidad->id, 'acmein.com');
 
-        $inflightKey = \App\Empresas\Application\Support\CacheKeyDeriver::derive('acmein.com') . '.inflight';
+        $inflightKey = \App\Empresas\Application\Support\CacheKeyDeriver::derive('ACME S.A.S.') . '.inflight';
         $this->assertFalse(Cache::has($inflightKey), 'inflight flag must be cleared after a successful run');
     }
 
@@ -376,7 +443,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         // Pre-populate cache with an OLD payload that would otherwise
         // short-circuit the lookup.
         Cache::put(
-            CacheKeyDeriver::derive('acmein.com'),
+            CacheKeyDeriver::derive('ACME S.A.S.'),
             [
                 'razon_social' => 'STALE',
                 'nit' => 'OLD',
@@ -461,7 +528,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad->update(['dominio' => 'locked.com']);
 
         // Hold the lock externally to verify the service DOES use Cache::lock.
-        $lockKey = CacheKeyDeriver::derive('locked.com') . '.lock';
+        $lockKey = CacheKeyDeriver::derive('ACME S.A.S.') . '.lock';
         $lock = Cache::lock($lockKey, 10);
         $this->assertTrue($lock->get());
 

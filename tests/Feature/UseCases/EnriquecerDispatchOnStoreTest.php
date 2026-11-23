@@ -38,18 +38,23 @@ class EnriquecerDispatchOnStoreTest extends TestCase
         $entidad = $useCase->execute($this->data('tecnoinnsoft.com'));
 
         Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
-            return $job->entidadId === (int) $entidad->id && $job->dominio === 'tecnoinnsoft.com';
+            return $job->entidadId === (int) $entidad->id && $job->termino === 'tecnoinnsoft.com';
         });
     }
 
     #[Test]
-    public function it_does_not_dispatch_the_job_without_a_domain(): void
+    public function it_dispatches_the_job_without_a_domain_using_the_legal_name(): void
     {
+        // Only 69% of the entities carry a domain, and the national
+        // registry matches companies by NAME (it publishes no domain at
+        // all), so an entity without a domain must still be enrichable.
         Queue::fake();
 
         $useCase = app(StoreEntidadUseCase::class);
-        $useCase->execute($this->data(null));
+        $entidad = $useCase->execute($this->data(null));
 
-        Queue::assertNothingPushed();
+        Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
+            return $job->entidadId === (int) $entidad->id && $job->termino === 'Tecnoinnsoft SAS';
+        });
     }
 }

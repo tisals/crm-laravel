@@ -39,8 +39,11 @@ class EnrichEntitiesCommand extends Command
             $entidades = collect([$entidad]);
         } else {
             $query = Entidad::query()
-                ->whereNotNull('dominio')
-                ->where('dominio', '<>', '')
+                // The legal name is the term the registry matches on; only
+                // 69% of the entities carry a domain, so filtering by it
+                // left a third of the directory out.
+                ->whereNotNull('nombre')
+                ->where('nombre', '<>', '')
                 ->orderBy('id');
 
             if (! $this->option('force')) {
@@ -87,12 +90,20 @@ class EnrichEntitiesCommand extends Command
         $bar->start();
 
         foreach ($entidades as $entidad) {
+            // The lookup term: the domain when there is one, the legal name
+            // otherwise (the registry matches by name and has no domain).
+            $termino = trim((string) $entidad->dominio);
+
+            if ($termino === '') {
+                $termino = trim((string) $entidad->nombre);
+            }
+
             try {
                 if ($sync) {
-                    $job = new EnriquecerEmpresaJob($entidad->id, (string) $entidad->dominio, $force);
+                    $job = new EnriquecerEmpresaJob($entidad->id, $termino, $force);
                     $job->handle(app(\App\Empresas\Application\Services\EnriquecerEmpresaService::class));
                 } else {
-                    EnriquecerEmpresaJob::dispatch($entidad->id, (string) $entidad->dominio, $force);
+                    EnriquecerEmpresaJob::dispatch($entidad->id, $termino, $force);
                 }
 
                 $queued++;

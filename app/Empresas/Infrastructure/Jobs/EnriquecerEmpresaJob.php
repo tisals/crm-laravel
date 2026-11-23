@@ -45,7 +45,12 @@ class EnriquecerEmpresaJob implements ShouldQueue
 
     public function __construct(
         public readonly int $entidadId,
-        public readonly string $dominio,
+        /**
+         * The lookup term: the company's legal name, or its domain when
+         * there is one. The national registry matches by name, so the name
+         * is what finds the company.
+         */
+        public readonly string $termino,
         public readonly bool $forceFresh = false,
     ) {
         $this->queue = 'webhooks';
@@ -73,7 +78,7 @@ class EnriquecerEmpresaJob implements ShouldQueue
     {
         $service->execute(
             entidadId: $this->entidadId,
-            dominio: $this->dominio,
+            dominio: $this->termino,
             forceFresh: $this->forceFresh,
         );
     }

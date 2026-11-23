@@ -53,8 +53,11 @@ class EmpresasEnrichmentController extends Controller
 
         $dominio = trim((string) ($request->input('dominio') ?: $entidad->dominio));
         $razonSocialONit = trim((string) $request->input('razon_social_or_nit'));
+        // The legal name is the term the registry answers to; the domain is
+        // only a hint (only 69% of the entities carry one).
+        $nombre = trim((string) $entidad->nombre);
 
-        if ($dominio === '' && $razonSocialONit === '') {
+        if ($dominio === '' && $razonSocialONit === '' && $nombre === '') {
             return $this->errorResponse('no_dominio', 422);
         }
 
@@ -76,7 +79,7 @@ class EmpresasEnrichmentController extends Controller
             );
         }
 
-        EnriquecerEmpresaJob::dispatch($entidad->id, $dominio)->afterCommit();
+        EnriquecerEmpresaJob::dispatch($entidad->id, $dominio !== '' ? $dominio : $nombre)->afterCommit();
 
         return $this->successResponse([
             'entidad_id' => $entidad->id,

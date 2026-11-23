@@ -41,7 +41,7 @@ class EnriquecerDispatchOnUpdateTest extends TestCase
         $useCase->execute($entidad->id, ['dominio' => 'tecnologico.com']);
 
         Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
-            return $job->entidadId === $entidad->id && $job->dominio === 'tecnologico.com';
+            return $job->entidadId === $entidad->id && $job->termino === 'tecnologico.com';
         });
     }
 
@@ -52,9 +52,26 @@ class EnriquecerDispatchOnUpdateTest extends TestCase
         $entidad = $this->makeEntidad();
 
         $useCase = app(UpdateEntidadUseCase::class);
-        $useCase->execute($entidad->id, ['nombre' => 'Tecnoinnsoft S.A.S.']);
+        $useCase->execute($entidad->id, ['estado' => 'Prospecto']);
 
         Queue::assertNothingPushed();
+    }
+
+    #[Test]
+    public function it_dispatches_the_job_when_the_legal_name_changes(): void
+    {
+        // The registry matches companies by NAME, so a new legal name is
+        // another company (or at least another lookup): the enrichment has
+        // to run again.
+        Queue::fake();
+        $entidad = $this->makeEntidad();
+
+        $useCase = app(UpdateEntidadUseCase::class);
+        $useCase->execute($entidad->id, ['nombre' => 'Tecnoinnsoft S.A.S.']);
+
+        Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
+            return $job->entidadId === $entidad->id && $job->termino === 'Tecnoinnsoft S.A.S.';
+        });
     }
 
     #[Test]
@@ -70,7 +87,7 @@ class EnriquecerDispatchOnUpdateTest extends TestCase
         $useCase->execute($entidad->id, ['dominio' => 'tecnoinnsoft.com']);
 
         Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
-            return $job->entidadId === $entidad->id && $job->dominio === 'tecnoinnsoft.com';
+            return $job->entidadId === $entidad->id && $job->termino === 'tecnoinnsoft.com';
         });
     }
 }

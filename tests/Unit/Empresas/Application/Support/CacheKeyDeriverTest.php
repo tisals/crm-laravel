@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  *     cached entry for 'tecnoinn.com',
  *   - trim leading/trailing whitespace (some clients send ' host.com '),
  *   - yield a 64-char hex string (SHA-256),
- *   - be namespaced under `empresa_enrichment:dominio:` so a future
+ *   - be namespaced under `empresa_enrichment:termino:` so a future
  *     `Cache::tags()` call can flush it cleanly.
  */
 class CacheKeyDeriverTest extends TestCase
@@ -25,8 +25,8 @@ class CacheKeyDeriverTest extends TestCase
     {
         $key = CacheKeyDeriver::derive('tecnoinnsoft.com');
 
-        $this->assertStringStartsWith('empresa_enrichment:dominio:', $key);
-        $suffix = substr($key, strlen('empresa_enrichment:dominio:'));
+        $this->assertStringStartsWith('empresa_enrichment:termino:', $key);
+        $suffix = substr($key, strlen('empresa_enrichment:termino:'));
         $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $suffix);
     }
 
@@ -85,7 +85,7 @@ class CacheKeyDeriverTest extends TestCase
         $a = CacheKeyDeriver::derive('');
         $b = CacheKeyDeriver::derive('');
 
-        $this->assertStringStartsWith('empresa_enrichment:dominio:', $a);
+        $this->assertStringStartsWith('empresa_enrichment:termino:', $a);
         $this->assertSame($a, $b);
     }
 
@@ -93,7 +93,7 @@ class CacheKeyDeriverTest extends TestCase
     public function derive_matches_a_manually_computed_sha256(): void
     {
         $dominio = 'TecnoINNsoft.com';
-        $expected = 'empresa_enrichment:dominio:' . hash('sha256', strtolower(trim($dominio)));
+        $expected = 'empresa_enrichment:termino:' . hash('sha256', strtolower(trim($dominio)));
 
         $this->assertSame($expected, CacheKeyDeriver::derive($dominio));
     }

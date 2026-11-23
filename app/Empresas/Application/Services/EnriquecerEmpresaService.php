@@ -78,7 +78,26 @@ class EnriquecerEmpresaService
             return new ServiceResult(ServiceResultStatus::SkippedKillSwitch);
         }
 
-        $cacheKey = $this->cacheKeys::derive($dominio);
+        // 2. The lookup term. The LEGAL NAME is the key: the national
+        //    registry matches companies by name and publishes no domain at
+        //    all. Only 69% of the entities carry a domain but 100% carry a
+        //    legal name, so keying by domain left a third of the directory
+        //    out (and without cache).
+        $nombre = $this->detectEntidadNombre($entidadId);
+        $razonSocialONit = $razonSocialONit !== null ? trim($razonSocialONit) : null;
+
+        $termino = ($razonSocialONit !== null && $razonSocialONit !== '')
+            ? $razonSocialONit
+            : ($nombre ?? trim($dominio));
+
+        if ($termino === '') {
+            $this->logger->warning('empresa_enrichment.no_lookup_term', [
+                'entidad_id' => $entidadId,
+            ]);
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        $cacheKey = $this->cacheKeys::derive($termino);
         $lockKey = $cacheKey . '.lock';
         $inflightKey = $cacheKey . '.inflight';
 
@@ -115,7 +134,7 @@ class EnriquecerEmpresaService
         // wait up to 5s for the leader to populate the cache.
         try {
             $result = Cache::lock($lockKey, 10)->block(5, function () use (
-                $entidadId, $dominio, $cacheKey, $inflightKey, $forceFresh, $razonSocialONit
+                $entidadId, $dominio, $nombre, $cacheKey, $inflightKey, $forceFresh, $razonSocialONit
             ) {
                 // 3a. Re-check the cache under the lock (another worker
                 // may have populated it while we waited for the lock).
@@ -139,7 +158,7 @@ class EnriquecerEmpresaService
                 Cache::add($inflightKey, true, 30);
 
                 try {
-                    return $this->runFreshLookup($entidadId, $dominio, $cacheKey, $razonSocialONit);
+                    return $this->runFreshLookup($entidadId, $dominio, $cacheKey, $razonSocialONit, $nombre);
                 } finally {
                     Cache::forget($inflightKey);
                 }
@@ -243,6 +262,7 @@ class EnriquecerEmpresaService
         string $dominio,
         string $cacheKey,
         ?string $razonSocialONit = null,
+        ?string $nombre = null,
     ): ServiceResult {
         if ($razonSocialONit !== null && trim($razonSocialONit) !== '') {
             // Direct resolution — the caller already knows the company.
@@ -265,7 +285,7 @@ class EnriquecerEmpresaService
         try {
             $candidatosRaw = $this->mcp->buscarPorDominio(
                 $dominio,
-                $this->detectEntidadNombre($entidadId),
+                $nombre ?? $this->detectEntidadNombre($entidadId),
             );
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [

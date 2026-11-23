@@ -28,14 +28,22 @@ class UpdateEntidadUseCase
     {
         $entidad = $this->repository->update($id, $data);
 
-        $dominio = trim((string) ($data['dominio'] ?? ''));
+        // The lookup term: the domain when the payload carries one, the
+        // legal name otherwise. The national registry matches companies by
+        // name and has no domain, so an entity without a domain must still
+        // be enrichable (only 69% of them carry one).
+        $termino = trim((string) ($data['dominio'] ?? ''));
 
-        if ($dominio !== '') {
-            // The id and the domain come from the request, not from the
+        if ($termino === '') {
+            $termino = trim((string) ($data['nombre'] ?? ''));
+        }
+
+        if ($termino !== '') {
+            // The id and the term come from the request, not from the
             // entity read-back: the read connection is a different session
             // and does not see the row while the write is still inside a
             // transaction.
-            $this->dispatchEnrichmentFor($id, $dominio);
+            $this->dispatchEnrichmentFor($id, $termino);
         }
 
         return $entidad;

@@ -33,6 +33,12 @@ class McpEmpresaClientRestFake implements McpEmpresaClient
     public int $consultarCalls = 0;
 
     /**
+     * The legal name of the last candidate search — the term the registry
+     * is queried with.
+     */
+    public ?string $lastSearchName = null;
+
+    /**
      * Pre-populate the homonymia candidate list returned by the next
      * `buscarPorDominio()` call for the given domain.
      *
@@ -70,6 +76,7 @@ class McpEmpresaClientRestFake implements McpEmpresaClient
     public function buscarPorDominio(string $dominio, ?string $nombre = null): array
     {
         $this->buscarCalls++;
+        $this->lastSearchName = $nombre;
         $this->maybeThrow();
         $this->maybeDelay();
 

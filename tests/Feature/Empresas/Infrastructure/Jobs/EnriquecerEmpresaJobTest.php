@@ -26,7 +26,7 @@ use Tests\TestCase;
  *   - Tries:       3
  *   - Backoff:     [60, 120, 180] seconds
  *   - Timeout:     30s (failOnTimeout)
- *   - Payload:     { entidad_id: int, dominio: string, forceFresh?: bool }
+ *   - Payload:     { entidad_id: int, termino: string, forceFresh?: bool }
  *   - On success:  `EnriquecerEmpresaService::execute()` runs, returns
  *                  ServiceResult, the Job does not inspect it
  *   - On failure:  emits `EmpresaEnriquecimientoFailed` event with
@@ -68,7 +68,7 @@ class EnriquecerEmpresaJobTest extends TestCase
 
         EnriquecerEmpresaJob::dispatch(
             entidadId: 42,
-            dominio: 'acmein.com',
+            termino: 'acmein.com',
         );
 
         Queue::assertPushedOn(
@@ -76,7 +76,7 @@ class EnriquecerEmpresaJobTest extends TestCase
             EnriquecerEmpresaJob::class,
             function (EnriquecerEmpresaJob $job) {
                 return $job->entidadId === 42
-                    && $job->dominio === 'acmein.com'
+                    && $job->termino === 'acmein.com'
                     && $job->forceFresh === false;
             }
         );
@@ -89,7 +89,7 @@ class EnriquecerEmpresaJobTest extends TestCase
 
         EnriquecerEmpresaJob::dispatch(
             entidadId: 7,
-            dominio: 'forced.com',
+            termino: 'forced.com',
             forceFresh: true,
         );
 
@@ -98,7 +98,7 @@ class EnriquecerEmpresaJobTest extends TestCase
             EnriquecerEmpresaJob::class,
             function (EnriquecerEmpresaJob $job) {
                 return $job->entidadId === 7
-                    && $job->dominio === 'forced.com'
+                    && $job->termino === 'forced.com'
                     && $job->forceFresh === true;
             }
         );
@@ -278,7 +278,7 @@ $service = $this->createMock(EnriquecerEmpresaService::class);
 
         EnriquecerEmpresaJob::dispatchSync(
             entidadId: $entidad->id,
-            dominio: 'acmein.com',
+            termino: 'acmein.com',
         );
 
         // Side effect: the EnriquecerEmpresaService ran and persisted
