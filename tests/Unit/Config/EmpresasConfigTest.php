@@ -42,7 +42,7 @@ class EmpresasConfigTest extends TestCase
         $this->assertSame('mask', $defaults['habeas_data_mode']);
         $this->assertTrue($defaults['enable_emission']);
         // The national registry takes 5-40s per lookup -> a generous timeout.
-        $this->assertSame(120, $defaults['mcp_timeout']);
+        $this->assertSame(300, $defaults['mcp_timeout']);
         $this->assertSame(3, $defaults['mcp_max_retries']);
     }
 

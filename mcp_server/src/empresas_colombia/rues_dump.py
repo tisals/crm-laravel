@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import unicodedata
 from typing import Any, Optional
 
 import httpx
@@ -38,8 +39,8 @@ ACTIVE_STATE = "ACTIVA"
 
 #: The registry occasionally hangs for more than a minute on a query that
 #: usually answers in a second. One attempt is capped so the retry still
-#: fits in the caller's budget (the Laravel side waits 120s).
-ATTEMPT_TIMEOUT_S = 45.0
+#: fits in the caller's budget (the Laravel side waits 300s).
+ATTEMPT_TIMEOUT_S = 40.0
 
 #: How many times a failed attempt is repeated.
 MAX_ATTEMPTS = 2
@@ -58,8 +59,20 @@ MATCH_THRESHOLD = 0.6
 
 
 def normalize(text: str) -> str:
-    """Uppercase and drop every non-alphanumeric character."""
-    return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+    """Uppercase, drop the accents and every non-alphanumeric character.
+
+    The accents are TRANSLITERATED, not dropped: the registry writes
+    "PROTECCION" while the CRM writes "PROTECCIÓN", and dropping the
+    accented letter instead of transliterating it made the two names
+    incomparable ("PROTECCIN" vs "PROTECCION") — which sent every accented
+    company down the slow scan.
+    """
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    without_accents = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+
+    return re.sub(r"[^A-Z0-9]", "", without_accents.upper())
 
 
 def name_clause(term: str) -> str:
@@ -85,7 +98,7 @@ def prefix_clause(prefix: str) -> str:
     The column is compared with ``upper()``, so the pattern MUST be
     uppercase too: ``upper(razon_social) LIKE 'ALTYCOM%'``.
     """
-    cleaned = re.sub(r"[^A-Za-z0-9 ]", " ", (prefix or "")).strip().upper()
+    cleaned = re.sub(r"[^A-Za-z0-9 ]", " ", _strip_accents(prefix or "")).strip().upper()
 
     if not cleaned:
         raise ValueError("the search prefix is empty")
@@ -103,7 +116,7 @@ def prefixes(nombre: str) -> list[str]:
     tried as well: it matches every company starting with that word, and
     the similarity decides which one is the company.
     """
-    words = re.sub(r"[^A-Za-z0-9 ]", " ", (nombre or "")).split()
+    words = re.sub(r"[^A-Za-z0-9 ]", " ", _strip_accents(nombre or "")).split()
     out: list[str] = []
 
     for count in (2, 1):
@@ -125,9 +138,16 @@ LEGAL_FORM = re.compile(
 )
 
 
+def _strip_accents(text: str) -> str:
+    """Transliterate the accents (PROTECCIÓN -> PROTECCION)."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def _tokens(text: str) -> set[str]:
     """The words of a name, without its legal form."""
-    cleaned = LEGAL_FORM.sub(" ", text or "")
+    cleaned = LEGAL_FORM.sub(" ", _strip_accents(text or ""))
 
     return {token for token in re.findall(r"[A-Z0-9]+", cleaned.upper()) if token}
 
@@ -368,8 +388,9 @@ async def search(
             # The prefix was too coarse: no candidate looks like the
             # company, so the precise scan answers.
 
-        # 3. The slow, space-insensitive scan.
-        rows = await _query_with_retry(client, name_clause(nombre) + state, limit, base_url)
+        # 3. The slow, space-insensitive scan. It is the last resort and it
+        # is not repeated: the prefixes were already given their retry.
+        rows, _failed = await _query(client, name_clause(nombre) + state, limit, base_url)
 
         records = [
             record
