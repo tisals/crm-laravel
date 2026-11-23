@@ -77,8 +77,8 @@ class EmpresasServiceProviderTest extends TestCase
         $defaults = ConfigDefaults::of('empresas.php');
 
         $this->assertSame('http://localhost:8000', $defaults['mcp_url']);
-        // The national registry takes 5-40s per lookup -> a generous timeout.
-        $this->assertSame(120, $defaults['mcp_timeout']);
+        // The registry can take minutes: the client waits 300s.
+        $this->assertSame(300, $defaults['mcp_timeout']);
         $this->assertSame(86400, $defaults['cache_ttl']);
         $this->assertSame(3, $defaults['mcp_max_retries']);
         $this->assertSame('mask', $defaults['habeas_data_mode']);
