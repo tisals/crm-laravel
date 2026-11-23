@@ -1,0 +1,95 @@
+# Contrato del API para el front — datos de la empresa
+
+Lo que el front recibe hoy, después de la consolidación del enriquecimiento
+en la tabla `entidad`. Todo va por endpoints que el front **ya consume**:
+no hay ningún endpoint nuevo para los datos de la empresa.
+
+> Este repo es API-only. El front es la app FastAPI de al lado; este
+> documento es el contrato que esa app debe leer.
+
+## `GET /api/v1/entidad/{id}`
+
+Campos nuevos (los que el enriquecimiento resolvió):
+
+| Campo | Tipo | Qué es | Ejemplo |
+|---|---|---|---|
+| `nit` | string \| null | NIT del registro nacional (Confecámaras) | `"901222067"` |
+| `ciiu_codigo` | string \| null | Actividad económica **principal** (CIIU de 4 dígitos) | `"8220"` |
+| `ciiu_codigos` | string[] | **Todas** las actividades registradas (hasta 4), la principal primero | `["8220","8299","4741"]` |
+| `clase_riesgo_ul_num` | int \| null | Clase de riesgo del Decreto 768/2022 (1..5; **1 = mínimo**, 5 = máximo) | `4` |
+| `clase_riesgo_ul_desc` | string \| null | La clase en romano | `"IV"` |
+| `sector_economico` | string \| null | Primario / Secundario / Terciario (sale del CIIU principal) | `"Terciario"` |
+| `camara_comercio` | string \| null | Cámara donde está registrada | `"BARRANQUILLA"` |
+| `matricula` | string \| null | Matrícula mercantil | `"857999"` |
+| `fuente_enriquecimiento` | string \| null | `rues` \| `socrata` \| `manual` | `"rues"` |
+| `enriquecido_at` | string \| null | ISO 8601 | `"2026-11-19T20:38:23+00:00"` |
+| `enrichment_status` | string | `pending` \| `enriched` \| `needs_selection` \| `failed` \| `skipped` | `"enriched"` |
+
+Campos que **ya existían** y ahora se completan:
+
+| Campo | Qué pasa |
+|---|---|
+| `identificacion` | El identificador propio del CRM. **No se toca** con el enriquecimiento (es UNIQUE). |
+| `cantidad_empleados` | Se llena cuando la fuente conoce el headcount. Hoy sólo el dataset regional de Pereira lo trae, así que suele ir `null`/`0`. |
+| `direccion`, `email`, `telefono`, `red_social_url` | Se conservan (los leen otros módulos) y además quedan como canales tipados en `entidad_canal`. |
+
+### La clase de riesgo no siempre viene
+
+La clase pertenece a la **actividad**, no al código CIIU: 129 de los 493
+códigos del Decreto llevan más de una clase y se distinguen por la
+descripción de la actividad, que el registro público no publica. Con los
+datos públicos se resuelven **366 de los 493 códigos (74,2 %)** → el resto
+queda en `null` con el resto del payload intacto.
+
+Cuando una empresa tiene varias actividades registradas, la clase es **la
+más alta entre ellas** (I = mínimo … V = máximo).
+
+## `GET /api/v1/entidad/{id}/canales`
+
+Endpoint **nuevo**. Los canales de contacto de la empresa, tipados:
+
+```json
+{
+  "success": true,
+  "data": [
+    { "id": 1, "entidad_id": 2073, "tipo": "instagram", "valor": "instagram.com/ziellointimo",
+      "etiqueta": null, "es_principal": true, "fuente": "migracion", "estado": "Activo" },
+    { "id": 2, "entidad_id": 2073, "tipo": "direccion", "valor": "Cra 43A # 18-50",
+      "etiqueta": null, "es_principal": true, "fuente": "migracion", "estado": "Activo" }
+  ]
+}
+```
+
+| `tipo` | Valores |
+|---|---|
+| teléfono | `telefono`, `movil`, `whatsapp` |
+| correo | `email` |
+| web | `web`, `facebook`, `instagram`, `linkedin`, `twitter`, `tiktok`, `youtube` |
+| otros | `direccion`, `rut`, `otro` |
+
+Los canales llegan ordenados: primero los `es_principal`.
+
+## Las sedes
+
+Las sedes van en **`lugares_entidad`**, que ya existía (con sus 5 endpoints
+CRUD bajo `/api/v1/entidad/{id}/lugares`). No se creó ninguna tabla para
+ellas. Hoy la tabla está vacía: el registro nacional publica la matrícula y
+la cámara de comercio, pero no las direcciones.
+
+## Endpoints del enriquecimiento (sin cambios)
+
+| Endpoint | Qué hace |
+|---|---|
+| `POST /api/v1/entidad/{id}/enriquecer` | Dispara el enriquecimiento. Por defecto encola y responde `202`; con `{"sync": true}` corre en línea (da `504` si tarda más de 60 s — nginx). |
+| `GET /api/v1/entidad/{id}/enriquecimiento/candidatos` | Los candidatos de la homonimia, mientras `enrichment_status = 'needs_selection'`. |
+| `POST /api/v1/entidad/{id}/enriquecer/seleccionar` | Resuelve el candidato que el usuario elija. |
+
+## Qué tiene que mostrar el front
+
+1. **NIT, CIIU, clase de riesgo y sector** en la ficha de la entidad: ya
+   vienen en `GET /api/v1/entidad/{id}`, no hay que pedir nada nuevo.
+2. **Los canales** en una sección aparte: `GET /api/v1/entidad/{id}/canales`.
+3. **La homonimia**: cuando `enrichment_status = 'needs_selection'`, ofrecer
+   los candidatos para que el usuario elija.
+4. **El estado**: `pending` (nada aún) / `enriched` / `needs_selection` /
+   `failed` / `skipped`.

@@ -4,6 +4,23 @@ Guía operativa del "complemento de datos": cómo se enriquece una entidad con l
 datos públicos de la empresa (NIT, CIIU, número de empleados, clase de riesgo
 ARL y sector económico) y de dónde sale cada dato.
 
+## Dónde queda cada dato
+
+El enriquecimiento **completa la entidad**: no hay tabla anexa.
+
+| Dato | Dónde vive |
+|---|---|
+| NIT del registro, CIIU principal, CIIUs (4), clase de riesgo, sector, cámara, matrícula, estado del pipeline, fecha y fuente | **`entidad`** (columnas propias) |
+| Headcount | **`entidad.cantidad_empleados`** (columna que ya existía) |
+| Canales de contacto (tel, móvil, email, web, redes, dirección) | **`entidad_canal`** — una fila por canal, con su `tipo` |
+| Sedes | **`lugares_entidad`** (ya existía, con sus 5 endpoints) |
+
+> `entidad.identificacion` conserva su índice **UNIQUE** y no se toca con el
+> enriquecimiento: el NIT del registro va a `entidad.nit`, que es **no
+> único** a propósito — la misma empresa aparece como varias entidades (33
+> NIT ya están repetidos, uno en 7). Con un índice único ahí el backfill
+> reventaría con *duplicate key* en la segunda fila.
+
 ## Fuentes de datos
 
 | Dato | Origen |
@@ -28,7 +45,7 @@ registrada.
 | Campo | Significado |
 |---|---|
 | `ciiu_codigo` | la actividad **primaria** (la principal de la empresa) — de ella sale el sector económico |
-| `ciiu_codigos` | la lista completa, primaria primero (columna `entidad_enriquecimiento.ciiu_codigos`) |
+| `ciiu_codigos` | la lista completa, primaria primero (columna `entidad.ciiu_codigos`) |
 
 **La clase de riesgo es la más alta entre las actividades registradas.** El
 Decreto 768/2022 clasifica cada *actividad*, y el nivel que le aplica al
@@ -156,6 +173,35 @@ distingue las clases a nivel de **subactividad de 7 dígitos** y el registro
 sólo publica el CIIU de 4. Con los datos públicos disponibles se resuelven
 **366 de los 493 códigos** (74,2 %).
 
+## Canales de contacto
+
+`entidad_canal` lleva un canal por fila, con su `tipo`:
+
+```json
+{ "entidad_id": 2073, "tipo": "instagram", "valor": "instagram.com/ziellointimo",
+  "etiqueta": null, "es_principal": true, "fuente": "migracion", "estado": "Activo" }
+```
+
+Tipos: `telefono`, `movil`, `whatsapp`, `email`, `web`, `facebook`,
+`instagram`, `linkedin`, `twitter`, `tiktok`, `youtube`, `direccion`, `rut`,
+`otro`.
+
+Se lee en `GET /api/v1/entidad/{id}/canales`. Hoy la tabla se sembró con lo
+que el CRM ya tenía (104 direcciones y 16 redes sociales); el resto depende
+de que el pipeline de extracción cargue los canales — esa es la siguiente
+tanda, no está en este módulo.
+
+> Las columnas legacy `entidad.direccion`, `entidad.email`,
+> `entidad.telefono` y `entidad.red_social_url` **se conservan**: otros
+> módulos las leen. `entidad_canal` es la vista completa, no un reemplazo.
+
+## Sedes
+
+Las sedes van en **`lugares_entidad`** (tabla y endpoints preexistentes:
+`GET|POST /api/v1/entidad/{id}/lugares`, etc.). No se creó ninguna tabla
+para ellas. Hoy está vacía: el registro nacional publica la matrícula y la
+cámara de comercio, pero no las direcciones de cada sede.
+
 ## Backfill
 
 ```bash
@@ -177,6 +223,12 @@ backfill completo (1.694 entidades) es lento por diseño.
 > El modo `sync: true` del endpoint da **504**: nginx usa fastcgi con 60 s y
 > la consulta al registro puede tardar más. El flujo asíncrono (202 + worker)
 > es el que funciona.
+
+## Lo que ve el front
+
+El contrato que consume la app front está en
+[`Api-contrato-enriquecimiento.md`](Api-contrato-enriquecimiento.md): los
+campos nuevos de `GET /api/v1/entidad/{id}` y el endpoint de canales.
 
 ## Procedimiento de sincronización de la matriz del Decreto
 
