@@ -5,7 +5,9 @@ namespace Tests\Feature\Empresas\Infrastructure\Persistence;
 use App\Empresas\Domain\Entities\EmpresaEnriquecida;
 use App\Empresas\Domain\Ports\EnriquecimientoRepository;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
+use App\Models\Contacto;
 use App\Models\Entidad;
+use App\Models\Persona;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -129,6 +131,129 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
         $this->repo()->upsert($entidad->id, $payload);
 
         $this->assertSame(12, Entidad::find($entidad->id)->cantidad_empleados);
+    }
+
+    #[Test]
+    public function it_records_the_legal_representative_as_a_person_and_a_contact(): void
+    {
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'tipo_sociedad' => 'SOCIEDAD COMERCIAL',
+            'organizacion_juridica' => 'SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS',
+            'sigla' => 'ACME',
+            'representante_legal' => 'AADIL HMAMOUCH',
+            'representante_legal_id' => 'NNCPH1656',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        // The company keeps its legal form.
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('SOCIEDAD COMERCIAL', $row->tipo_sociedad);
+        $this->assertSame('ACME', $row->sigla);
+
+        // The representative becomes a person...
+        $persona = Persona::where('nombres', 'AADIL HMAMOUCH')->first();
+        $this->assertNotNull($persona);
+        $this->assertSame('NNCPH1656', $persona->identificacion_numero);
+
+        // ...and a contact of the entity.
+        $contacto = Contacto::where('entidad_id', $entidad->id)
+            ->where('cargo', 'Representante Legal')
+            ->first();
+        $this->assertNotNull($contacto);
+        $this->assertSame($persona->id, (int) $contacto->persona_id);
+        $this->assertSame('rues', $contacto->fuente);
+    }
+
+    #[Test]
+    public function it_does_not_record_a_representative_that_is_a_company(): void
+    {
+        // 20,6% of the representatives the registry publishes are another
+        // COMPANY (they carry a legal form or a tax id), not a person.
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => '1717 FREEMASON COFFEE COMPANY S.A.S.',
+            'representante_legal_id' => '900836120',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        $this->assertSame(0, Persona::count());
+        $this->assertSame(0, Contacto::where('cargo', 'Representante Legal')->count());
+    }
+
+    #[Test]
+    public function it_does_not_record_a_representative_that_is_junk(): void
+    {
+        // 4,6% of the field is "-" or ".  .".
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => '-',
+            'representante_legal_id' => '0000000000000',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        $this->assertSame(0, Persona::count());
+        $this->assertSame(0, Contacto::where('cargo', 'Representante Legal')->count());
+    }
+
+    #[Test]
+    public function it_does_not_duplicate_the_representative_on_a_second_run(): void
+    {
+        $entidad = $this->makeEntidad();
+        $payload = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => 'AADIL HMAMOUCH',
+            'representante_legal_id' => 'NNCPH1656',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->repo()->upsert($entidad->id, $payload);
+        $this->repo()->upsert($entidad->id, $payload);
+
+        $this->assertSame(1, Persona::count());
+        $this->assertSame(1, Contacto::where('entidad_id', $entidad->id)->count());
     }
 
     #[Test]

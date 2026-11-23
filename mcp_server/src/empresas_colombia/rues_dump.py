@@ -213,6 +213,12 @@ def _to_record(row: dict[str, Any]) -> dict[str, Any]:
         "matricula": str(row.get("matricula") or "").strip(),
         "estado_matricula": str(row.get("estado_matricula") or "").strip(),
         "tipo_sociedad": str(row.get("tipo_sociedad") or "").strip(),
+        "organizacion_juridica": str(row.get("organizacion_juridica") or "").strip(),
+        "sigla": str(row.get("sigla") or "").strip(),
+        "representante_legal": str(row.get("representante_legal") or "").strip(),
+        "representante_legal_id": str(
+            row.get("num_identificacion_representante_legal") or ""
+        ).strip(),
         "fuente": "rues",
     }
 

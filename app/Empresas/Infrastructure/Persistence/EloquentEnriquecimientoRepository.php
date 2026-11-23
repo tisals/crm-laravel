@@ -4,7 +4,9 @@ namespace App\Empresas\Infrastructure\Persistence;
 
 use App\Empresas\Domain\Entities\EmpresaEnriquecida;
 use App\Empresas\Domain\Ports\EnriquecimientoRepository;
+use App\Models\Contacto;
 use App\Models\Entidad;
+use App\Models\Persona;
 
 /**
  * PR3 of `complementar-entidad` — Eloquent implementation of the
@@ -19,6 +21,11 @@ use App\Models\Entidad;
  */
 class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
 {
+    /**
+     * The cargo the legal representative carries in the contact list.
+     */
+    private const CARGO_REPRESENTANTE = 'Representante Legal';
+
     public function upsert(int $entidadId, EmpresaEnriquecida $data): void
     {
         $entidad = Entidad::find($entidadId);
@@ -35,6 +42,9 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         $entidad->sector_economico = $data->sector_economico;
         $entidad->camara_comercio = $data->camara_comercio;
         $entidad->matricula = $data->matricula;
+        $entidad->sigla = $data->sigla;
+        $entidad->tipo_sociedad = $data->tipo_sociedad;
+        $entidad->organizacion_juridica = $data->organizacion_juridica;
         $entidad->fuente_enriquecimiento = $data->fuente_origen;
         $entidad->enriquecido_at = $data->enriquecido_at;
         $entidad->enrichment_status = 'enriched';
@@ -48,6 +58,8 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         }
 
         $entidad->save();
+
+        $this->upsertRepresentanteLegal($entidadId, $data);
     }
 
     public function findByEntidadId(int $entidadId): ?Entidad
@@ -93,5 +105,168 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         $entidad->enrichment_status = 'needs_selection';
         $entidad->candidatos_json = $candidatos;
         $entidad->save();
+    }
+
+    /**
+     * Record the company's legal representative.
+     *
+     * The registry publishes a legal representative for 45% of the active
+     * companies, but the field is dirty: 4,6% is junk ("-", ".  .") and
+     * 20,6% is another COMPANY (the representative is a legal person). Only
+     * what looks like a natural person becomes a record.
+     *
+     * The person goes to `personas` (the person registry, with the identity)
+     * and the link to the company to `contacto` (the person in the context
+     * of this entity), which is where the CRM works its contacts.
+     *
+     * @param  string  $nombre     The name, as the registry publishes it.
+     * @param  string  $documento  The document of the representative.
+     */
+    private function upsertRepresentanteLegal(int $entidadId, EmpresaEnriquecida $data): void
+    {
+        $nombre = trim($data->representante_legal);
+
+        if ($nombre === '' || ! $this->esNombreDePersona($nombre)) {
+            return;
+        }
+
+        $documento = $this->normalizarDocumento($data->representante_legal_id);
+
+        $persona = $this->findOrCreatePersona($nombre, $documento);
+
+        if ($persona === null) {
+            return;
+        }
+
+        $contacto = Contacto::where('entidad_id', $entidadId)
+            ->where('cargo', self::CARGO_REPRESENTANTE)
+            ->first();
+
+        if ($contacto === null) {
+            $contacto = new Contacto();
+            $contacto->entidad_id = $entidadId;
+            $contacto->cargo = self::CARGO_REPRESENTANTE;
+        }
+
+        $contacto->persona_id = $persona->id;
+        $contacto->nombres = $nombre;
+        $contacto->apellidos = '';
+        $contacto->rol = self::CARGO_REPRESENTANTE;
+        $contacto->fuente = 'rues';
+        $contacto->estado = 'Activo';
+        $contacto->save();
+    }
+
+    /**
+     * Find the person or create it — by document first, then by name.
+     */
+    private function findOrCreatePersona(string $nombre, string $documento): ?Persona
+    {
+        if ($documento !== '') {
+            $persona = Persona::where('identificacion_numero', $documento)->first();
+
+            if ($persona !== null) {
+                return $persona;
+            }
+        }
+
+        $persona = Persona::where('nombres', $nombre)->where('apellidos', '')->first();
+
+        if ($persona !== null) {
+            if ($documento !== '' && $persona->identificacion_numero === null) {
+                $persona->identificacion_numero = $documento;
+                $persona->identificacion_tipo = $this->tipoDeDocumento($documento);
+                $persona->save();
+            }
+
+            return $persona;
+        }
+
+        $persona = new Persona();
+        $persona->nombres = $nombre;
+        $persona->apellidos = '';
+
+        if ($documento !== '') {
+            $persona->identificacion_numero = $documento;
+            $persona->identificacion_tipo = $this->tipoDeDocumento($documento);
+        }
+
+        $persona->save();
+
+        return $persona;
+    }
+
+    /**
+     * Whether the published name is a natural person and not a company.
+     *
+     * A company as representative carries its legal form or its tax id:
+     * "1717 FREEMASON COFFEE COMPANY S.A.S.", "900836120".
+     */
+    private function esNombreDePersona(string $nombre): bool
+    {
+        $nombre = trim($nombre);
+
+        if (mb_strlen($nombre) < 5) {
+            return false;
+        }
+
+        if (preg_match('/\d/', $nombre) === 1) {
+            return false;
+        }
+
+        if (preg_match('/\b(S\.?\s?A\.?S|S\.?\s?A\.?|LTDA|LIMITADA|E\.?\s?U\.?|C\.?I\.?A\.?|CIA|COMPANIA|S\.?\s?R\.?\s?L)\b/i', $nombre) === 1) {
+            return false;
+        }
+
+        // Two words at least: "AADIL HMAMOUCH".
+        return count(preg_split('/\s+/', $nombre) ?: []) >= 2;
+    }
+
+    /**
+     * The document of the representative, cleaned. Empty when it is junk.
+     *
+     * The registry stores the raw number without its type, and the field
+     * holds placeholders ("0000000000000", "-") and the tax id of the
+     * representative when it is a company.
+     */
+    private function normalizarDocumento(string $documento): string
+    {
+        $documento = trim($documento);
+
+        if ($documento === '' || in_array($documento, ['-', '.', '.  .', '0', 'NO REPORTA', 'NO APLICA'], true)) {
+            return '';
+        }
+
+        // All zeros — a placeholder.
+        if (preg_match('/^0+$/', $documento) === 1) {
+            return '';
+        }
+
+        // A 9-digit tax id is a company, not a person.
+        if (preg_match('/^\d{9}$/', $documento) === 1) {
+            return '';
+        }
+
+        return $documento;
+    }
+
+    /**
+     * The type of the document, when the number says it.
+     *
+     * The registry publishes the raw number, so the type is only known when
+     * it carries its prefix. Anything else stays unknown rather than
+     * guessed.
+     */
+    private function tipoDeDocumento(string $documento): ?string
+    {
+        $documento = strtoupper(trim($documento));
+
+        foreach (['CC', 'CE', 'PP', 'NIT'] as $tipo) {
+            if (str_starts_with($documento, $tipo)) {
+                return $tipo;
+            }
+        }
+
+        return null;
     }
 }

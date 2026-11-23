@@ -50,6 +50,32 @@ def test_nit_clause_rejects_a_short_id() -> None:
         rues_dump.nit_clause("123")
 
 
+def test_the_record_carries_the_legal_form_and_the_representative() -> None:
+    record = rues_dump._to_record(
+        _row(
+            tipo_sociedad="SOCIEDAD COMERCIAL",
+            organizacion_juridica="SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS",
+            sigla="TECNOINNSOFT",
+            representante_legal="AADIL HMAMOUCH",
+            num_identificacion_representante_legal="NNCPH1656",
+        )
+    )
+
+    assert record["tipo_sociedad"] == "SOCIEDAD COMERCIAL"
+    assert record["organizacion_juridica"] == "SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS"
+    assert record["sigla"] == "TECNOINNSOFT"
+    assert record["representante_legal"] == "AADIL HMAMOUCH"
+    assert record["representante_legal_id"] == "NNCPH1656"
+
+
+def test_unset_legal_form_fields_are_empty() -> None:
+    record = rues_dump._to_record(_row())
+
+    assert record["representante_legal"] == ""
+    assert record["representante_legal_id"] == ""
+    assert record["sigla"] == ""
+
+
 async def test_search_returns_mapped_records(mock_transport) -> None:
     captured: dict[str, str] = {}
 

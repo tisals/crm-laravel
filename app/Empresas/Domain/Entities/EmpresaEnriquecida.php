@@ -46,6 +46,16 @@ final class EmpresaEnriquecida
         public readonly string $camara_comercio = '',
         /** The commercial registry number ("matricula mercantil"). */
         public readonly string $matricula = '',
+        /** The legal form ("SOCIEDAD COMERCIAL", "LTDA"...). */
+        public readonly string $tipo_sociedad = '',
+        /** The legal form in words ("SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS"). */
+        public readonly string $organizacion_juridica = '',
+        /** The acronym the company trades under. */
+        public readonly string $sigla = '',
+        /** The legal representative, as the registry publishes the name. */
+        public readonly string $representante_legal = '',
+        /** The document of the legal representative (may be a passport). */
+        public readonly string $representante_legal_id = '',
     ) {}
 
     /**
@@ -70,6 +80,11 @@ final class EmpresaEnriquecida
         $sector_economico = trim((string) ($data['sector_economico'] ?? ''));
         $camara_comercio = trim((string) ($data['camara_comercio'] ?? ''));
         $matricula = trim((string) ($data['matricula'] ?? ''));
+        $tipo_sociedad = trim((string) ($data['tipo_sociedad'] ?? ''));
+        $organizacion_juridica = trim((string) ($data['organizacion_juridica'] ?? ''));
+        $sigla = trim((string) ($data['sigla'] ?? ''));
+        $representante_legal = trim((string) ($data['representante_legal'] ?? ''));
+        $representante_legal_id = trim((string) ($data['representante_legal_id'] ?? ''));
         $fuente_origen = trim((string) ($data['fuente_origen'] ?? ''));
         $enriquecido_at = trim((string) ($data['enriquecido_at'] ?? ''));
         $enriquecimiento_hash = trim((string) ($data['enriquecimiento_hash'] ?? ''));
@@ -120,6 +135,11 @@ final class EmpresaEnriquecida
             ciiu_codigos: $ciiu_codigos,
             camara_comercio: $camara_comercio,
             matricula: $matricula,
+            tipo_sociedad: $tipo_sociedad,
+            organizacion_juridica: $organizacion_juridica,
+            sigla: $sigla,
+            representante_legal: $representante_legal,
+            representante_legal_id: $representante_legal_id,
         );
     }
 
