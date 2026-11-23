@@ -144,11 +144,37 @@ Resuelve el candidato elegido:
 
 ## Cuándo se dispara solo
 
-- Al **crear** una entidad con dominio → se encola el job.
-- Al **actualizar** una entidad cuyo payload trae `dominio` → se encola el job.
+- Al **crear** una entidad con nombre legal → se encola el job.
+- Al **actualizar** una entidad cuyo payload trae `dominio` **o `nombre`** → se encola el job.
+
+> El disparador es el **nombre legal**, no el dominio: el registro matchea
+> por razón social y no publica dominios. Sólo el 69,5 % de las entidades
+> tiene dominio (745 jurídicas no) y el 100 % tiene nombre, así que exigir
+> el dominio dejaba fuera a un tercio del directorio.
 
 El job corre en la cola `webhooks` (`tries: 3`, backoff 60/120/180 s). En
 desarrollo el worker lo levanta el servicio `crm-worker` del compose.
+
+## El flujo
+
+```
+kill-switch (EMIT_EMPRESAS_ENRIQUECIMIENTO)
+ └─ cache por el término de búsqueda (el nombre legal; 24 h) ── hit → persiste + evento → fin
+ └─ lock 10s / block 5s (anti-stampede) → re-check del cache
+    └─ MCP buscarPorDominio(dominio, nombre)
+       ├─ 0 candidatos → failed (se persiste: el front ofrece la búsqueda)
+       ├─ >1 → needs_selection (+ candidatos) → el usuario elige
+       └─ 1 → MCP consultarEnriquecida(nit o razón social)
+                └─ filtro Habeas (mask / exclude / raw según tipo_persona)
+                   └─ Decreto 768/2022 → clase = la MÁS ALTA entre las 4 actividades
+                      └─ sector del CIIU primario
+                         └─ persiste en entidad + cache + evento EmpresaEnriquecida
+```
+
+Cuando la homonimia (o la ausencia de la empresa) requiere una decisión
+humana, el front ofrece la búsqueda manual:
+`GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=…` →
+`POST /api/v1/entidad/{id}/enriquecer/seleccionar` (por NIT).
 
 ## Habeas Data (Ley 1581/2012)
 

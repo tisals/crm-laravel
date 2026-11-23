@@ -21,6 +21,9 @@ Campos nuevos (los que el enriquecimiento resolvió):
 | `sector_economico` | string \| null | Primario / Secundario / Terciario (sale del CIIU principal) | `"Terciario"` |
 | `camara_comercio` | string \| null | Cámara donde está registrada | `"BARRANQUILLA"` |
 | `matricula` | string \| null | Matrícula mercantil | `"857999"` |
+| `sigla` | string \| null | La sigla con la que opera (9,5 % del registro) | `"TECNOINNSOFT"` |
+| `tipo_sociedad` | string \| null | La forma jurídica | `"SOCIEDAD COMERCIAL"` |
+| `organizacion_juridica` | string \| null | La forma jurídica en palabras | `"SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS"` |
 | `fuente_enriquecimiento` | string \| null | `rues` \| `socrata` \| `manual` | `"rues"` |
 | `enriquecido_at` | string \| null | ISO 8601 | `"2026-11-19T20:38:23+00:00"` |
 | `enrichment_status` | string | `pending` \| `enriched` \| `needs_selection` \| `failed` \| `skipped` | `"enriched"` |
@@ -76,20 +79,57 @@ CRUD bajo `/api/v1/entidad/{id}/lugares`). No se creó ninguna tabla para
 ellas. Hoy la tabla está vacía: el registro nacional publica la matrícula y
 la cámara de comercio, pero no las direcciones.
 
-## Endpoints del enriquecimiento (sin cambios)
+## Endpoints del enriquecimiento
 
 | Endpoint | Qué hace |
 |---|---|
 | `POST /api/v1/entidad/{id}/enriquecer` | Dispara el enriquecimiento. Por defecto encola y responde `202`; con `{"sync": true}` corre en línea (da `504` si tarda más de 60 s — nginx). |
 | `GET /api/v1/entidad/{id}/enriquecimiento/candidatos` | Los candidatos de la homonimia, mientras `enrichment_status = 'needs_selection'`. |
+| `GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=…` | **Nuevo.** Busca la empresa en el registro por razón social. |
 | `POST /api/v1/entidad/{id}/enriquecer/seleccionar` | Resuelve el candidato que el usuario elija. |
+
+### La pantalla de selección manual
+
+Cuando el pipeline no puede resolver solo —la empresa no está en el
+registro con ese nombre, o hay varias con el mismo— la entidad queda en
+`needs_selection` o en `failed` y el front ofrece la búsqueda:
+
+```
+homonimia  (o no encontrada)
+  └─→ GET /entidad/{id}/enriquecimiento/buscar?razon_social=ACME
+       └─→ el front muestra la lista (razón social, NIT, cámara, ciudad)
+            └─→ POST /entidad/{id}/enriquecer/seleccionar {razon_social, nit}
+                 └─→ Habeas → Decreto (clase = la más alta de sus 4 CIIU)
+                      → persiste en entidad → el front lo ve en la ficha
+```
+
+Dos detalles que el front debe respetar:
+
+- **La confirmación va por NIT.** El campo `razon_social` es para mostrar;
+  el que identifica la empresa es `nit`. Si se envía sólo la razón social,
+  el registro puede contestar con otra empresa que comparte el nombre.
+- **`failed` ya se persiste.** Una entidad que no se encontró queda en
+  `failed`, no en `pending`: el front puede ofrecer la búsqueda sin
+  esperar a que "alguien la mire".
+
+## El representante legal
+
+Cuando la empresa lo tiene registrado, su representante legal queda como un
+**contacto** de la entidad (`cargo = "Representante Legal"`), enlazado a la
+tabla `personas` (la persona, con su identificación). El front lo puede
+mostrar junto al resto de contactos de la empresa.
+
+> El registro sólo lo publica para el 45 % de las empresas, y el campo viene
+> sucio: se descartan las basurillas (`-`, `.  .`) y los casos en que el
+> "representante" es en realidad otra empresa (20,6 %). De lo que queda,
+> ~75 % son personas naturales.
 
 ## Qué tiene que mostrar el front
 
 1. **NIT, CIIU, clase de riesgo y sector** en la ficha de la entidad: ya
    vienen en `GET /api/v1/entidad/{id}`, no hay que pedir nada nuevo.
 2. **Los canales** en una sección aparte: `GET /api/v1/entidad/{id}/canales`.
-3. **La homonimia**: cuando `enrichment_status = 'needs_selection'`, ofrecer
-   los candidatos para que el usuario elija.
+3. **La homonimia**: cuando `enrichment_status = 'needs_selection'` **o
+   `'failed'`**, ofrecer la pantalla de búsqueda (arriba).
 4. **El estado**: `pending` (nada aún) / `enriched` / `needs_selection` /
-   `failed` / `skipped`.
+   `failed` (no está en el registro) / `skipped`.
