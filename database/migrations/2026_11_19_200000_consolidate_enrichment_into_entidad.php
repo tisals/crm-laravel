@@ -58,7 +58,6 @@ return new class extends Migration
 
         if (Schema::hasTable('entidad_enriquecimiento')) {
             $this->copyData();
-            Schema::drop('entidad_enriquecimiento');
         }
     }
 
@@ -68,8 +67,9 @@ return new class extends Migration
             return;
         }
 
-        if (! Schema::hasTable('entidad_enriquecimiento')) {
-            $this->restoreAnnexTable();
+        // If the annex table is still there, put the data back in it before
+        // the columns go away.
+        if (Schema::hasTable('entidad_enriquecimiento')) {
             $this->copyDataBack();
         }
 
@@ -137,44 +137,6 @@ return new class extends Migration
             'UPDATE `entidad` e JOIN `entidad_enriquecimiento` q ON q.`entidad_id` = e.`id` SET %s',
             $assignments
         ));
-    }
-
-    /**
-     * Recreate the annex table with the exact original schema.
-     */
-    private function restoreAnnexTable(): void
-    {
-        Schema::create('entidad_enriquecimiento', function (Blueprint $table) {
-            $table->bigIncrements('id');
-            $table->unsignedBigInteger('entidad_id');
-            $table->string('nit', 32)->nullable();
-            $table->string('ciiu_codigo', 8)->nullable();
-            $table->tinyInteger('clase_riesgo_ul_num')->nullable();
-            $table->string('clase_riesgo_ul_desc', 64)->nullable();
-            $table->string('sector_economico', 64)->nullable();
-            $table->string('fuente_enriquecimiento', 16)->nullable();
-            $table->timestamp('enriquecido_at')->nullable();
-            $table->string('enriquecimiento_hash', 64)->nullable();
-            $table->enum('enrichment_status', [
-                'pending',
-                'enriched',
-                'needs_selection',
-                'failed',
-                'skipped',
-            ])->default('pending');
-            $table->timestamps();
-            $table->unique('entidad_id', 'entidad_enriquecimiento_entidad_id_unique');
-            $table->foreign('entidad_id', 'entidad_enriquecimiento_entidad_id_foreign')
-                ->references('id')->on('entidad')
-                ->onDelete('cascade')->onUpdate('cascade');
-            $table->index('enriquecido_at', 'entidad_enriquecimiento_enriquecido_at_idx');
-            $table->index('enrichment_status', 'entidad_enriquecimiento_status_idx');
-        });
-
-        Schema::table('entidad_enriquecimiento', function (Blueprint $table) {
-            $table->json('candidatos_json')->nullable()->after('enriquecimiento_hash');
-            $table->json('ciiu_codigos')->nullable()->after('candidatos_json');
-        });
     }
 
     /**
