@@ -199,10 +199,13 @@ class EnriquecerEmpresaService
 
         try {
             $raw = $this->mcp->consultarEnriquecida($query);
+        } catch (McpServerUnavailable $e) {
+            $this->mcpFailure('consultarEnriquecida', $entidadId, $dominio, $e);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'consultarEnriquecida',
                 'entidad_id' => $entidadId,
+                'dominio' => $dominio,
                 'error' => $e->getMessage(),
             ]);
             return new ServiceResult(ServiceResultStatus::Failed);
@@ -274,6 +277,8 @@ class EnriquecerEmpresaService
 
         try {
             $candidatosRaw = $this->mcp->buscarPorDominio('', $termino);
+        } catch (McpServerUnavailable $e) {
+            $this->mcpFailure('buscarCandidatos', 0, $termino, $e);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'buscarCandidatos',
@@ -325,6 +330,8 @@ class EnriquecerEmpresaService
             // Direct resolution — the caller already knows the company.
             try {
                 $enrichedRaw = $this->mcp->consultarEnriquecida(trim($razonSocialONit));
+            } catch (McpServerUnavailable $e) {
+                $this->mcpFailure('consultarEnriquecida', $entidadId, $dominio, $e);
             } catch (Throwable $e) {
                 $this->logger->error('empresa_enrichment.mcp_failure', [
                     'stage' => 'consultarEnriquecida',
@@ -344,6 +351,8 @@ class EnriquecerEmpresaService
                 $dominio,
                 $nombre ?? $this->detectEntidadNombre($entidadId),
             );
+        } catch (McpServerUnavailable $e) {
+            $this->mcpFailure('buscarPorDominio', $entidadId, $dominio, $e);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'buscarPorDominio',
@@ -416,13 +425,7 @@ class EnriquecerEmpresaService
         try {
             $enrichedRaw = $this->mcp->consultarEnriquecida($candidate->razon_social);
         } catch (McpServerUnavailable $e) {
-            $this->logger->error('empresa_enrichment.mcp_failure', [
-                'stage' => 'consultarEnriquecida',
-                'entidad_id' => $entidadId,
-                'dominio' => $dominio,
-                'error' => $e->getMessage(),
-            ]);
-            return new ServiceResult(ServiceResultStatus::Failed);
+            $this->mcpFailure('consultarEnriquecida', $entidadId, $dominio, $e);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'consultarEnriquecida',
@@ -540,6 +543,27 @@ class EnriquecerEmpresaService
         }
 
         return 'Juridica';
+    }
+
+    /**
+     * An unreachable MCP server is an INFRASTRUCTURE failure, not a "not
+     * found": the exception travels up to the queue, which retries the job
+     * (tries: 3, backoff 60/120/180).
+     *
+     * Swallowing it returned `Failed`, and the job was CONSUMED: the entity
+     * stayed pending and the lookup was lost for good. A crash of the MCP
+     * container cost 1.290 entities their job that way.
+     */
+    private function mcpFailure(string $stage, int $entidadId, string $dominio, Throwable $e): never
+    {
+        $this->logger->error('empresa_enrichment.mcp_failure', [
+            'stage' => $stage,
+            'entidad_id' => $entidadId,
+            'dominio' => $dominio,
+            'error' => $e->getMessage(),
+        ]);
+
+        throw $e;
     }
 
     /**

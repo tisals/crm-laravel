@@ -70,6 +70,26 @@ class EnriquecerEmpresaServiceTest extends TestCase
     }
 
     #[Test]
+    public function an_unreachable_mcp_server_is_retried_instead_of_swallowed(): void
+    {
+        // A crash of the MCP container used to return 'Failed': the job was
+        // CONSUMED, the entity stayed pending and the lookup was lost for
+        // good. An infrastructure failure must reach the queue, which
+        // retries it.
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setException(
+            new \App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable('MCP caído'),
+        );
+
+        $entidad = $this->makeEntidad();
+
+        $this->expectException(\App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable::class);
+
+        $this->service->execute($entidad->id, 'acmein.com');
+    }
+
+    #[Test]
     public function it_looks_the_company_up_by_its_legal_name(): void
     {
         // The registry matches companies by name and publishes no domain:
