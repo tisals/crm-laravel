@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Modules\CRM\Models\Oportunidad;
 
@@ -118,6 +119,15 @@ class Entidad extends Model
     public function contactos()
     {
         return $this->hasMany(Contacto::class, 'entidad_id');
+    }
+
+    /**
+     * The contact channels of the entity (phone, email, web, social
+     * networks, address) — the full list, typed.
+     */
+    public function canales(): HasMany
+    {
+        return $this->hasMany(EntidadCanal::class, 'entidad_id');
     }
 
     public function oportunidades()

@@ -13,6 +13,7 @@ use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\DetalleOportunidadController;
 use App\Http\Controllers\API\DetalleServicioController;
 use App\Empresas\Http\Controllers\EmpresasEnrichmentController;
+use App\Http\Controllers\API\EntidadCanalController;
 use App\Http\Controllers\API\EntidadController;
 use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
@@ -204,6 +205,11 @@ Route::prefix('v1')->group(function () {
         //     Route::delete('/contacto/{id}', [ContactoController::class, 'destroy'])->name('contacto.destroy');
         //     Route::post('/contacto/{contactoId}/acciones', [ContactoAccionController::class, 'acciones'])->name('contacto.acciones');
         // });
+
+        // Canales de contacto de la entidad (tel, movil, email, web, redes)
+        Route::middleware('rbac')->group(function () {
+            Route::get('/entidad/{entidadId}/canales', [EntidadCanalController::class, 'index'])->name('entidad.canales.index');
+        });
 
         // Lugares Entidad (nested under entidad)
         Route::middleware('rbac')->group(function () {
