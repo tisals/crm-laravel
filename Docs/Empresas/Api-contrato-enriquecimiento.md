@@ -83,10 +83,41 @@ la cámara de comercio, pero no las direcciones.
 
 | Endpoint | Qué hace |
 |---|---|
-| `POST /api/v1/entidad/{id}/enriquecer` | Dispara el enriquecimiento. Por defecto encola y responde `202`; con `{"sync": true}` corre en línea (da `504` si tarda más de 60 s — nginx). |
+| `POST /api/v1/entidad/{id}/enriquecer` | Dispara el enriquecimiento de **una** entidad. Por defecto encola y responde `202`; con `{"sync": true}` corre en línea (da `504` si tarda más de 60 s — nginx). |
+| `POST /api/v1/entidad/enriquecer` | Dispara el enriquecimiento de **varias** (acción masiva del directorio). |
+| `GET /api/v1/entidad/enriquecimiento/buscar?razon_social=…` | Busca la empresa en el registro. |
 | `GET /api/v1/entidad/{id}/enriquecimiento/candidatos` | Los candidatos de la homonimia, mientras `enrichment_status = 'needs_selection'`. |
-| `GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=…` | **Nuevo.** Busca la empresa en el registro por razón social. |
 | `POST /api/v1/entidad/{id}/enriquecer/seleccionar` | Resuelve el candidato que el usuario elija. |
+
+### El disparo masivo (acción del directorio)
+
+```http
+POST /api/v1/entidad/enriquecer
+{
+  "entidad_ids": [144, 152],        // las que el usuario seleccionó
+  "estado": "needs_selection",       // o todas las que estén en ese estado
+  "forzar": false,                   // true = reenriquecer aunque ya tengan datos
+  "limite": 100                      // tope (máx. 500)
+}
+```
+
+Respuesta `202`:
+
+```json
+{ "success": true, "data": {
+  "encolados": 2, "omitidos": 0,
+  "entidad_ids": [144, 152], "omitidos_ids": [],
+  "estado": null, "forzar": false } }
+```
+
+- `entidad_ids` y `estado` son excluyentes en el uso, pero ambos pueden
+  venir: si viene `estado`, **manda el estado** (pide toda la población en
+  ese estado, hasta `limite`).
+- Sin ninguno de los dos → `422`.
+- `omitidos` son las entidades que no existen o que no tienen con qué buscar
+  (ni dominio ni nombre legal).
+- Cada entidad encolada usa su nombre legal como término de búsqueda, o su
+  dominio si tiene.
 
 ### La pantalla de selección manual
 
@@ -96,12 +127,16 @@ registro con ese nombre, o hay varias con el mismo— la entidad queda en
 
 ```
 homonimia  (o no encontrada)
-  └─→ GET /entidad/{id}/enriquecimiento/buscar?razon_social=ACME
+  └─→ GET /entidad/enriquecimiento/buscar?razon_social=ACME
        └─→ el front muestra la lista (razón social, NIT, cámara, ciudad)
             └─→ POST /entidad/{id}/enriquecer/seleccionar {razon_social, nit}
                  └─→ Habeas → Decreto (clase = la más alta de sus 4 CIIU)
                       → persiste en entidad → el front lo ve en la ficha
 ```
+
+La búsqueda es **a nivel de directorio** (no pide entidad): el front la
+puede usar desde la lista, sin tener que abrir una ficha primero. Lo que
+sí necesita la entidad es la confirmación.
 
 Dos detalles que el front debe respetar:
 
@@ -133,3 +168,6 @@ mostrar junto al resto de contactos de la empresa.
    `'failed'`**, ofrecer la pantalla de búsqueda (arriba).
 4. **El estado**: `pending` (nada aún) / `enriched` / `needs_selection` /
    `failed` (no está en el registro) / `skipped`.
+5. **En el directorio**: un botón de "enriquecer" por fila y otro para la
+   selección múltiple → `POST /api/v1/entidad/enriquecer`. Y un atajo para
+   las homonimias pendientes: `{"estado": "needs_selection"}`.

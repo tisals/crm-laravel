@@ -12,7 +12,7 @@ use Tests\TestCase;
 
 /**
  * `complementar-entidad` —
- * `GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=...`.
+ * `GET /api/v1/entidad/enriquecimiento/buscar?razon_social=...`.
  *
  * The automatic lookup only offers the candidates it found by itself. When
  * the company is not there — a brand that is not the legal name, a
@@ -69,7 +69,7 @@ class EntidadEnriquecimientoBuscarTest extends TestCase
         ]);
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson("/api/v1/entidad/{$entidad->id}/enriquecimiento/buscar?razon_social=Tecnoinnsoft");
+            ->getJson("/api/v1/entidad/enriquecimiento/buscar?razon_social=Tecnoinnsoft");
 
         $response->assertStatus(200)
             ->assertJsonPath('success', true)
@@ -85,7 +85,7 @@ class EntidadEnriquecimientoBuscarTest extends TestCase
         $entidad = $this->makeEntidad();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson("/api/v1/entidad/{$entidad->id}/enriquecimiento/buscar");
+            ->getJson("/api/v1/entidad/enriquecimiento/buscar");
 
         $response->assertStatus(422);
     }
@@ -97,7 +97,7 @@ class EntidadEnriquecimientoBuscarTest extends TestCase
         $entidad = $this->makeEntidad();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson("/api/v1/entidad/{$entidad->id}/enriquecimiento/buscar?razon_social=NADA");
+            ->getJson("/api/v1/entidad/enriquecimiento/buscar?razon_social=NADA");
 
         $response->assertStatus(200)->assertJsonCount(0, 'data');
     }

@@ -192,9 +192,13 @@ Route::prefix('v1')->group(function () {
                 ->name('entidad.enriquecer');
             Route::get('/entidad/{id}/enriquecimiento/candidatos', [EmpresasEnrichmentController::class, 'candidatos'])
                 ->name('entidad.enriquecimiento.candidatos');
-            // Manual search of the homonymia screen.
-            Route::get('/entidad/{id}/enriquecimiento/buscar', [EmpresasEnrichmentController::class, 'buscar'])
+            // Manual search of the homonymia screen (directory level: the
+            // search does not need an entity, the pick does).
+            Route::get('/entidad/enriquecimiento/buscar', [EmpresasEnrichmentController::class, 'buscar'])
                 ->name('entidad.enriquecimiento.buscar');
+            // Bulk trigger: one or many entities of the directory.
+            Route::post('/entidad/enriquecer', [EmpresasEnrichmentController::class, 'enriquecerVarias'])
+                ->name('entidad.enriquecer.varias');
             Route::post('/entidad/{id}/enriquecer/seleccionar', [EmpresasEnrichmentController::class, 'seleccionar'])
                 ->name('entidad.enriquecer.seleccionar');
         });
