@@ -14,6 +14,7 @@ use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Models\Entidad;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
 /**
@@ -101,6 +102,29 @@ class EmpresasEnrichmentController extends Controller
         }
 
         $candidatos = $this->repository->candidatos($id);
+
+        return $this->successResponse(CandidatosResource::collection($candidatos));
+    }
+
+    /**
+     * Search the registry for the company — the manual search of the
+     * homonymia screen.
+     *
+     * GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=...
+     *
+     * The automatic lookup only offers what it found by itself. When the
+     * company is not there — a brand that is not the legal name, a
+     * spelling the registry does not use — the user searches and picks.
+     */
+    public function buscar(Request $request, int $id): JsonResponse
+    {
+        $termino = trim((string) $request->query('razon_social', ''));
+
+        if ($termino === '') {
+            return $this->errorResponse('Falta el término de búsqueda (razon_social).', 422);
+        }
+
+        $candidatos = $this->service->buscarCandidatos($termino);
 
         return $this->successResponse(CandidatosResource::collection($candidatos));
     }

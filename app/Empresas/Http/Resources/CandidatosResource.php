@@ -14,12 +14,17 @@ class CandidatosResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        // The candidates travel as plain arrays (they are persisted in a
+        // JSON column), and a JsonResource reads its fields with the
+        // property syntax — which does not work on an array.
+        $candidato = (array) $this->resource;
+
         return [
-            'razon_social' => (string) ($this->razon_social ?? ''),
-            'nit' => (string) ($this->nit ?? ''),
-            'camara_comercio' => (string) ($this->camara_comercio ?? ''),
-            'ciudad' => (string) ($this->ciudad ?? ''),
-            'fuente_origen' => (string) ($this->fuente_origen ?? ''),
+            'razon_social' => (string) ($candidato['razon_social'] ?? ''),
+            'nit' => (string) ($candidato['nit'] ?? ''),
+            'camara_comercio' => (string) ($candidato['camara_comercio'] ?? ''),
+            'ciudad' => (string) ($candidato['ciudad'] ?? ''),
+            'fuente_origen' => (string) ($candidato['fuente_origen'] ?? ''),
         ];
     }
 }

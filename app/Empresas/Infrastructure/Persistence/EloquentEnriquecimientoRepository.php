@@ -107,6 +107,18 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         $entidad->save();
     }
 
+    public function markFailed(int $entidadId): void
+    {
+        $entidad = $this->findByEntidadId($entidadId);
+
+        if ($entidad === null) {
+            return;
+        }
+
+        $entidad->enrichment_status = 'failed';
+        $entidad->save();
+    }
+
     /**
      * Record the company's legal representative.
      *

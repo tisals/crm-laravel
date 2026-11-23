@@ -192,6 +192,9 @@ Route::prefix('v1')->group(function () {
                 ->name('entidad.enriquecer');
             Route::get('/entidad/{id}/enriquecimiento/candidatos', [EmpresasEnrichmentController::class, 'candidatos'])
                 ->name('entidad.enriquecimiento.candidatos');
+            // Manual search of the homonymia screen.
+            Route::get('/entidad/{id}/enriquecimiento/buscar', [EmpresasEnrichmentController::class, 'buscar'])
+                ->name('entidad.enriquecimiento.buscar');
             Route::post('/entidad/{id}/enriquecer/seleccionar', [EmpresasEnrichmentController::class, 'seleccionar'])
                 ->name('entidad.enriquecer.seleccionar');
         });

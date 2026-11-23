@@ -55,7 +55,9 @@ class SeleccionarCandidatoEndpointTest extends TestCase
         /** @var McpEmpresaClient $fake */
         $fake = app(McpEmpresaClient::class);
 
-        $fake->setEnriquecida('Tecnoinnsoft S.A.S.', [
+        // The confirmation resolves by TAX ID: the name may belong to
+        // another company in the registry.
+        $fake->setEnriquecida('900123456', [
             'razon_social' => 'Tecnoinnsoft S.A.S.',
             'nit' => '900123456',
             'numero_empleados' => 12,

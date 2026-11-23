@@ -52,4 +52,14 @@ interface EnriquecimientoRepository
      * @param array<int, array<string, mixed>> $candidatos
      */
     public function recordNeedsSelection(int $entidadId, array $candidatos): void;
+
+    /**
+     * Move the entity to the 'failed' state — the company could not be
+     * found in the registry.
+     *
+     * Without this the entity would stay 'pending' and the front could not
+     * tell "nobody looked at it" from "it is not there", and the manual
+     * search screen would never be offered.
+     */
+    public function markFailed(int $entidadId): void;
 }

@@ -187,7 +187,11 @@ class EnriquecerEmpresaService
      */
     public function seleccionarCandidato(int $entidadId, string $razonSocial, string $nit): ServiceResult
     {
-        $query = trim($razonSocial) !== '' ? trim($razonSocial) : trim($nit);
+        // The tax id identifies the company EXACTLY; the name does not (the
+        // user may confirm "ACME S.A.S." and the registry may answer with
+        // another company that shares the name). The name is the fallback
+        // for the candidates that carry no tax id.
+        $query = trim($nit) !== '' ? trim($nit) : trim($razonSocial);
 
         if ($query === '') {
             return new ServiceResult(ServiceResultStatus::Failed);
@@ -246,6 +250,59 @@ class EnriquecerEmpresaService
         $this->logDecision('selection', $enriched->fuente_origen, 1, 'selection', $entidadId, $event->event_id);
 
         return new ServiceResult(ServiceResultStatus::Enriched, $enriched, $event->event_id);
+    }
+
+    /**
+     * Search the registry for a company — the manual search of the
+     * homonymia screen.
+     *
+     * The automatic lookup only offers the candidates it found by itself.
+     * When the company is not there (wrong spelling, a brand that is not
+     * the legal name, a company that is not registered under that name),
+     * the user needs to search the registry themselves and pick the right
+     * one.
+     *
+     * @return array<int, array<string, string>>
+     */
+    public function buscarCandidatos(string $termino, int $limite = 5): array
+    {
+        $termino = trim($termino);
+
+        if ($termino === '') {
+            return [];
+        }
+
+        try {
+            $candidatosRaw = $this->mcp->buscarPorDominio('', $termino);
+        } catch (Throwable $e) {
+            $this->logger->error('empresa_enrichment.mcp_failure', [
+                'stage' => 'buscarCandidatos',
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+
+        $candidatos = [];
+
+        foreach ((array) $candidatosRaw as $raw) {
+            try {
+                $candidato = EmpresaCandidato::fromArray((array) $raw);
+            } catch (Throwable) {
+                // Skip malformed candidates.
+                continue;
+            }
+
+            $candidatos[] = [
+                'razon_social' => $candidato->razon_social,
+                'nit' => $candidato->nit,
+                'camara_comercio' => $candidato->camara_comercio,
+                'ciudad' => $candidato->ciudad,
+                'fuente_origen' => $candidato->fuente_origen,
+            ];
+        }
+
+        return array_slice($candidatos, 0, max(1, $limite));
     }
 
     /**
@@ -311,6 +368,11 @@ class EnriquecerEmpresaService
                 'entidad_id' => $entidadId,
                 'dominio' => $dominio,
             ]);
+
+            // The company is not in the registry: persist it, so the front
+            // can offer the manual search instead of showing "pending".
+            $this->repository->markFailed($entidadId);
+
             return new ServiceResult(ServiceResultStatus::Failed);
         }
 
