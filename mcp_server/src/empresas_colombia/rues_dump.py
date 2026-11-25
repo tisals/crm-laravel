@@ -48,6 +48,10 @@ MAX_ATTEMPTS = 2
 #: Pause between attempts.
 RETRY_BACKOFF_S = 2.0
 
+#: How many rows the slow (space-insensitive) scan pulls. The set is
+#: small, but the exact match was falling outside the page with a tight cut.
+SCAN_LIMIT = 50
+
 #: How many rows the coarse prefix query pulls. The prefix narrows the
 #: search space cheaply; the similarity decides which one is the company.
 PREFIX_LIMIT = 50
@@ -79,7 +83,13 @@ def name_clause(term: str) -> str:
     """SoQL clause matching the company name ignoring spaces and dots.
 
     This is the SLOW way: ``replace()`` over 9.4 million rows takes ~10s.
-    Prefer the prefix clause (see :func:`prefix_clause`), which is indexed.
+    It is still worth it: it finds the companies whose registry name is
+    LONGER than the CRM's ("ASOCIACION CASAMATA" -> "ASOCIACION CASAMATA DE
+    OFICIALES EGRESADOS DE LA ESCUELA MILITAR..."), which the prefix ladder
+    cannot see.
+
+    The characters stripped here must match the ones ``normalize()`` strips,
+    or the two sides of the comparison disagree ("AJ&M" vs "AJ & M").
     """
     normalized = normalize(term)
 
@@ -87,7 +97,8 @@ def name_clause(term: str) -> str:
         raise ValueError("the search term is empty")
 
     return (
-        "replace(replace(upper(razon_social),' ',''),'.','') "
+        "replace(replace(replace(replace(replace("
+        "upper(razon_social),' ',''),'.',''),'&',''),'-','')) "
         f"LIKE '%{normalized}%'"
     )
 
@@ -409,7 +420,11 @@ async def search(
 
         # 3. The slow, space-insensitive scan. It is the last resort and it
         # is not repeated: the prefixes were already given their retry.
-        rows, _failed = await _query(client, name_clause(nombre) + state, limit, base_url)
+        # It pulls SCAN_LIMIT rows, not `limit`: the set is small, but the
+        # exact match was falling outside the page when the cut was tight.
+        rows, _failed = await _query(
+            client, name_clause(nombre) + state, SCAN_LIMIT, base_url
+        )
 
         records = [
             record
