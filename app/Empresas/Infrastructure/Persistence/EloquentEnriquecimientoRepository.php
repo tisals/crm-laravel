@@ -46,6 +46,7 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         $entidad->tipo_sociedad = $data->tipo_sociedad;
         $entidad->organizacion_juridica = $data->organizacion_juridica;
         $entidad->fuente_enriquecimiento = $data->fuente_origen;
+        $entidad->estado_registro = $data->estado_registro;
         $entidad->enriquecido_at = $data->enriquecido_at;
         $entidad->enrichment_status = 'enriched';
         // The homonimia list is resolved: it must not outlive the pick.

@@ -130,6 +130,7 @@ final class HabeasDataFilter
             sigla: $data->sigla,
             representante_legal: $data->representante_legal,
             representante_legal_id: $data->representante_legal_id,
+            estado_registro: $data->estado_registro,
             fuente_origen: $data->fuente_origen,
             enriquecido_at: $data->enriquecido_at,
             enriquecimiento_hash: $data->enriquecimiento_hash,

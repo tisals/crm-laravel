@@ -399,30 +399,48 @@ class EnriquecerEmpresaService
 
             if ($porNit !== []) {
                 $razonSocial = trim((string) ($porNit['razon_social'] ?? ''));
+                $estadoRegistro = trim((string) ($porNit['estado_matricula'] ?? ''));
                 $nombreEntidad = $nombre ?? $this->detectEntidadNombre($entidadId) ?? '';
                 $parecida = $this->razonSocialParecida($razonSocial, $nombreEntidad);
+                $activa = $estadoRegistro === '' || strtoupper($estadoRegistro) === 'ACTIVA';
 
                 if ($parecida >= self::NIT_SHORT_CUT_MIN_SIMILARITY) {
-                    $this->logger->info('empresa.enrichment.decision', [
-                        'decision' => 'hit',
-                        'fuente' => (string) ($porNit['fuente_origen'] ?? 'rues'),
-                        'candidates_count' => 1,
-                        'cache_key' => 'nit:' . $nit,
-                        'entidad_id' => $entidadId,
-                        'event_id' => (string) \Illuminate\Support\Str::uuid(),
-                        'domain' => 'nit:' . $nit,
-                    ]);
+                    $this->logDecision('hit', (string) ($porNit['fuente_origen'] ?? 'rues'), 1, 'nit:' . $nit, $entidadId);
 
                     return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $porNit);
                 }
 
-                $this->logger->info('empresa_enrichment.nit_lookup_rejected', [
+                if (! $activa) {
+                    // The company is GONE (cancelled, transferred). That is
+                    // the point of looking it up: the CRM has to know so it
+                    // can deactivate it instead of losing effort on it.
+                    // The registry is the authority on the current name, so
+                    // a brand or an old name is not a reason to refuse.
+                    $this->logDecision('hit', (string) ($porNit['fuente_origen'] ?? 'rues'), 1, 'nit:' . $nit, $entidadId);
+
+                    return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $porNit);
+                }
+
+                // A LIVE company whose name does not look alike: the CRM's
+                // identification may belong to another company (or the
+                // company was renamed). Ask instead of assuming.
+                $this->logger->info('empresa_enrichment.nit_lookup_uncertain', [
                     'entidad_id' => $entidadId,
                     'nit' => $nit,
                     'razon_social_registro' => $razonSocial,
                     'nombre_entidad' => $nombreEntidad,
                     'similitud' => round($parecida, 2),
                 ]);
+
+                $this->repository->recordNeedsSelection($entidadId, [[
+                    'razon_social' => $razonSocial,
+                    'nit' => (string) ($porNit['nit'] ?? $nit),
+                    'camara_comercio' => (string) ($porNit['camara_comercio'] ?? ''),
+                    'ciudad' => '',
+                    'fuente_origen' => (string) ($porNit['fuente_origen'] ?? 'rues'),
+                ]]);
+
+                return new ServiceResult(ServiceResultStatus::NeedsSelection);
             }
         }
 
@@ -762,6 +780,7 @@ class EnriquecerEmpresaService
             sigla: $data->sigla,
             representante_legal: $data->representante_legal,
             representante_legal_id: $data->representante_legal_id,
+            estado_registro: $data->estado_registro,
             fuente_origen: $data->fuente_origen,
             enriquecido_at: $data->enriquecido_at,
             enriquecimiento_hash: $data->enriquecimiento_hash,
@@ -805,6 +824,7 @@ class EnriquecerEmpresaService
             'sigla' => $data->sigla,
             'representante_legal' => $data->representante_legal,
             'representante_legal_id' => $data->representante_legal_id,
+            'estado_matricula' => $data->estado_registro,
             'fuente_origen' => $data->fuente_origen,
             'enriquecido_at' => $data->enriquecido_at,
             'enriquecimiento_hash' => $data->enriquecimiento_hash,
@@ -817,7 +837,7 @@ class EnriquecerEmpresaService
         int $candidatesCount,
         string $cacheKey,
         int $entidadId,
-        string $eventId,
+        ?string $eventId = null,
     ): void {
         $this->logger->info('empresa.enrichment.decision', [
             'decision' => $decision,
@@ -825,7 +845,7 @@ class EnriquecerEmpresaService
             'candidates_count' => $candidatesCount,
             'cache_key' => $cacheKey,
             'entidad_id' => $entidadId,
-            'event_id' => $eventId,
+            'event_id' => $eventId ?? (string) \Illuminate\Support\Str::uuid(),
             'domain' => $cacheKey, // mirror spec field name
         ]);
     }

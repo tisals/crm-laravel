@@ -56,6 +56,15 @@ final class EmpresaEnriquecida
         public readonly string $representante_legal = '',
         /** The document of the legal representative (may be a passport). */
         public readonly string $representante_legal_id = '',
+        /**
+         * The registry's own state of the registration: ACTIVA, CANCELADA,
+         * "MATRICULA NUEVA, CONSTITUCION POR TRASLADO"...
+         *
+         * A company that is not active is still enriched: the CRM needs
+         * to know it is gone, so it can deactivate it instead of losing
+         * effort on it.
+         */
+        public readonly string $estado_registro = '',
     ) {}
 
     /**
@@ -85,6 +94,7 @@ final class EmpresaEnriquecida
         $sigla = trim((string) ($data['sigla'] ?? ''));
         $representante_legal = trim((string) ($data['representante_legal'] ?? ''));
         $representante_legal_id = trim((string) ($data['representante_legal_id'] ?? ''));
+        $estado_registro = trim((string) ($data['estado_matricula'] ?? $data['estado_registro'] ?? ''));
         $fuente_origen = trim((string) ($data['fuente_origen'] ?? ''));
         $enriquecido_at = trim((string) ($data['enriquecido_at'] ?? ''));
         $enriquecimiento_hash = trim((string) ($data['enriquecimiento_hash'] ?? ''));
@@ -140,6 +150,7 @@ final class EmpresaEnriquecida
             sigla: $sigla,
             representante_legal: $representante_legal,
             representante_legal_id: $representante_legal_id,
+            estado_registro: $estado_registro,
         );
     }
 

@@ -37,6 +37,10 @@ class EntidadResource extends JsonResource
             'camara_comercio' => $this->camara_comercio,
             'matricula' => $this->matricula,
             'fuente_enriquecimiento' => $this->fuente_enriquecimiento,
+            // The registry's own state: ACTIVA, CANCELADA, "MATRICULA NUEVA,
+            // CONSTITUCION POR TRASLADO"... A company that is not active is
+            // still enriched — the CRM needs to know it is gone.
+            'estado_registro' => $this->estado_registro,
             'enriquecido_at' => $this->enriquecido_at?->toIso8601String(),
             // PR5 of `complementar-entidad`: 'pending' | 'enriched' |
             // 'needs_selection' | 'failed' | 'skipped'.

@@ -41,6 +41,7 @@ class Entidad
         public ?string $tipo_sociedad = null,
         public ?string $organizacion_juridica = null,
         public ?string $fuente_enriquecimiento = null,
+        public ?string $estado_registro = null,
         public ?string $enriquecido_at = null,
         public ?string $enrichment_status = null,
     ) {}
@@ -82,6 +83,7 @@ class Entidad
             tipo_sociedad: $data['tipo_sociedad'] ?? null,
             organizacion_juridica: $data['organizacion_juridica'] ?? null,
             fuente_enriquecimiento: $data['fuente_enriquecimiento'] ?? null,
+            estado_registro: $data['estado_registro'] ?? null,
             enriquecido_at: $data['enriquecido_at'] ?? null,
             enrichment_status: $data['enrichment_status'] ?? null,
         );
@@ -122,6 +124,7 @@ class Entidad
             'tipo_sociedad' => $this->tipo_sociedad,
             'organizacion_juridica' => $this->organizacion_juridica,
             'fuente_enriquecimiento' => $this->fuente_enriquecimiento,
+            'estado_registro' => $this->estado_registro,
             'enriquecido_at' => $this->enriquecido_at,
             'enrichment_status' => $this->enrichment_status,
         ];

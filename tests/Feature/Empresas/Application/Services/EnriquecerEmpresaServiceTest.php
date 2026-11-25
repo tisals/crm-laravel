@@ -118,6 +118,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'clase_riesgo_num' => 1,
             'clase_riesgo_desc' => 'I',
             'sector_economico' => 'Servicios',
+            'estado_matricula' => 'ACTIVA',
             'fuente_origen' => 'rues',
             'enriquecido_at' => '2026-11-25T12:00:00Z',
             'enriquecimiento_hash' => str_repeat('a', 64),
@@ -134,10 +135,56 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $result = $this->service->execute($entidad->id, 'adel.com.co');
 
-        // The tax-id match was rejected, so the name search runs and finds
-        // nothing: the entity is NOT enriched with the other company's data.
-        $this->assertSame(ServiceResultStatus::Failed, $result->status);
-        $this->assertNull(Entidad::find($entidad->id)->nit);
+        // The tax-id match was NOT accepted: the entity is left pending a
+        // human's confirmation, with the registry's candidate on the table.
+        $this->assertSame(ServiceResultStatus::NeedsSelection, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertNull($row->nit);
+        $this->assertSame('needs_selection', $row->enrichment_status);
+    }
+
+    #[Test]
+    public function it_enriches_a_cancelled_company_even_when_the_name_is_a_brand(): void
+    {
+        // The company is GONE (cancelled). That is the whole point of
+        // looking it up: the CRM has to know so it can deactivate it
+        // instead of losing effort on it. The registry is the authority on
+        // the current name, so a brand is not a reason to refuse.
+        $this->fakeClient->setEnriquecida('830037248', [
+            'razon_social' => 'CODENSA S A ESP',
+            'nit' => '830037248',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '3514',
+            'ciiu_codigos' => ['3514'],
+            'ciiu_descripcion' => 'Suministro de energia',
+            'clase_riesgo_num' => 5,
+            'clase_riesgo_desc' => 'V',
+            'sector_economico' => 'Secundario',
+            'camara_comercio' => 'BOGOTA',
+            'matricula' => '830039',
+            'estado_matricula' => 'CANCELADA',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '8300372480',
+            'nombre' => 'Enel codensa',
+            'dominio' => 'enel.com.co',
+        ]);
+
+        $result = $this->service->execute($entidad->id, 'enel.com.co');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('830037248', $row->nit);
+        $this->assertSame('3514', $row->ciiu_codigo);
+        $this->assertSame('CANCELADA', $row->estado_registro);
     }
 
     #[Test]
