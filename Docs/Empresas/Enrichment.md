@@ -167,6 +167,12 @@ desarrollo el worker lo levanta el servicio `crm-worker` del compose.
 kill-switch (EMIT_EMPRESAS_ENRIQUECIMIENTO)
  └─ cache por el término de búsqueda (el nombre legal; 24 h) ── hit → persiste + evento → fin
  └─ lock 10s / block 5s (anti-stampede) → re-check del cache
+     └─ ATajo por NIT (la identificacion del CRM es el NIT del registro)
+        │  ├─ la empresa NO está activa en el registro → se enriquece igual
+        │  │  (el registro es la autoridad sobre el nombre actual: una marca
+        │  │   o un nombre viejo no es motivo para rechazar)
+        │  └─ está ACTIVA pero el nombre no se parece → needs_selection
+        │     (pregunta a una persona; no se enriquece a ciegas)
     └─ MCP buscarPorDominio(dominio, nombre)
        ├─ 0 candidatos → failed (se persiste: el front ofrece la búsqueda)
        ├─ >1 → needs_selection (+ candidatos) → el usuario elige
@@ -181,6 +187,14 @@ Cuando la homonimia (o la ausencia de la empresa) requiere una decisión
 humana, el front ofrece la búsqueda manual:
 `GET /api/v1/entidad/{id}/enriquecimiento/buscar?razon_social=…` →
 `POST /api/v1/entidad/{id}/enriquecer/seleccionar` (por NIT).
+
+### Las tres reglas del atajo por NIT
+
+| Regla | Por qué |
+|---|---|
+| El NIT se busca **indexado** (`nit = '...'`, 0,3 s) | El `replace(nit,'','')` mata el índice: 4-9 s (y 40+ cuando el registro va lento) |
+| La vía del NIT **no filtra por `estado_matricula`** | El NIT identifica a la empresa y su estado es parte de la respuesta, no un filtro: una cancelada también se enriquece, para que el CRM la dé de baja |
+| El estado se guarda en `entidad.estado_registro` | Sin eso el CRM no sabe qué empresas están muertas |
 
 ## Habeas Data (Ley 1581/2012)
 

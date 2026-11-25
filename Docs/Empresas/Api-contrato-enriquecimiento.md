@@ -25,6 +25,7 @@ Campos nuevos (los que el enriquecimiento resolvió):
 | `tipo_sociedad` | string \| null | La forma jurídica | `"SOCIEDAD COMERCIAL"` |
 | `organizacion_juridica` | string \| null | La forma jurídica en palabras | `"SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS"` |
 | `fuente_enriquecimiento` | string \| null | `rues` \| `socrata` \| `manual` | `"rues"` |
+| `estado_registro` | string \| null | El estado en el registro: `ACTIVA`, `CANCELADA`, `MATRICULA NUEVA, CONSTITUCION POR TRASLADO`... Una empresa que **no** está activa se enriquece igual: el CRM necesita saber que está desaparecida para darla de baja. | `"CANCELADA"` |
 | `enriquecido_at` | string \| null | ISO 8601 | `"2026-11-19T20:38:23+00:00"` |
 | `enrichment_status` | string | `pending` \| `enriched` \| `needs_selection` \| `failed` \| `skipped` | `"enriched"` |
 
