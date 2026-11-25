@@ -136,7 +136,7 @@ Resuelve el candidato elegido:
 
 | Valor | Significado |
 |---|---|
-| `pending` | todavía no hay fila en `entidad_enriquecimiento` |
+| `pending` | todavía no se ha enriquecido |
 | `enriched` | enriquecimiento persistido |
 | `needs_selection` | hay candidatos esperando que el usuario elija |
 | `failed` | el pipeline falló (MCP caído, sin candidatos) |
@@ -231,11 +231,15 @@ cámara de comercio, pero no las direcciones de cada sede.
 ## Backfill
 
 ```bash
-# Encolar el enriquecimiento de las entidades con dominio
+# Encolar el enriquecimiento de las entidades con nombre legal
 docker exec minerva-backend php artisan crm:enrich-entities
 
 # Re-enriquecer las que ya tienen datos (re-consulta el registro, salta la caché)
 docker exec minerva-backend php artisan crm:enrich-entities --force
+
+# Sólo un estado (la acción "reintentar las que fallaron" del directorio)
+docker exec minerva-backend php artisan crm:enrich-entities --estado=failed
+docker exec minerva-backend php artisan crm:enrich-entities --estado=needs_selection
 
 # Sólo las primeras N, o una sola entidad
 docker exec minerva-backend php artisan crm:enrich-entities --limit=100
@@ -243,12 +247,65 @@ docker exec minerva-backend php artisan crm:enrich-entities --id=144
 ```
 
 Los jobs van a la cola `webhooks`; el worker del compose (`crm-worker`) los
-procesa. El registro nacional tarda entre 0,2 y 40 s por consulta, así que el
-backfill completo (1.694 entidades) es lento por diseño.
+procesa. Con el cliente corregido (ver "Cómo se busca la empresa") el
+registro responde en **0,3 s** con el prefijo indexado, y el backfill corre a
+**~12-40 entidades por minuto** con dos workers.
+
+> Si el MCP se cae, el job **se reintenta** (3 intentos, backoff 60/120/180):
+> una caída de infraestructura no es un "no encontrada". Antes el pipeline se
+> tragaba el error y el job se consumía sin hacer nada.
 
 > El modo `sync: true` del endpoint da **504**: nginx usa fastcgi con 60 s y
 > la consulta al registro puede tardar más. El flujo asíncrono (202 + worker)
 > es el que funciona.
+
+## Cómo se busca la empresa
+
+El registro matchea por **razón social**, y el nombre del CRM no siempre es
+la razón social (el CRM guarda marcas). La búsqueda (`mcp_server/src/empresas_colombia/rues_dump.py`)
+es una escalera de tres pasos, del más rápido al más exacto:
+
+| Paso | Consulta | Cuándo |
+|---|---|---|
+| 1. Prefijo | `upper(razon_social) LIKE '<nombre crudo>%'` | indexada, **0,3 s** |
+| 2. Prefijo corto | el mismo prefijo con 3, 2 y 1 palabras | indexada |
+| 3. Escaneo lento | `replace(...) LIKE '%<nombre normalizado>%'` | **~9 s**, sobre 9,4 M de filas |
+
+Tres reglas que no se pueden romper (costaron el 38 % del directorio):
+
+1. **El prefijo es el nombre CRUDO** (con la `&`, con los puntos), sólo con
+   los acentos transliterados: el registro escribe `SALUD P&P S.A.S` y
+   `GRUPO EMPRESARIAL PROTECCION`. Un prefijo armado con las palabras sin
+   puntuación (`SALUD P P`) no coincide nunca.
+2. **Sin `ORDER BY` + `LIMIT` chico**: la colación de MariaDB ignora la
+   puntuación, así que `SALUD P&P` se ordena *después* de todos los
+   `SALUD PA…` y el match exacto caía fuera de la página. Con el prefijo
+   crudo el conjunto es chico y exacto.
+3. **El escaneo lento no es relleno**: encuentra el **24 %** de las que el
+   prefijo no ve (los nombres cuyo registro es más largo: `ASOCIACION
+   CASAMATA` → `ASOCIACION CASAMATA DE OFICIALES EGRESADOS DE LA ESCUELA
+   MILITAR…`). Pide 50 filas, no 5.
+
+> SoQL **no** soporta `regexp_replace` (HTTP 400): la normalización SQL se
+> hace encadenando `replace()` y hay que mantenerla sincronizada con
+> `normalize()` en Python.
+
+## Un deploy no debe matar los jobs encolados
+
+Las propiedades del job **no** pueden ser `promoted readonly`. Un payload
+encolado por la versión anterior llega sin la clave nueva, y una propiedad
+readonly sin inicializar es un error fatal al tocarla:
+
+```
+Typed property App\Empresas\Infrastructure\Jobs\EnriquecerEmpresaJob::$termino
+must not be accessed before initialization
+```
+
+Un default en un parámetro promoted **no** ayuda (el default vive en el
+parámetro, no en la propiedad). La forma correcta es una propiedad plana con
+default: Laravel se salta las claves ausentes al deserializar y el default se
+conserva. Además, un término vacío se auto-rescata — el servicio relee la
+razón social desde la base y sólo usa el payload como último recurso.
 
 ## Lo que ve el front
 
