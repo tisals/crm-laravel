@@ -142,6 +142,12 @@ Resuelve el candidato elegido:
 | `failed` | el pipeline falló (MCP caído, sin candidatos) |
 | `skipped` | el filtro de Habeas Data excluyó el payload |
 
+> `failed` significa **"el registro no la tiene y no tenemos datos"**. Una
+> entidad que ya tiene el enriquecimiento (o una homonimia pendiente)
+> **conserva su estado**: un reintento que transitoriamente no encuentra
+> nada no puede tapar lo que ya está ahí. (Antes sí lo tapaba, y el front
+> escondía datos que la entidad tenía cargados.)
+
 ## Cuándo se dispara solo
 
 - Al **crear** una entidad con nombre legal → se encola el job.
