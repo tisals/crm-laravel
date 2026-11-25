@@ -152,9 +152,9 @@ async def test_buscar_por_dominio_searches_by_the_legal_name(
     assert len(result) == 1
     from urllib.parse import unquote_plus
 
-    # The registry drops the spaces, so the lookup uses the first words of
-    # the legal name — an indexed prefix query.
-    assert "LIKE 'TECNOINNSOFT S%'" in unquote_plus(captured["url"])
+    # The lookup uses the RAW legal name as an indexed prefix (the accents
+    # are transliterated, the punctuation is kept).
+    assert "LIKE 'TECNOINNSOFT S.A.S%'" in unquote_plus(captured["url"])
 
 
 @pytest.mark.asyncio

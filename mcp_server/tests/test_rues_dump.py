@@ -100,8 +100,9 @@ async def test_search_returns_mapped_records(mock_transport) -> None:
 
     url = unquote_plus(captured["url"])
     assert "estado_matricula='ACTIVA'" in url
-    # The lookup starts with the indexed prefix query (two words first).
-    assert "LIKE 'ALTYCOM BPO%'" in url
+    # The lookup starts with the indexed prefix query: the RAW name, most
+    # specific first.
+    assert "LIKE 'ALTYCOM BPO S.A.S%'" in url
 
 
 async def test_search_filters_cancelled_registrations(mock_transport) -> None:

@@ -92,34 +92,53 @@ def name_clause(term: str) -> str:
     )
 
 
+def _transliterate(text: str) -> str:
+    """Uppercase with the accents transliterated, the punctuation KEPT."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    without_accents = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+
+    return without_accents.upper()
+
+
 def prefix_clause(prefix: str) -> str:
     """SoQL clause matching a name PREFIX — the indexed (fast) variant.
 
-    The column is compared with ``upper()``, so the pattern MUST be
-    uppercase too: ``upper(razon_social) LIKE 'ALTYCOM%'``.
+    The pattern is the RAW text with the accents transliterated, so it
+    matches how the registry stores the name ("SALUD P&P S.A.S",
+    "GRUPO EMPRESARIAL PROTECCION"). A quote in the name would break the
+    clause.
     """
-    cleaned = re.sub(r"[^A-Za-z0-9 ]", " ", _strip_accents(prefix or "")).strip().upper()
+    cleaned = _transliterate(prefix or "").strip()
 
     if not cleaned:
         raise ValueError("the search prefix is empty")
+
+    cleaned = cleaned.replace("'", "''")
 
     return f"upper(razon_social) LIKE '{cleaned}%'"
 
 
 def prefixes(nombre: str) -> list[str]:
-    """Name prefixes worth trying, longest first.
+    """The name prefixes worth trying, most specific first.
 
-    The registry keeps the name as the chamber wrote it, which is usually
-    the CRM's name verbatim ("IPS OCUPACIONAL SANTA CLARA S.A.S."), so the
-    two-word prefix is the most selective one. It sometimes drops the
-    spaces ("ALTYCOMBPO S.A.S"), which is why the single-word prefix is
-    tried as well: it matches every company starting with that word, and
-    the similarity decides which one is the company.
+    The prefixes are the RAW words of the name (the punctuation is kept) with
+    the accents transliterated. Two reasons:
+
+    - the registry writes "SALUD P&P S.A.S": a prefix built from stripped
+      words ("SALUD P P") never matches it, while the raw one does;
+    - the raw prefix hits the index (0.3s) and returns a small, exact set,
+      so the match is never cut off by the LIMIT. The normalized prefixes
+      matched a set of hundreds of unrelated companies ("SALUD PA...") and
+      the right one fell outside the page.
+
+    The most specific prefix first, down to the single word.
     """
-    words = re.sub(r"[^A-Za-z0-9 ]", " ", _strip_accents(nombre or "")).split()
+    words = _transliterate(nombre).split()
     out: list[str] = []
 
-    for count in (2, 1):
+    for count in (4, 3, 2, 1):
         candidate = " ".join(words[:count]).strip()
 
         if candidate and candidate not in out:

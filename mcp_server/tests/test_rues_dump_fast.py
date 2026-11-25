@@ -7,16 +7,33 @@ import pytest
 from empresas_colombia import rues_dump
 
 
-def test_prefixes_use_the_first_words() -> None:
-    """The two-word prefix is tried first, then the single-word one."""
-    assert rues_dump.prefixes("ALTYCOM BPO S.A.S") == ["ALTYCOM BPO", "ALTYCOM"]
-    assert rues_dump.prefixes("GSV DIGITAL SAS") == ["GSV DIGITAL", "GSV"]
+def test_prefixes_use_the_raw_name_most_specific_first() -> None:
+    """The prefixes keep the punctuation and drop the accents.
+
+    The registry writes the name as the chamber did, so a prefix built from
+    stripped words never matches: 'SALUD P&P' would become 'SALUD P P'.
+    """
+    assert rues_dump.prefixes("ALTYCOM BPO S.A.S") == [
+        "ALTYCOM BPO S.A.S",
+        "ALTYCOM BPO",
+        "ALTYCOM",
+    ]
+    assert rues_dump.prefixes("SALUD P&P") == ["SALUD P&P", "SALUD"]
+    assert rues_dump.prefixes("GRUPO EMPRESARIAL PROTECCIÓN SAS")[0] == (
+        "GRUPO EMPRESARIAL PROTECCION SAS"
+    )
     assert rues_dump.prefixes("") == []
 
 
 def test_prefix_clause_is_a_prefix_match() -> None:
     clause = rues_dump.prefix_clause("ALTYCOM")
     assert "upper(razon_social) LIKE 'ALTYCOM%'" in clause
+
+
+def test_prefix_clause_keeps_the_punctuation() -> None:
+    """The ampersand is part of the name the registry published."""
+    clause = rues_dump.prefix_clause("SALUD P&P")
+    assert "upper(razon_social) LIKE 'SALUD P&P%'" in clause
 
 
 def test_prefix_clause_uppercases_the_pattern() -> None:
