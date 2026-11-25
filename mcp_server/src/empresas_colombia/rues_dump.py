@@ -53,8 +53,8 @@ RETRY_BACKOFF_S = 2.0
 #: (nginx fastcgi), so a search that runs longer is a 504 for the caller —
 #: and a 504 is indistinguishable from "the company does not exist".
 #: The tool also queries the regional source afterwards, so this leaves
-#: room for it.
-SEARCH_DEADLINE_S = 25.0
+#: room for it (35 + 10 < 60).
+SEARCH_DEADLINE_S = 35.0
 
 #: Budget of one prefix query. The generic prefixes (a single common word)
 #: are the ones that hang, and they are the least useful.
@@ -232,10 +232,29 @@ def similarity(left: str, right: str) -> float:
 
 
 def nit_clause(nit: str) -> str:
-    """SoQL clause matching the tax id.
+    """SoQL clause matching the tax id — the INDEXED form.
 
-    The registry stores the id without the check digit, which is exactly how
-    the CRM stores it too (9 digits), so the comparison is literal.
+    The registry stores the id without the check digit, which is exactly
+    how the CRM stores it too (9 digits), so the comparison is literal.
+
+    It has to stay literal: ``replace(nit,'','') LIKE '900326789%'`` looks
+    more forgiving, but the ``replace`` kills the index and turns an
+    exact match into a scan of 9.4 million rows — measured at 0.3 s
+    indexed versus 4-9 s (and much worse) with the replace. For a lookup
+    the user is waiting on, that difference is the whole answer.
+    """
+    digits = re.sub(r"\D", "", nit or "")
+
+    if len(digits) < 9:
+        raise ValueError(f"the tax id {nit!r} is too short")
+
+    return f"nit = '{digits[:9]}'"
+
+
+def nit_clause_fallback(nit: str) -> str:
+    """The forgiving form, for the ids the registry stored with separators.
+
+    Only used when the indexed exact match finds nothing: it is a scan.
     """
     digits = re.sub(r"\D", "", nit or "")
 
@@ -431,10 +450,36 @@ async def search(
 
     try:
         state = f" AND estado_matricula='{ACTIVE_STATE}'" if only_active else ""
+        deadline_at = started + deadline_s
 
-        # 1. The tax id — indexed and exact.
+        # 1. The tax id — indexed and exact. It shares the budget: the
+        #    registry hangs on this query too, and a retry of a hanging
+        #    attempt is 40 s more.
         if nit:
-            rows = await _query_with_retry(client, nit_clause(nit) + state, limit, base_url)
+            rows = await _query_with_retry(
+                client,
+                nit_clause(nit) + state,
+                limit,
+                base_url,
+                timeout_s=min(ATTEMPT_TIMEOUT_S, deadline_s),
+                deadline_at=deadline_at,
+            )
+
+            if not rows:
+                # The forgiving form, for the ids the registry stored with
+                # separators. It is a scan, so it gets what is left of the
+                # budget.
+                restante = deadline_at - time.monotonic()
+
+                if restante > MIN_REMAINING_S:
+                    rows = await _query_with_retry(
+                        client,
+                        nit_clause_fallback(nit) + state,
+                        limit,
+                        base_url,
+                        timeout_s=restante,
+                        deadline_at=deadline_at,
+                    )
 
             if rows:
                 return [_to_record(row) for row in rows]
@@ -447,8 +492,6 @@ async def search(
         #    must not eat the whole search (the registry sometimes hangs
         #    for a minute on a query that answers in a second, and the
         #    caller is behind a 60 s gateway).
-        deadline_at = started + deadline_s
-
         for prefix in prefixes(nombre):
             restante = deadline_at - time.monotonic()
 

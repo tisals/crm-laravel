@@ -58,9 +58,11 @@ MAX_CANDIDATES = 5
 
 #: Budget of the REGIONAL source (the Chamber of Commerce of Pereira). It
 #: only covers Risaralda and only adds the headcount, so it must never
-#: delay the national answer. Both sources run at the same time, so the
-#: search costs the slowest of the two, not the sum.
-REGIONAL_SEARCH_DEADLINE_S = 12.0
+#: delay the national answer. Both sources run at the same time in the
+#: candidate search, so it costs the slowest of the two, not the sum.
+#: In the record lookup it runs after the national one, so the two
+#: budgets have to fit in the gateway's window (35 + 10 < 60).
+REGIONAL_SEARCH_DEADLINE_S = 10.0
 
 
 mcp = FastMCP(
@@ -425,13 +427,16 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
         record = found[0]
 
         # The regional dataset adds the number of employees and the CIIU
-        # description (the registry only carries the code).
+        # description (the registry only carries the code). It is bounded:
+        # it only covers Risaralda, and the caller sits behind a 60 s
+        # gateway.
         try:
             regional = await socrata.socrata_query_by_name(
                 razon_social=record.get("razon_social") or query,
                 limit=1,
                 app_token=SOCRATA_APP_TOKEN,
                 base_url=SOCRATA_BASE_URL,
+                timeout_s=REGIONAL_SEARCH_DEADLINE_S,
             )
         except socrata.SocrataRateLimitError:
             regional = []
@@ -455,6 +460,7 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
                 limit=1,
                 app_token=SOCRATA_APP_TOKEN,
                 base_url=SOCRATA_BASE_URL,
+                timeout_s=REGIONAL_SEARCH_DEADLINE_S,
             )
         except socrata.SocrataRateLimitError:
             records = []

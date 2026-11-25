@@ -200,13 +200,23 @@ class EnriquecerEmpresaService
         try {
             $raw = $this->mcp->consultarEnriquecida($query);
         } catch (McpServerUnavailable $e) {
-            $this->mcpFailure('consultarEnriquecida', $entidadId, $dominio, $e);
+            $this->mcpFailure('consultarEnriquecida', $entidadId, $query, $e);
         } catch (Throwable $e) {
             $this->logger->error('empresa_enrichment.mcp_failure', [
                 'stage' => 'consultarEnriquecida',
                 'entidad_id' => $entidadId,
-                'dominio' => $dominio,
+                'dominio' => $query,
                 'error' => $e->getMessage(),
+            ]);
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        // The registry did not have it (it answers null when no source
+        // matched). That is a "not found", not a broken payload.
+        if ($raw === []) {
+            $this->logger->info('empresa_enrichment.no_match', [
+                'entidad_id' => $entidadId,
+                'query' => $query,
             ]);
             return new ServiceResult(ServiceResultStatus::Failed);
         }

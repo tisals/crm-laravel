@@ -87,3 +87,34 @@ def test_the_deadline_fits_the_gateway() -> None:
     assert rues_dump.SEARCH_DEADLINE_S < 60
     assert rues_dump.PREFIX_TIMEOUT_S < rues_dump.SEARCH_DEADLINE_S
     assert rues_dump.SCAN_TIMEOUT_S < rues_dump.SEARCH_DEADLINE_S
+
+
+def test_the_two_budgets_fit_the_gateway_together() -> None:
+    """The record lookup runs the national search and then the regional one.
+
+    They are sequential there, so their budgets add up — and the sum has
+    to stay under the gateway's window (60 s) or the caller gets a 504.
+    """
+    from empresas_colombia import server
+
+    assert (
+        rues_dump.SEARCH_DEADLINE_S + server.REGIONAL_SEARCH_DEADLINE_S < 60
+    ), "the sequential budgets do not fit the gateway window"
+
+
+@pytest.mark.asyncio
+async def test_the_tax_id_lookup_also_respects_the_budget() -> None:
+    """The NIT branch hangs too.
+
+    It used to retry a hanging attempt with a 40 s timeout and no
+    deadline at all: 80 s, over the gateway's 60 s window.
+    """
+    transport = _HangingTransport()
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        started = time.monotonic()
+        rows = await rues_dump.search(nit="901406899", client=client, deadline_s=12.0)
+        elapsed = time.monotonic() - started
+
+    assert rows == []
+    assert elapsed < 20, f"the NIT lookup took {elapsed:.1f}s with a 12s budget"

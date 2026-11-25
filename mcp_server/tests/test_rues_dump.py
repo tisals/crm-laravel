@@ -41,8 +41,16 @@ def test_name_clause_matches_ignoring_spaces_and_dots() -> None:
 
 
 def test_nit_clause_uses_the_first_nine_digits() -> None:
-    assert "LIKE '901222067%'" in rues_dump.nit_clause("901222067-4")
-    assert "LIKE '901222067%'" in rues_dump.nit_clause("9012220674")
+    # The comparison has to stay LITERAL: a `replace()` around the column
+    # kills the index and turns an exact match into a scan of 9.4 million
+    # rows (measured: 0.3 s indexed vs 4-9 s with the replace).
+    assert "nit = '901222067'" in rues_dump.nit_clause("901222067-4")
+    assert "nit = '901222067'" in rues_dump.nit_clause("9012220674")
+
+
+def test_the_forgiving_nit_clause_is_the_fallback() -> None:
+    """For the ids the registry stored with separators (a scan)."""
+    assert "LIKE '901222067%'" in rues_dump.nit_clause_fallback("901222067-4")
 
 
 def test_nit_clause_rejects_a_short_id() -> None:

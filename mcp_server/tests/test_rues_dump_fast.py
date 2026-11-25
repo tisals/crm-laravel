@@ -163,7 +163,12 @@ async def test_a_failed_attempt_is_repeated(monkeypatch) -> None:
 
 
 async def test_an_empty_answer_is_not_repeated() -> None:
-    """A company that is not in the registry is not a failure."""
+    """A company that is not in the registry is not a failure.
+
+    The exact (indexed) query is tried first; if it finds nothing the
+    forgiving one runs once, so there are two attempts — but neither is
+    a RETRY of a failure.
+    """
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -174,5 +179,5 @@ async def test_an_empty_answer_is_not_repeated() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         records = await rues_dump.search(nit="901222067", client=client)
 
-    assert attempts == 1
+    assert attempts == 2
     assert records == []
