@@ -43,16 +43,42 @@ class EnriquecerEmpresaJob implements ShouldQueue
 
     public int $failOnTimeout = 400;
 
+    /**
+     * The entity to enrich.
+     *
+     * NOT a promoted readonly property, on purpose. A payload queued
+     * BEFORE a property was added here deserializes without it, and a
+     * promoted readonly property that nobody initialized is a fatal error
+     * the moment the worker touches it:
+     *
+     *   Typed property EnriquecerEmpresaJob::$termino must not be
+     *   accessed before initialization
+     *
+     * That killed 263 jobs of the backfill: the payloads were queued by
+     * the previous version of this class. A plain property with a default
+     * survives the round-trip, and the empty default self-heals — the
+     * service re-reads the legal name from the database and only falls
+     * back to this term.
+     */
+    public int $entidadId = 0;
+
+    /**
+     * The lookup term: the company's legal name, or its domain when
+     * there is one. The national registry matches by name, so the name
+     * is what finds the company.
+     */
+    public string $termino = '';
+
+    public bool $forceFresh = false;
+
     public function __construct(
-        public readonly int $entidadId,
-        /**
-         * The lookup term: the company's legal name, or its domain when
-         * there is one. The national registry matches by name, so the name
-         * is what finds the company.
-         */
-        public readonly string $termino,
-        public readonly bool $forceFresh = false,
+        int $entidadId,
+        string $termino,
+        bool $forceFresh = false,
     ) {
+        $this->entidadId = $entidadId;
+        $this->termino = $termino;
+        $this->forceFresh = $forceFresh;
         $this->queue = 'webhooks';
     }
 
@@ -76,6 +102,13 @@ class EnriquecerEmpresaJob implements ShouldQueue
      */
     public function handle(EnriquecerEmpresaService $service): void
     {
+        if ($this->entidadId <= 0) {
+            // A payload so old it does not even carry the entity id:
+            // there is nothing to enrich, and failing here would only
+            // burn the retries.
+            return;
+        }
+
         $service->execute(
             entidadId: $this->entidadId,
             dominio: $this->termino,

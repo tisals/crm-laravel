@@ -287,4 +287,108 @@ $service = $this->createMock(EnriquecerEmpresaService::class);
         $this->assertNotNull($row);
         $this->assertSame('900', $row->nit);
     }
+
+    // ── stale payloads (queued before a property was added) ──────────────
+
+    #[Test]
+    public function a_payload_queued_before_the_term_existed_does_not_break_the_job(): void
+    {
+        // The payload was produced by the PREVIOUS version of this job,
+        // which had no 'termino' property. 263 jobs of the backfill died
+        // on it: "Typed property EnriquecerEmpresaJob::$termino must not
+        // be accessed before initialization".
+        $payloadViejo = serialize(new EnriquecerEmpresaJobVersionVieja(42));
+
+        $claseVieja = EnriquecerEmpresaJobVersionVieja::class;
+        $claseNueva = EnriquecerEmpresaJob::class;
+
+        // The class name changes inside the payload, with its length
+        // prefix — PHP checks it.
+        $payload = str_replace(
+            [
+                'O:'.strlen($claseVieja).':"'.$claseVieja.'"',
+                's:'.strlen($claseVieja).':"'.$claseVieja.'"',
+            ],
+            [
+                'O:'.strlen($claseNueva).':"'.$claseNueva.'"',
+                's:'.strlen($claseNueva).':"'.$claseNueva.'"',
+            ],
+            $payloadViejo
+        );
+
+        $job = unserialize($payload);
+
+        $this->assertInstanceOf(EnriquecerEmpresaJob::class, $job);
+        $this->assertSame(42, $job->entidadId);
+
+        // The missing term falls back to its default instead of being a
+        // fatal error.
+        $this->assertSame('', $job->termino);
+    }
+
+    #[Test]
+    public function a_job_without_the_term_still_enriches_using_the_name_in_the_database(): void
+    {
+        config()->set('empresas.enable_emission', true);
+
+        // The fake is keyed by the domain argument, which arrives empty
+        // on a stale payload; the SEARCH is by name, and the name comes
+        // from the database.
+        $this->fakeClient->setCandidatos('', [
+            [
+                'razon_social' => 'ACME',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'socrata',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME', [
+            'razon_social' => 'ACME',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'X',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'Tercero',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'socrata',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('f', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+
+        // A stale payload: no term at all.
+        $job = new EnriquecerEmpresaJob($entidad->id, '');
+        $job->handle($this->app->make(EnriquecerEmpresaService::class));
+
+        // The self-heal: the service re-read the legal name from the
+        // database and enriched the entity anyway.
+        $row = Entidad::find($entidad->id);
+        $this->assertNotNull($row);
+        $this->assertSame('900', $row->nit);
+    }
+}
+
+/**
+ * The shape of `EnriquecerEmpresaJob` BEFORE the `termino` property was
+ * added — it is what the 263 dead jobs of the backfill carry.
+ */
+final class EnriquecerEmpresaJobVersionVieja
+{
+    use \Illuminate\Foundation\Bus\Dispatchable;
+    use \Illuminate\Queue\InteractsWithQueue;
+    use \Illuminate\Bus\Queueable;
+    use \Illuminate\Queue\SerializesModels;
+
+    public int $entidadId;
+
+    public bool $forceFresh = false;
+
+    public function __construct(int $entidadId)
+    {
+        $this->entidadId = $entidadId;
+        $this->queue = 'webhooks';
+    }
 }
