@@ -83,11 +83,20 @@ la cámara de comercio, pero no las direcciones.
 
 | Endpoint | Qué hace |
 |---|---|
+| `GET /api/v1/entidad?enrichment_status=…` | **Filtra el directorio** por estado del enriquecimiento: `pending`, `enriched`, `needs_selection`, `failed`, `skipped`. Sin este filtro no hay forma de llegar a las que esperan una decisión. |
 | `POST /api/v1/entidad/{id}/enriquecer` | Dispara el enriquecimiento de **una** entidad. Por defecto encola y responde `202`; con `{"sync": true}` corre en línea (da `504` si tarda más de 60 s — nginx). |
 | `POST /api/v1/entidad/enriquecer` | Dispara el enriquecimiento de **varias** (acción masiva del directorio). |
-| `GET /api/v1/entidad/enriquecimiento/buscar?razon_social=…` | Busca la empresa en el registro. |
+| `GET /api/v1/entidad/enriquecimiento/buscar?razon_social=…` | Busca la empresa en el registro. **Tarda hasta 25 s** en el peor caso (cuando la empresa no está). |
 | `GET /api/v1/entidad/{id}/enriquecimiento/candidatos` | Los candidatos de la homonimia, mientras `enrichment_status = 'needs_selection'`. |
 | `POST /api/v1/entidad/{id}/enriquecer/seleccionar` | Resuelve el candidato que el usuario elija. |
+
+### Cuántas hay en cada estado
+
+| Estado | Cuántas | Qué hay que hacer |
+|---|---|---|
+| `enriched` | 1.392 | nada: ya se muestran los datos |
+| `needs_selection` | 202 | el usuario elige entre los candidatos (están guardados: la pantalla es inmediata) |
+| `failed` | 845 | la razón social del CRM no está en el registro → búsqueda manual |
 
 ### El disparo masivo (acción del directorio)
 
