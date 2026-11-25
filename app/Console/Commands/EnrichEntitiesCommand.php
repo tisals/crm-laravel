@@ -20,6 +20,7 @@ class EnrichEntitiesCommand extends Command
         {--id= : Enrich a single entity (by id)}
         {--limit=0 : How many entities to process (0 = all)}
         {--force : Re-enrich the entities that already have data (re-queries the registry, bypassing the cache)}
+        {--estado= : Only the entities in this state (pending|enriched|needs_selection|failed|skipped)}
         {--dry-run : Only show what would be enriched}
         {--sync : Run the pipeline inline instead of queueing the job}';
 
@@ -46,7 +47,13 @@ class EnrichEntitiesCommand extends Command
                 ->where('nombre', '<>', '')
                 ->orderBy('id');
 
-            if (! $this->option('force')) {
+            $estado = trim((string) $this->option('estado'));
+
+            if ($estado !== '') {
+                // Only the entities in that state (the front's "retry the
+                // ones that failed" action).
+                $query->where('enrichment_status', $estado);
+            } elseif (! $this->option('force')) {
                 // The enrichment lives in the entity's own columns: anything
                 // that already went through the pipeline is skipped.
                 $query->where('enrichment_status', 'pending');
