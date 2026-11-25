@@ -25,6 +25,24 @@ class Entidad
         public ?int $oportunidades_count = null,
         public ?string $comercial_asignado = null,
         public ?string $ciudad_nombre = null,
+        // The company's public data, resolved from the national registry
+        // (Confecamaras) and the Decreto 768/2022 table. It lives in the
+        // entity's OWN columns: the annex table was dropped when the
+        // enrichment was consolidated here.
+        public ?string $nit = null,
+        public ?string $ciiu_codigo = null,
+        public array $ciiu_codigos = [],
+        public ?int $clase_riesgo_ul_num = null,
+        public ?string $clase_riesgo_ul_desc = null,
+        public ?string $sector_economico = null,
+        public ?string $camara_comercio = null,
+        public ?string $matricula = null,
+        public ?string $sigla = null,
+        public ?string $tipo_sociedad = null,
+        public ?string $organizacion_juridica = null,
+        public ?string $fuente_enriquecimiento = null,
+        public ?string $enriquecido_at = null,
+        public ?string $enrichment_status = null,
     ) {}
 
     public static function fromArray(array $data): self
@@ -50,6 +68,22 @@ class Entidad
             oportunidades_count: $data['oportunidades_count'] ?? null,
             comercial_asignado: $data['comercial_asignado'] ?? null,
             ciudad_nombre: $data['ciudad_nombre'] ?? null,
+            nit: $data['nit'] ?? null,
+            ciiu_codigo: $data['ciiu_codigo'] ?? null,
+            ciiu_codigos: (array) ($data['ciiu_codigos'] ?? []),
+            clase_riesgo_ul_num: isset($data['clase_riesgo_ul_num'])
+                ? (int) $data['clase_riesgo_ul_num']
+                : null,
+            clase_riesgo_ul_desc: $data['clase_riesgo_ul_desc'] ?? null,
+            sector_economico: $data['sector_economico'] ?? null,
+            camara_comercio: $data['camara_comercio'] ?? null,
+            matricula: $data['matricula'] ?? null,
+            sigla: $data['sigla'] ?? null,
+            tipo_sociedad: $data['tipo_sociedad'] ?? null,
+            organizacion_juridica: $data['organizacion_juridica'] ?? null,
+            fuente_enriquecimiento: $data['fuente_enriquecimiento'] ?? null,
+            enriquecido_at: $data['enriquecido_at'] ?? null,
+            enrichment_status: $data['enrichment_status'] ?? null,
         );
     }
 
@@ -76,6 +110,20 @@ class Entidad
             'oportunidades_count' => $this->oportunidades_count,
             'comercial_asignado' => $this->comercial_asignado,
             'ciudad_nombre' => $this->ciudad_nombre,
+            'nit' => $this->nit,
+            'ciiu_codigo' => $this->ciiu_codigo,
+            'ciiu_codigos' => $this->ciiu_codigos,
+            'clase_riesgo_ul_num' => $this->clase_riesgo_ul_num,
+            'clase_riesgo_ul_desc' => $this->clase_riesgo_ul_desc,
+            'sector_economico' => $this->sector_economico,
+            'camara_comercio' => $this->camara_comercio,
+            'matricula' => $this->matricula,
+            'sigla' => $this->sigla,
+            'tipo_sociedad' => $this->tipo_sociedad,
+            'organizacion_juridica' => $this->organizacion_juridica,
+            'fuente_enriquecimiento' => $this->fuente_enriquecimiento,
+            'enriquecido_at' => $this->enriquecido_at,
+            'enrichment_status' => $this->enrichment_status,
         ];
     }
 }
