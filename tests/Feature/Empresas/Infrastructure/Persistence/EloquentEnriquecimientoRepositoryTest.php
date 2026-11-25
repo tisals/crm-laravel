@@ -373,4 +373,22 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
         $this->assertSame('needs_selection', Entidad::find($entidad->id)->enrichment_status);
         $this->assertCount(1, $repo->candidatos($entidad->id));
     }
+
+    #[Test]
+    public function record_needs_selection_does_not_downgrade_an_already_enriched_entity(): void
+    {
+        $entidad = $this->makeEntidad();
+        $this->repo()->upsert($entidad->id, $this->makePayload());
+
+        // A re-run that finds an ambiguous name must not replace the data
+        // the entity already has with a question.
+        $this->repo()->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('enriched', $row->enrichment_status);
+        $this->assertSame('900123456-7', $row->nit);
+    }
 }

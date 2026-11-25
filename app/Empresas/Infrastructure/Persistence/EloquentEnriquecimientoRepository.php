@@ -102,6 +102,14 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
             return;
         }
 
+        // An entity that already carries the enrichment keeps it: the
+        // ambiguity is transient, the data is not. Downgrading it would
+        // hide the NIT, the CIIU and the risk class the front has to
+        // show, replacing them with a question.
+        if ($entidad->enrichment_status === 'enriched') {
+            return;
+        }
+
         $entidad->enrichment_status = 'needs_selection';
         $entidad->candidatos_json = $candidatos;
         $entidad->save();
