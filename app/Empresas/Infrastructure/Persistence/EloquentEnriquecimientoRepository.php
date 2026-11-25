@@ -115,6 +115,15 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
             return;
         }
 
+        // "failed" means "the registry did not have it AND we have no
+        // data". An entity that already carries the enrichment (or a
+        // pending homonymy) keeps its state: a re-run that transiently
+        // finds nothing must not downgrade it, or the front would hide
+        // data the entity already has.
+        if (in_array($entidad->enrichment_status, ['enriched', 'needs_selection'], true)) {
+            return;
+        }
+
         $entidad->enrichment_status = 'failed';
         $entidad->save();
     }

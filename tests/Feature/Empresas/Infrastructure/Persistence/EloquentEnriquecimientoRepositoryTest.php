@@ -327,4 +327,50 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
 
         $this->assertTrue($repo->needsSelection($entidad->id));
     }
+
+    // ── markFailed ───────────────────────────────────────────────────────
+
+    #[Test]
+    public function mark_failed_marks_a_pending_entity_as_failed(): void
+    {
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->markFailed($entidad->id);
+
+        $this->assertSame('failed', Entidad::find($entidad->id)->enrichment_status);
+    }
+
+    #[Test]
+    public function mark_failed_does_not_downgrade_an_already_enriched_entity(): void
+    {
+        $entidad = $this->makeEntidad();
+        $this->repo()->upsert($entidad->id, $this->makePayload());
+
+        // A re-run that transiently finds nothing must not hide the data
+        // the entity already has.
+        $this->repo()->markFailed($entidad->id);
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('enriched', $row->enrichment_status);
+        $this->assertSame('900123456-7', $row->nit);
+        $this->assertSame('6202', $row->ciiu_codigo);
+    }
+
+    #[Test]
+    public function mark_failed_does_not_drop_a_pending_homonymy(): void
+    {
+        $entidad = $this->makeEntidad();
+        /** @var EloquentEnriquecimientoRepository $repo */
+        $repo = $this->app->make(EnriquecimientoRepository::class);
+
+        $repo->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
+
+        $repo->markFailed($entidad->id);
+
+        $this->assertSame('needs_selection', Entidad::find($entidad->id)->enrichment_status);
+        $this->assertCount(1, $repo->candidatos($entidad->id));
+    }
 }
