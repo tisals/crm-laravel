@@ -29,6 +29,7 @@ Environment variables:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,12 @@ MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8000"))
 
 MAX_CANDIDATES = 5
+
+#: Budget of the REGIONAL source (the Chamber of Commerce of Pereira). It
+#: only covers Risaralda and only adds the headcount, so it must never
+#: delay the national answer. Both sources run at the same time, so the
+#: search costs the slowest of the two, not the sum.
+REGIONAL_SEARCH_DEADLINE_S = 12.0
 
 
 mcp = FastMCP(
@@ -370,8 +377,22 @@ async def buscar_por_dominio(dominio: str, nombre: str = "") -> list[dict[str, A
     if not term:
         return []
 
-    national = await rues_dump.search(nombre=term, limit=MAX_CANDIDATES)
-    regional = await socrata.socrata_query_by_name(term, limit=MAX_CANDIDATES)
+    # Both sources are bounded and run AT THE SAME TIME: the caller sits
+    # behind a 60 s gateway and a timeout there is indistinguishable from
+    # "this company does not exist". The regional one (Pereira only, and
+    # only for the headcount) must not delay the national answer.
+    national, regional = await asyncio.gather(
+        rues_dump.search(
+            nombre=term,
+            limit=MAX_CANDIDATES,
+            deadline_s=rues_dump.SEARCH_DEADLINE_S,
+        ),
+        socrata.socrata_query_by_name(
+            term,
+            limit=MAX_CANDIDATES,
+            timeout_s=REGIONAL_SEARCH_DEADLINE_S,
+        ),
+    )
 
     return _merge_candidates(national, regional)
 

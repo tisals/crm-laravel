@@ -23,6 +23,7 @@ Matching notes:
 from __future__ import annotations
 
 import asyncio
+import time
 import re
 import unicodedata
 from typing import Any, Optional
@@ -47,6 +48,23 @@ MAX_ATTEMPTS = 2
 
 #: Pause between attempts.
 RETRY_BACKOFF_S = 2.0
+
+#: Total budget of one search. The Laravel side sits behind a 60 s gateway
+#: (nginx fastcgi), so a search that runs longer is a 504 for the caller —
+#: and a 504 is indistinguishable from "the company does not exist".
+#: The tool also queries the regional source afterwards, so this leaves
+#: room for it.
+SEARCH_DEADLINE_S = 25.0
+
+#: Budget of one prefix query. The generic prefixes (a single common word)
+#: are the ones that hang, and they are the least useful.
+PREFIX_TIMEOUT_S = 10.0
+
+#: Budget of the slow scan (the last resort).
+SCAN_TIMEOUT_S = 20.0
+
+#: Below this many seconds left there is no point in starting a query.
+MIN_REMAINING_S = 2.0
 
 #: How many rows the slow (space-insensitive) scan pulls. The set is
 #: small, but the exact match was falling outside the page with a tight cut.
@@ -291,17 +309,22 @@ async def _query(
     where: str,
     limit: int,
     base_url: str,
+    timeout_s: float | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Run one SoQL query.
 
     Returns the rows and whether the attempt FAILED (transport error or a
     5xx). A failed attempt is worth repeating: the registry sometimes hangs
     for more than a minute on a query that answers in a second.
+
+    ``timeout_s`` caps THIS attempt: the caller gives the search a total
+    budget and a hanging query must not eat all of it.
     """
     try:
         response = await client.get(
             base_url,
             params={"$where": where, "$limit": str(max(1, int(limit))), "$order": "razon_social"},
+            timeout=timeout_s,
         )
     except httpx.HTTPError:
         return [], True
@@ -328,10 +351,26 @@ async def _query_with_retry(
     where: str,
     limit: int,
     base_url: str,
+    timeout_s: float | None = None,
+    deadline_at: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Run a query, repeating it once when the attempt failed."""
+    """Run a query, repeating it once when the attempt failed.
+
+    ``deadline_at`` (absolute ``time.monotonic()``) caps the WHOLE thing:
+    the retry checks it too, so a hanging query cannot be paid for twice.
+    """
     for attempt in range(MAX_ATTEMPTS):
-        rows, failed = await _query(client, where, limit, base_url)
+        intento_timeout = timeout_s
+
+        if deadline_at is not None:
+            restante = deadline_at - time.monotonic()
+
+            if restante <= MIN_REMAINING_S:
+                return []
+
+            intento_timeout = min(timeout_s, restante) if timeout_s else restante
+
+        rows, failed = await _query(client, where, limit, base_url, intento_timeout)
 
         if not failed or attempt == MAX_ATTEMPTS - 1:
             return rows
@@ -348,6 +387,7 @@ async def search(
     limit: int = DEFAULT_LIMIT,
     base_url: str = DEFAULT_BASE_URL,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    deadline_s: float = SEARCH_DEADLINE_S,
     client: Optional[httpx.AsyncClient] = None,
     only_active: bool = True,
 ) -> list[dict[str, Any]]:
@@ -365,10 +405,15 @@ async def search(
     registry occasionally hangs for more than a minute on a query that
     usually answers in a second.
 
+    The search has a TOTAL budget (``deadline_s``): it gives up and returns
+    what it has instead of hanging, because the caller sits behind a 60 s
+    gateway and a timeout there is indistinguishable from "not found".
+
     Args:
         nombre: Company name (spaces and dots are ignored when matching).
         nit: Tax id (matched by its first nine digits).
         limit: Maximum records to return.
+        deadline_s: Total seconds the whole search may take.
         only_active: Keep only ``ACTIVA`` registrations.
 
     Returns:
@@ -378,6 +423,7 @@ async def search(
         return []
 
     owns_client = client is None
+    started = time.monotonic()
 
     if owns_client:
         # Cap the attempt so the retry still fits in the caller's budget.
@@ -397,9 +443,25 @@ async def search(
             return []
 
         # 2. The name prefixes — indexed; the best match wins locally.
+        #    Each prefix gets a slice of the budget: a query that hangs
+        #    must not eat the whole search (the registry sometimes hangs
+        #    for a minute on a query that answers in a second, and the
+        #    caller is behind a 60 s gateway).
+        deadline_at = started + deadline_s
+
         for prefix in prefixes(nombre):
+            restante = deadline_at - time.monotonic()
+
+            if restante <= MIN_REMAINING_S:
+                break
+
             rows = await _query_with_retry(
-                client, prefix_clause(prefix) + state, PREFIX_LIMIT, base_url
+                client,
+                prefix_clause(prefix) + state,
+                PREFIX_LIMIT,
+                base_url,
+                timeout_s=PREFIX_TIMEOUT_S,
+                deadline_at=deadline_at,
             )
 
             if not rows:
@@ -422,8 +484,17 @@ async def search(
         # is not repeated: the prefixes were already given their retry.
         # It pulls SCAN_LIMIT rows, not `limit`: the set is small, but the
         # exact match was falling outside the page when the cut was tight.
+        restante = deadline_at - time.monotonic()
+
+        if restante <= MIN_REMAINING_S:
+            return []
+
         rows, _failed = await _query(
-            client, name_clause(nombre) + state, SCAN_LIMIT, base_url
+            client,
+            name_clause(nombre) + state,
+            SCAN_LIMIT,
+            base_url,
+            timeout_s=min(SCAN_TIMEOUT_S, restante),
         )
 
         records = [
@@ -450,4 +521,8 @@ __all__ = [
     "DEFAULT_LIMIT",
     "DEFAULT_TIMEOUT_S",
     "ACTIVE_STATE",
+    "SEARCH_DEADLINE_S",
+    "PREFIX_TIMEOUT_S",
+    "SCAN_TIMEOUT_S",
+    "MIN_REMAINING_S",
 ]
