@@ -26,7 +26,15 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
     protected function newQuery()
     {
-        $model = $this->readConnection
+        // Same rule as the base class (and as the contact repository): the
+        // read replica is only used when it really points to another host.
+        // Otherwise the reads go to the master connection, which is what
+        // makes the RefreshDatabase tests see the rows they just created
+        // (a separate PDO session cannot see an open transaction).
+        $useReplica = $this->readConnection
+            && $this->isReadReplicaConfigured($this->readConnection);
+
+        $model = $useReplica
             ? (new EloquentEntidad)->setConnection($this->readConnection)
             : new EloquentEntidad;
 

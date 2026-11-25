@@ -47,6 +47,64 @@ class EntidadControllerTest extends TestCase
     }
 
     #[Test]
+    public function it_lists_the_entities_by_enrichment_status(): void
+    {
+        $token = $this->authenticate();
+        Ciudad::create(['cod_municipio' => '05001', 'nombre' => 'Medellín', 'departamento' => 'Antioquia']);
+
+        $enriquecida = Entidad::factory()->create();
+        $enriquecida->forceFill([
+            'enrichment_status' => 'enriched',
+            'nit' => '901222067',
+            'ciiu_codigo' => '6202',
+            'clase_riesgo_ul_num' => 1,
+            'clase_riesgo_ul_desc' => 'I',
+            'sector_economico' => 'Servicios',
+        ])->save();
+
+        $homonimia = Entidad::factory()->create();
+        $homonimia->forceFill(['enrichment_status' => 'needs_selection'])->save();
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/entidad?enrichment_status=needs_selection');
+
+        $response->assertStatus(200);
+
+        // Without this filter the directory cannot reach the entities that
+        // need a human (the homonymy and the ones the registry lacks).
+        $this->assertSame(1, $response->json('data.total'));
+        $this->assertSame($homonimia->id, $response->json('data.data.0.id'));
+    }
+
+    #[Test]
+    public function the_listing_carries_the_enrichment_data(): void
+    {
+        $token = $this->authenticate();
+        Ciudad::create(['cod_municipio' => '05001', 'nombre' => 'Medellín', 'departamento' => 'Antioquia']);
+
+        $entidad = Entidad::factory()->create();
+        $entidad->forceFill([
+            'enrichment_status' => 'enriched',
+            'nit' => '901222067',
+            'ciiu_codigo' => '6202',
+            'clase_riesgo_ul_num' => 1,
+            'clase_riesgo_ul_desc' => 'I',
+            'sector_economico' => 'Servicios',
+        ])->save();
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/entidad');
+
+        $response->assertStatus(200);
+
+        $this->assertSame('901222067', $response->json('data.data.0.nit'));
+        $this->assertSame('6202', $response->json('data.data.0.ciiu_codigo'));
+        $this->assertSame('I', $response->json('data.data.0.clase_riesgo_ul_desc'));
+        $this->assertSame('Servicios', $response->json('data.data.0.sector_economico'));
+        $this->assertSame('enriched', $response->json('data.data.0.enrichment_status'));
+    }
+
+    #[Test]
     public function it_creates_an_entidad(): void
     {
         $token = $this->authenticate();

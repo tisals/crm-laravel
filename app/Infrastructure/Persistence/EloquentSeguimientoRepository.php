@@ -28,8 +28,15 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
 
     protected function newQuery()
     {
+        // Same rule as the base class: the replica is only used when it
+        // really points to another host. Otherwise the reads go to the
+        // master connection, so the RefreshDatabase tests see the rows
+        // they just created.
+        $useReplica = $this->readConnection
+            && $this->isReadReplicaConfigured($this->readConnection);
+
         $modelClass = $this->getModelClass();
-        $model = $this->readConnection
+        $model = $useReplica
             ? (new $modelClass)->setConnection($this->readConnection)
             : new $modelClass;
 
