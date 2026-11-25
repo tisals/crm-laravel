@@ -69,6 +69,108 @@ class EnriquecerEmpresaServiceTest extends TestCase
         ]);
     }
 
+    // ── el atajo por NIT ─────────────────────────────────────────────────
+
+    #[Test]
+    public function it_resolves_by_the_crm_tax_id_when_the_registry_knows_it(): void
+    {
+        // The CRM's `identificacion` IS the registry's tax id for many
+        // legal entities, and that lookup is exact and indexed.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('900123456', $row->nit);
+        $this->assertSame('6202', $row->ciiu_codigo);
+    }
+
+    #[Test]
+    public function it_rejects_a_tax_id_that_belongs_to_another_company(): void
+    {
+        // The CRM's identification may be stale or mistyped: enriching an
+        // entity with another company's data is worse than not enriching
+        // it at all, so the legal name has to look alike.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ADELA ADRIANA SIERRA CHILLON',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        // The entity is the brand "ADEL": not the same company.
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900123456-7',
+            'nombre' => 'ADEL',
+            'dominio' => 'adel.com.co',
+        ]);
+
+        $result = $this->service->execute($entidad->id, 'adel.com.co');
+
+        // The tax-id match was rejected, so the name search runs and finds
+        // nothing: the entity is NOT enriched with the other company's data.
+        $this->assertSame(ServiceResultStatus::Failed, $result->status);
+        $this->assertNull(Entidad::find($entidad->id)->nit);
+    }
+
+    #[Test]
+    public function it_does_not_use_the_tax_id_of_a_natural_person(): void
+    {
+        // A natural person's identification is a document id, not a tax id.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad('Natural');
+        $entidad->forceFill(['nombre' => 'MARIA PEREZ'])->save();
+
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        // The tax-id shortcut did not fire for a natural person, so the
+        // entity was NOT enriched with the fixture that sits under the
+        // CRM's identification.
+        $this->assertSame(ServiceResultStatus::Failed, $result->status);
+        $this->assertNull(Entidad::find($entidad->id)->nit);
+    }
+
     #[Test]
     public function an_unreachable_mcp_server_is_retried_instead_of_swallowed(): void
     {
@@ -240,7 +342,9 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
         $this->assertSame(1, $this->fakeClient->buscarCalls);
-        $this->assertSame(1, $this->fakeClient->consultarCalls);
+        // Two: the tax-id shortcut asks first (and finds nothing in the
+        // fake), then the record lookup for the candidate.
+        $this->assertSame(2, $this->fakeClient->consultarCalls);
 
         // Annex row exists.
         $row = Entidad::find($entidad->id);
@@ -285,7 +389,9 @@ class EnriquecerEmpresaServiceTest extends TestCase
         // PR4 extension: a placeholder annex row IS persisted (status='needs_selection')
         // so the GET /api/v1/entidad/{id}/enriquecimiento/candidatos endpoint can
         // serve the candidates list back without re-running MCP.
-        $this->assertSame(0, $this->fakeClient->consultarCalls);
+        // One: the tax-id shortcut asks first (the fake has no fixture for
+        // the NIT); the candidates never get a second-step lookup.
+        $this->assertSame(1, $this->fakeClient->consultarCalls);
 
         $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);

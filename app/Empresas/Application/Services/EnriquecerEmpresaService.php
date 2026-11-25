@@ -49,6 +49,21 @@ use Throwable;
  */
 class EnriquecerEmpresaService
 {
+    /**
+     * How alike the registry's legal name and the entity's name have to
+     * be to accept a tax-id match.
+     *
+     * The CRM's `identificacion` is the registry's tax id for many legal
+     * entities, but it can also belong to a different company (a stale
+     * or mistyped id). Enriching an entity with another company's data
+     * is worse than not enriching it, so the match has to LOOK right.
+     *
+     * 0,4 accepts "LUCTA GRANCOLOMBIA SAS" against "LUCTA
+     * GRANCOLOMBIANA S.A.S" (0,5) and rejects "ADEL" against "ADELA
+     * ADRIANA SIERRA CHILLON" (0,2).
+     */
+    private const NIT_SHORT_CUT_MIN_SIMILARITY = 0.4;
+
     public function __construct(
         private readonly McpEmpresaClient $mcp,
         private readonly EnriquecimientoRepository $repository,
@@ -355,6 +370,62 @@ class EnriquecerEmpresaService
             return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $enrichedRaw);
         }
 
+        // 3c. The tax-id shortcut. The CRM's `identificacion` IS the
+        //      registry's tax id for many legal entities, and a tax-id
+        //      lookup is exact AND indexed (0,3 s), while the name search
+        //      has to tell a brand from a legal name.
+        //
+        //      It is only accepted when the registry's legal name looks
+        //      like the entity's name: the CRM's identification may
+        //      belong to a different company (a stale or mistyped id),
+        //      and enriching an entity with another company's data is
+        //      worse than not enriching it at all.
+        $nit = $this->detectIdentificacionNit($entidadId);
+
+        if ($nit !== null) {
+            try {
+                $porNit = $this->mcp->consultarEnriquecida($nit);
+            } catch (McpServerUnavailable $e) {
+                // An infrastructure failure is not a miss: let the job retry.
+                $this->mcpFailure('consultarEnriquecida', $entidadId, $dominio, $e);
+            } catch (Throwable $e) {
+                $this->logger->warning('empresa_enrichment.nit_lookup_failed', [
+                    'entidad_id' => $entidadId,
+                    'nit' => $nit,
+                    'error' => $e->getMessage(),
+                ]);
+                $porNit = [];
+            }
+
+            if ($porNit !== []) {
+                $razonSocial = trim((string) ($porNit['razon_social'] ?? ''));
+                $nombreEntidad = $nombre ?? $this->detectEntidadNombre($entidadId) ?? '';
+                $parecida = $this->razonSocialParecida($razonSocial, $nombreEntidad);
+
+                if ($parecida >= self::NIT_SHORT_CUT_MIN_SIMILARITY) {
+                    $this->logger->info('empresa.enrichment.decision', [
+                        'decision' => 'hit',
+                        'fuente' => (string) ($porNit['fuente_origen'] ?? 'rues'),
+                        'candidates_count' => 1,
+                        'cache_key' => 'nit:' . $nit,
+                        'entidad_id' => $entidadId,
+                        'event_id' => (string) \Illuminate\Support\Str::uuid(),
+                        'domain' => 'nit:' . $nit,
+                    ]);
+
+                    return $this->finalizeLookup($entidadId, $dominio, $cacheKey, (array) $porNit);
+                }
+
+                $this->logger->info('empresa_enrichment.nit_lookup_rejected', [
+                    'entidad_id' => $entidadId,
+                    'nit' => $nit,
+                    'razon_social_registro' => $razonSocial,
+                    'nombre_entidad' => $nombreEntidad,
+                    'similitud' => round($parecida, 2),
+                ]);
+            }
+        }
+
         // 4. MCP first-step
         try {
             $candidatosRaw = $this->mcp->buscarPorDominio(
@@ -594,6 +665,66 @@ class EnriquecerEmpresaService
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * The registry's tax id of the entity, when the CRM carries one.
+     *
+     * The CRM's `identificacion` IS the registry's tax id for many legal
+     * entities, and a tax-id lookup is EXACT and INDEXED (0,3 s), while
+     * the name search has to tell a brand from a legal name.
+     *
+     * Only legal entities: a natural person's identification is a document
+     * id, not a tax id.
+     */
+    private function detectIdentificacionNit(int $entidadId): ?string
+    {
+        try {
+            $entidad = \App\Models\Entidad::withTrashed()->find($entidadId);
+
+            if ($entidad === null || $entidad->tipo_persona !== 'Juridica') {
+                return null;
+            }
+
+            $digitos = preg_replace('/\D/', '', (string) $entidad->identificacion);
+
+            if ($digitos === null || strlen($digitos) < 9) {
+                return null;
+            }
+
+            return substr($digitos, 0, 9);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * How alike two company names are (0..1), by token overlap.
+     *
+     * The same idea as the registry client's `similarity()`: the words of
+     * one name against the words of the other. "GENERAL RIKS SERVICES SAS"
+     * and "GENERAL RIGS SERVICES SAS" score 0,6; "ADEL" and "ADELA ADRIANA
+     * SIERRA CHILLON" score 0,2.
+     */
+    private function razonSocialParecida(string $a, string $b): float
+    {
+        $tokens = static function (string $texto): array {
+            $partes = preg_split('/[^A-Z0-9]+/', strtoupper($texto), -1, PREG_SPLIT_NO_EMPTY);
+
+            return $partes === false ? [] : array_values(array_unique($partes));
+        };
+
+        $izquierda = $tokens($a);
+        $derecha = $tokens($b);
+
+        if ($izquierda === [] || $derecha === []) {
+            return 0.0;
+        }
+
+        $comunes = count(array_intersect($izquierda, $derecha));
+        $union = count(array_unique(array_merge($izquierda, $derecha)));
+
+        return $union === 0 ? 0.0 : $comunes / $union;
     }
 
     /**
