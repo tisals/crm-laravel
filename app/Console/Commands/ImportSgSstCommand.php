@@ -140,6 +140,14 @@ class ImportSgSstCommand extends Command
         if ($entidadId !== null) {
             $this->resumen['entidades_existentes']++;
 
+            // The reference to the public consultation is refreshed: it is
+            // where the size (the set of standards) is read from.
+            if ($fila['url'] !== '') {
+                Entidad::whereKey($entidadId)->whereNull('sgrst_url')->update([
+                    'sgrst_url' => $fila['url'],
+                ]);
+            }
+
             if ($soloNuevas) {
                 return;
             }
@@ -189,7 +197,12 @@ class ImportSgSstCommand extends Command
 
             // The tax id also goes to `nit`: it is what the directory filters
             // by, and what the enrichment's exact lookup uses.
-            Entidad::whereKey($entidadId)->update(['nit' => $nit]);
+            Entidad::whereKey($entidadId)->update([
+                'nit' => $nit,
+                // The public consultation of the company: it is where the
+                // size (the set of standards the SG-SST applied) is read.
+                'sgrst_url' => $fila['url'] !== '' ? $fila['url'] : null,
+            ]);
 
             $this->entidadesPorNit[$nit] = $entidadId;
             $this->resumen['entidades_nuevas']++;
@@ -356,6 +369,23 @@ class ImportSgSstCommand extends Command
 
         if (is_array($bandas) && $bandas !== [] && ! in_array($fila['banda'], $bandas, true)) {
             return false;
+        }
+
+        // The size, read from the company's own public record: the SG-SST
+        // applies a different set of standards depending on the size (21
+        // standards = up to 50 workers, risk class I-III). A company whose
+        // size is not known is not excluded: the criterion is applied
+        // where there is data.
+        $maxEstandares = $criterios['sgrst_estandares_max'] ?? null;
+
+        if ($maxEstandares !== null) {
+            $estandares = $entidad->sgrst_estandares;
+
+            if ($estandares === null) {
+                $this->resumen['sin_dato_tamano']++;
+            } elseif ((int) $estandares > (int) $maxEstandares) {
+                return false;
+            }
         }
 
         return true;

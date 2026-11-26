@@ -102,7 +102,13 @@ class SeedFrioTisCommand extends Command
             'criterios' => [
                 // The audience of the pilot: companies of up to 100 workers
                 // that do not have a technology area.
-                'cantidad_empleados_max' => 100,
+                //
+                // The size is verified against the company's own public
+                // record: the SG-SST applies a different set of standards
+                // depending on the size (21 standards = up to 50 workers,
+                // risk class I-III), and that page is the only source of the
+                // size that exists.
+                'sgrst_estandares_max' => 21,
                 'area_tic' => ['no', 'desconocido'],
                 'excluir_personas_naturales' => true,
                 // The messages are informative only: there is no sale in the
