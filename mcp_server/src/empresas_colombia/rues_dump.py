@@ -56,6 +56,11 @@ RETRY_BACKOFF_S = 2.0
 #: room for it (35 + 10 < 60).
 SEARCH_DEADLINE_S = 35.0
 
+#: The budget of the SCAN that backs up the indexed tax id lookup. It is a
+#: scan of 9.4 million rows, so it is bounded: a company whose id is not in
+#: the index must not hold the queue for the whole deadline.
+NIT_SCAN_TIMEOUT_S = 8.0
+
 #: Budget of one prefix query. The generic prefixes (a single common word)
 #: are the ones that hang, and they are the least useful.
 PREFIX_TIMEOUT_S = 10.0
@@ -231,24 +236,81 @@ def similarity(left: str, right: str) -> float:
     return len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
 
 
-def nit_clause(nit: str) -> str:
-    """SoQL clause matching the tax id — the INDEXED form.
+def digito_verificacion(nit: str) -> str:
+    """The DIAN check digit of a 9-digit tax id ("" when it does not apply).
 
-    The registry stores the id without the check digit, which is exactly
-    how the CRM stores it too (9 digits), so the comparison is literal.
-
-    It has to stay literal: ``replace(nit,'','') LIKE '900326789%'`` looks
-    more forgiving, but the ``replace`` kills the index and turns an
-    exact match into a scan of 9.4 million rows — measured at 0.3 s
-    indexed versus 4-9 s (and much worse) with the replace. For a lookup
-    the user is waiting on, that difference is the whole answer.
+    Only for LEGAL entities: the check digit of a civil id (a natural
+    person's id) follows another rule, so it is never guessed here.
     """
+    digits = re.sub(r"\D", "", nit or "")
+
+    if len(digits) != 9:
+        return ""
+
+    total = sum(int(digits[len(digits) - 1 - i]) * DIAN_DV_WEIGHTS[i] for i in range(9))
+    resto = 11 - (total % 11)
+
+    if resto == 10:
+        return "0"
+
+    if resto == 11:
+        return "1"
+
+    return str(resto)
+
+
+#: The DIAN check digit weights, applied from the right.
+DIAN_DV_WEIGHTS = (3, 7, 13, 17, 19, 23, 29, 37, 41)
+
+
+def nit_variants(digits: str) -> list[str]:
+    """Every exact form the registry may store the same id in.
+
+    The registry stores the tax id WITH its check digit for most rows and
+    without it for others, and the check digit of a civil id (a natural
+    person's id) is NOT the DIAN one, so it cannot be computed.
+
+    So the id is asked for exactly as it comes, plus its 9-digit base, plus
+    the base with every possible check digit. They are asked for ONE BY ONE
+    (see :func:`nit_clauses`): an ``in`` list with several values does not
+    always keep the index (measured: 0,2 s for a single equality, 8 s for
+    the same pair in an ``in``), and a single equality is 0,2 s.
+    """
+    formas = [digits]
+
+    if len(digits) > 9:
+        formas.append(digits[:9])
+    else:
+        base = digits[:9]
+        formas.extend(base + d for d in "0123456789")
+
+    return list(dict.fromkeys(formas))
+
+
+def nit_clauses(nit: str) -> list[str]:
+    """The exact (indexed) clauses for the tax id, most likely first."""
     digits = re.sub(r"\D", "", nit or "")
 
     if len(digits) < 9:
         raise ValueError(f"the tax id {nit!r} is too short")
 
-    return f"nit = '{digits[:9]}'"
+    return [f"nit = '{forma}'" for forma in nit_variants(digits)]
+
+
+def nit_clause(nit: str) -> str:
+    """SoQL clause matching the tax id — the INDEXED form.
+
+    The registry publishes the id with its check digit, so the clause asks
+    for the exact form of the same number first (see :func:`nit_clauses`
+    for the whole list).
+
+    It has to stay literal: ``replace(nit,'','') LIKE '900326789%'`` looks
+    more forgiving, but the ``replace`` kills the index and turns an
+    exact match into a scan of 9.4 million rows — measured at 0,2 s
+    indexed versus 13-15 s (and much worse) with the replace. For a lookup
+    the user is waiting on, that difference is the whole answer.
+    """
+    return nit_clauses(nit)[0]
 
 
 def nit_clause_fallback(nit: str) -> str:
@@ -372,13 +434,14 @@ async def _query_with_retry(
     base_url: str,
     timeout_s: float | None = None,
     deadline_at: float | None = None,
+    max_attempts: int = MAX_ATTEMPTS,
 ) -> list[dict[str, Any]]:
     """Run a query, repeating it once when the attempt failed.
 
     ``deadline_at`` (absolute ``time.monotonic()``) caps the WHOLE thing:
     the retry checks it too, so a hanging query cannot be paid for twice.
     """
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(max_attempts):
         intento_timeout = timeout_s
 
         if deadline_at is not None:
@@ -455,30 +518,55 @@ async def search(
         # 1. The tax id — indexed and exact. It shares the budget: the
         #    registry hangs on this query too, and a retry of a hanging
         #    attempt is 40 s more.
+        #
+        #    The ACTIVE filter does NOT apply here: the tax id identifies
+        #    the company, and its state is part of the ANSWER, not a
+        #    filter. A cancelled company still has to be enriched — the
+        #    CRM needs to know it is gone instead of losing effort on it.
         if nit:
-            rows = await _query_with_retry(
-                client,
-                nit_clause(nit) + state,
-                limit,
-                base_url,
-                timeout_s=min(ATTEMPT_TIMEOUT_S, deadline_s),
-                deadline_at=deadline_at,
-            )
+            # The exact forms of the same id, one by one: each is an
+            # INDEXED equality (0,2 s) and the first one that hits wins.
+            # The registry publishes the id WITH its check digit, so the
+            # form that comes first is usually the one it stores.
+            for clause in nit_clauses(nit):
+                restante = deadline_at - time.monotonic()
+
+                if restante <= MIN_REMAINING_S:
+                    break
+
+                rows = await _query_with_retry(
+                    client,
+                    clause,
+                    limit,
+                    base_url,
+                    timeout_s=min(ATTEMPT_TIMEOUT_S, restante),
+                    deadline_at=deadline_at,
+                )
+
+                if rows:
+                    break
 
             if not rows:
                 # The forgiving form, for the ids the registry stored with
-                # separators. It is a scan, so it gets what is left of the
-                # budget.
+                # separators. It is a SCAN of 9.4 million rows, so it gets a
+                # slice of the budget and NOT all of it: the name search
+                # that comes next needs the rest, and a miss that burns
+                # 35 s here makes the whole queue 35 s slower per company.
                 restante = deadline_at - time.monotonic()
+                presupuesto = min(restante, NIT_SCAN_TIMEOUT_S)
 
-                if restante > MIN_REMAINING_S:
+                if presupuesto > MIN_REMAINING_S:
                     rows = await _query_with_retry(
                         client,
-                        nit_clause_fallback(nit) + state,
+                        nit_clause_fallback(nit),
                         limit,
                         base_url,
-                        timeout_s=restante,
+                        timeout_s=presupuesto,
                         deadline_at=deadline_at,
+                        # The scan is already a long shot: repeating it
+                        # doubles the cost of every id that is not in the
+                        # registry, and it is the answer that has to wait.
+                        max_attempts=1,
                     )
 
             if rows:

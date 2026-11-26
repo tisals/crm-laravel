@@ -40,12 +40,34 @@ def test_name_clause_matches_ignoring_spaces_and_dots() -> None:
     assert "LIKE '%ALTYCOMBPOSAS%'" in clause
 
 
-def test_nit_clause_uses_the_first_nine_digits() -> None:
-    # The comparison has to stay LITERAL: a `replace()` around the column
-    # kills the index and turns an exact match into a scan of 9.4 million
-    # rows (measured: 0.3 s indexed vs 4-9 s with the replace).
-    assert "nit = '901222067'" in rues_dump.nit_clause("901222067-4")
-    assert "nit = '901222067'" in rues_dump.nit_clause("9012220674")
+def test_nit_clauses_ask_for_every_exact_form_of_the_id() -> None:
+    # The registry publishes the tax id WITH its check digit, so the clause
+    # asks for every exact form of the same number. The comparison stays
+    # LITERAL: a `replace()` around the column kills the index and turns an
+    # exact match into a scan of 9.4 million rows (measured: 0,2 s indexed
+    # vs 13-15 s with the replace).
+    clauses = rues_dump.nit_clauses("901222067-4")
+
+    # The form that carries the check digit comes first: it is the one the
+    # registry publishes.
+    assert clauses[0] == "nit = '9012220674'"
+    assert "nit = '901222067'" in clauses
+
+    # Each form is its own equality: an `in` list does not always keep the
+    # index (measured: 0,2 s for the equality, 8 s for the same pair in an
+    # `in`).
+    assert all("replace(" not in clause for clause in clauses)
+    assert all("LIKE" not in clause for clause in clauses)
+    assert all(" in (" not in clause for clause in clauses)
+
+
+def test_nit_clauses_ask_for_the_check_digit_it_cannot_compute() -> None:
+    # The check digit of a civil id is not the DIAN one, so every digit is
+    # asked for: each one is an indexed equality.
+    clauses = rues_dump.nit_clauses("901222067")
+
+    for digito in "0123456789":
+        assert f"nit = '901222067{digito}'" in clauses
 
 
 def test_the_forgiving_nit_clause_is_the_fallback() -> None:

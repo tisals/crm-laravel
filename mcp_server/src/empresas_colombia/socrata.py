@@ -156,24 +156,9 @@ def json_invalid(response: httpx.Response) -> type[ValueError]:
 # ---------------------------------------------------------------------------
 
 #: The DIAN check digit of a 9-digit tax id (weights applied from the right).
-DIAN_DV_WEIGHTS = (3, 7, 13, 17, 19, 23, 29, 37, 41)
-
-
-def digito_verificacion(nit: str) -> str:
-    """The DIAN check digit of a 9-digit tax id ("" when it does not apply)."""
-    if len(nit) != 9 or not nit.isdigit():
-        return ""
-
-    total = sum(int(nit[len(nit) - 1 - i]) * DIAN_DV_WEIGHTS[i] for i in range(9))
-    resto = 11 - (total % 11)
-
-    if resto == 10:
-        return "0"
-
-    if resto == 11:
-        return "1"
-
-    return str(resto)
+#: It lives in the registry module: the check digit is a rule of the tax id,
+#: not of the platform that publishes it.
+from .rues_dump import digito_verificacion  # noqa: E402  (re-exported)
 
 
 def variantes_nit(nit: str) -> list[str]:
