@@ -41,6 +41,54 @@ class PlanificadorEnviosService
     private const ORIGEN_ROTACION = '2020-01-01';
 
     /**
+     * Keeps a number of groups in flight.
+     *
+     * The plan works with TWO groups in parallel, each one receiving its
+     * five emails (day 0, 2, 5, 7, 9), and when they finish the next ones
+     * start. The daily cap of the account (900) is what staggers them: on
+     * a day only one group can be served, so the other one goes the next
+     * day, and the x/y pattern of the plan emerges on its own.
+     *
+     * The groups are filled at random: the companies that enter the
+     * sequence first are not always the same ones.
+     *
+     * @return array<int, int> the number of subscribers per group
+     */
+    public function mantenerGrupos(FrioCampania $campania, int $enVuelo = 2, int $tamano = 900): array
+    {
+        // A group is alive until its last step (day 9) has been sent.
+        $vivos = FrioGrupo::where('campania_id', $campania->id)
+            ->where('inicio_at', '>=', now()->startOfDay()->subDays(8))
+            ->count();
+
+        if ($vivos >= $enVuelo) {
+            return [];
+        }
+
+        $ultimo = FrioGrupo::where('campania_id', $campania->id)
+            ->orderBy('inicio_at', 'desc')
+            ->orderBy('numero', 'desc')
+            ->first();
+
+        // The next pair starts when the previous one finished its rhythm.
+        $inicio = $ultimo !== null
+            ? $ultimo->inicio_at->copy()->addDays(9)->startOfDay()
+            : now()->startOfDay();
+
+        if ($inicio->isPast()) {
+            $inicio = now()->startOfDay();
+        }
+
+        $grupos = [];
+
+        for ($i = $vivos; $i < $enVuelo; $i++) {
+            $grupos += $this->crearGrupos($campania, $tamano, $inicio);
+        }
+
+        return $grupos;
+    }
+
+    /**
      * Creates the groups of a campaign and assigns the subscribers that do
      * not have one yet.
      *

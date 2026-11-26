@@ -22,6 +22,7 @@ class PlanificarCampanasCommand extends Command
     protected $signature = 'crm:frio-planificar
         {--campana= : The code of the campaign (empty = all the active ones)}
         {--grupo=900 : How many contacts per group}
+        {--en-vuelo=2 : How many groups work in parallel}
         {--inicio= : The start date of the group (default: today)}
         {--simular : Report what would happen without writing}';
 
@@ -50,6 +51,7 @@ class PlanificarCampanasCommand extends Command
         }
 
         $tamano = max(1, (int) $this->option('grupo'));
+        $enVuelo = max(1, (int) $this->option('en-vuelo'));
         $inicio = $this->option('inicio') ? now()->parse($this->option('inicio'))->startOfDay() : null;
 
         foreach ($campanas as $campania) {
@@ -66,18 +68,20 @@ class PlanificarCampanasCommand extends Command
 
             if ($this->option('simular')) {
                 $grupos = (int) ceil($pendientes / $tamano);
-                $this->line("  {$campania->codigo}: {$pendientes} pendientes -> {$grupos} grupo(s) de {$tamano}.");
+                $this->line("  {$campania->codigo}: {$pendientes} pendientes -> {$grupos} grupo(s) de {$tamano} (en vuelo: {$enVuelo}).");
 
                 continue;
             }
 
-            $grupos = $this->planificador->crearGrupos($campania, $tamano, $inicio);
+            $grupos = $inicio !== null
+                ? $this->planificador->crearGrupos($campania, $tamano, $inicio)
+                : $this->planificador->mantenerGrupos($campania, $enVuelo, $tamano);
 
             $resumen = collect($grupos)
                 ->map(fn (int $total, int $numero) => "#{$numero}: {$total}")
                 ->implode(', ');
 
-            $this->info("  {$campania->codania}: grupos creados -> {$resumen}");
+            $this->info("  {$campania->codigo}: grupos -> {$resumen}");
         }
 
         return self::SUCCESS;
