@@ -76,6 +76,14 @@ class FrioCuentaCorreo extends Model
     }
 
     /**
+     * Whether a password is stored (it cannot be read back).
+     */
+    public function getClaveConfiguradaAttribute(): bool
+    {
+        return filled($this->clave_cifrada);
+    }
+
+    /**
      * Whether the account is ready to send.
      */
     public function estaConfigurada(): bool

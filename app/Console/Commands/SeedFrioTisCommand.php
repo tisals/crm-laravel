@@ -95,15 +95,19 @@ class SeedFrioTisCommand extends Command
             'marca' => 'Tecnoinnsoft',
             'dominio' => 'tecnoinnsoft.com',
             'pipeline_id' => $pipeline->id,
-            'objetivo' => 'Que la empresa se registre al diagnostico digital. El motivo: mejorar sus estandares minimos (SG-SST). Desde el registro, la secuencia de WordPress toma el relevo (test -> plan -> Discovery -> Consultoria).',
+            'objetivo' => 'Que la empresa se registre al diagnostico digital, donde queda el consentimiento. Los mensajes son SOLO informativos: nada de venta. El motivo: mejorar sus estandares minimos (SG-SST). Desde el registro, la secuencia de WordPress toma el relevo (test -> plan -> Discovery -> Consultoria).',
             'tope_diario' => 900,
             'requiere_autorizacion' => true,
+            'diagnostico_url' => 'https://tecnoinnsoft.com/test-madurez-digital/',
             'criterios' => [
                 // The audience of the pilot: companies of up to 100 workers
                 // that do not have a technology area.
                 'cantidad_empleados_max' => 100,
                 'area_tic' => ['no', 'desconocido'],
                 'excluir_personas_naturales' => true,
+                // The messages are informative only: there is no sale in the
+                // cold sequence, the consent comes from the registration.
+                'solo_informativo' => true,
             ],
         ];
 

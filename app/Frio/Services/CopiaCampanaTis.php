@@ -47,7 +47,7 @@ Desde {{SENDER_NAME}} ({{SENDER_TITLE}}) hacemos un diagnostico digital de esa g
 
 Antes de seguir, dos cosas:
 
-1) Me autoriza a enviarle informacion sobre el diagnostico digital y los servicios de {{empresa}}?
+1) Me autoriza a enviarle informacion sobre el diagnostico digital?
    SI, PUEDEN ESCRIBIRME: {{AUTORIZAR_LINK}}
 
 2) Prefiere que no le escribamos mas? Con un clic no le escribimos nunca mas:
@@ -62,7 +62,7 @@ Un cordial saludo,
 {{empresa}}
 
 --
-Este mensaje se envia a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro publico de autoevaluacion de estandares minimos SG-SST del Ministerio de Trabajo. {{empresa}} trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnostico digital. Puede pedir la supresion de sus datos en cualquier momento con el enlace de baja o respondiendo este correo con la palabra BAJA.
+Este mensaje se envia a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro publico de autoevaluacion de estandares minimos SG-SST del Ministerio de Trabajo. {{empresa}} trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnostico digital. El diagnostico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresion de sus datos en cualquier momento con el enlace de baja o respondiendo este correo con la palabra BAJA.
 TXT,
                 'cta_etiqueta' => 'Si, pueden escribirme',
                 'cta_url' => '{{AUTORIZAR_LINK}}',
@@ -166,8 +166,7 @@ El resultado es un mapa: que parte de su gestion ya esta defendible, que parte n
 
 Link: {{DIAGNOSTICO_LINK}}
 
-Y si prefiere una conversacion de 20 minutos antes de hacer nada, puedo agendar una: {{CALENDAR_LINK}}
-
+El diagnostico es gratuito y toma unos 20 minutos. Si antes le quedan dudas, puede escribirnos a {{remitente_email}} y le respondemos.
 Un cordial saludo,
 
 {{SENDER_NAME}}
