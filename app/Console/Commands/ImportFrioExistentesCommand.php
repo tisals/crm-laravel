@@ -167,6 +167,8 @@ class ImportFrioExistentesCommand extends Command
             'contacto_id' => $contacto->id,
             'pipeline_id' => $campania->pipeline_id,
             'pipeline_etapa_id' => $etapa->id,
+            // `oportunidad.fecha` is NOT NULL.
+            'fecha' => now()->toDateString(),
             'estado' => 'Activa',
             'fuente_canal' => 'Frio',
             'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',

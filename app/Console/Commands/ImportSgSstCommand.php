@@ -131,7 +131,7 @@ class ImportSgSstCommand extends Command
     private function procesarFila(array $fila, FrioCampania $campania, array $criterios, bool $dryRun, bool $soloNuevas): void
     {
         $nit = $fila['nit'];
-        $entidadId = $this->entidadesPorNit[$nit] ?? null;
+        $entidadId = $this->buscarEntidadId($nit);
 
         // A natural person registered as an employer: it is not a company,
         // and the pilot is for companies.
@@ -244,6 +244,78 @@ class ImportSgSstCommand extends Command
         }
 
         return $clasificacion;
+    }
+
+    /**
+     * The entity's id for a tax id, when it is already in the CRM.
+     *
+     * The tax id comes in three shapes (with the check digit, without it and
+     * the 8-digit base), and each one is a different string for the same
+     * number: every shape is looked up, so the load never inserts a
+     * duplicate.
+     */
+    private function buscarEntidadId(string $nit): ?int
+    {
+        $digitos = preg_replace('/\D/', '', $nit) ?? '';
+
+        if ($digitos === '') {
+            return null;
+        }
+
+        foreach ($this->variantesDeClave($digitos) as $clave) {
+            if (isset($this->entidadesPorNit[$clave])) {
+                return $this->entidadesPorNit[$clave];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function variantesDeClave(string $digitos): array
+    {
+        $variantes = [$digitos];
+
+        if (strlen($digitos) > 9) {
+            $variantes[] = substr($digitos, 0, 9);
+        }
+
+        if (strlen($digitos) === 9) {
+            $variantes[] = $digitos.$this->digitoDeVerificacion($digitos);
+        }
+
+        return array_values(array_unique(array_filter($variantes)));
+    }
+
+    /**
+     * The DIAN check digit of a 9-digit tax id (weights from the right).
+     */
+    private function digitoDeVerificacion(string $nit9): string
+    {
+        if (strlen($nit9) !== 9) {
+            return '';
+        }
+
+        $pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41];
+        $suma = 0;
+
+        for ($i = 0; $i < 9; $i++) {
+            $suma += (int) $nit9[8 - $i] * $pesos[$i];
+        }
+
+        $resto = 11 - ($suma % 11);
+
+        if ($resto === 10) {
+            return '0';
+        }
+
+        if ($resto === 11) {
+            return '1';
+        }
+
+        return (string) $resto;
     }
 
     /**
@@ -365,6 +437,8 @@ class ImportSgSstCommand extends Command
             'contacto_id' => $contacto->id,
             'pipeline_id' => $campania->pipeline_id,
             'pipeline_etapa_id' => $etapa->id,
+            // `oportunidad.fecha` is NOT NULL.
+            'fecha' => now()->toDateString(),
             'estado' => 'Activa',
             'fuente_canal' => 'Frio',
             'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',
@@ -455,8 +529,14 @@ class ImportSgSstCommand extends Command
                     foreach ([$entidad->identificacion, $entidad->nit] as $valor) {
                         $digitos = preg_replace('/\D/', '', (string) $valor) ?? '';
 
-                        if (strlen($digitos) >= 9) {
-                            $this->entidadesPorNit[substr($digitos, 0, 9)] = (int) $entidad->id;
+                        if (strlen($digitos) < 6) {
+                            continue;
+                        }
+
+                        // Every shape of the same number points to the same
+                        // entity, so a second run of the load finds it.
+                        foreach ($this->variantesDeClave($digitos) as $clave) {
+                            $this->entidadesPorNit[$clave] = (int) $entidad->id;
                         }
                     }
                 }
