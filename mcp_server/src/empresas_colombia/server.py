@@ -64,6 +64,11 @@ MAX_CANDIDATES = 5
 #: budgets have to fit in the gateway's window (35 + 10 < 60).
 REGIONAL_SEARCH_DEADLINE_S = 10.0
 
+#: The headcount lookup (the chamber datasets) has its own budget: it is
+#: one extra lookup per company and it must not eat the gateway's window
+#: (the CRM client gives up at 35 s).
+EMPLEADOS_SEARCH_DEADLINE_S = 4.0
+
 
 mcp = FastMCP(
     "empresas-colombia",
@@ -500,6 +505,24 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
     else:
         cantidad_empleados = None
 
+    # The headcount is published by each chamber of commerce in its own
+    # dataset on datos.gov.co: there is NO national dataset with it. The
+    # record says which chamber the company belongs to, so that is where the
+    # headcount is looked up (the tax id is the key).
+    if cantidad_empleados is None:
+        nit_registro = str(record.get("nit") or record.get("identificacion") or "").strip()
+
+        if nit_registro:
+            try:
+                cantidad_empleados, _ = await socrata.socrata_empleados_por_nit(
+                    nit_registro,
+                    camara_comercio=record.get("camara_comercio"),
+                    app_token=SOCRATA_APP_TOKEN,
+                    timeout_s=EMPLEADOS_SEARCH_DEADLINE_S,
+                )
+            except socrata.SocrataRateLimitError:
+                cantidad_empleados = None
+
     # The payload matches `EmpresaEnriquecida::fromArray()` on the Laravel
     # side (razon_social, nit, numero_empleados, ciiu_codigo,
     # ciiu_codigos, ciiu_descripcion, clase_riesgo_num, clase_riesgo_desc,
@@ -519,6 +542,11 @@ async def consultar_empresa(razon_social_o_nit: str) -> Optional[dict[str, Any]]
         "ciiu_codigo": ciiu_codigo,
         "ciiu_codigos": ciiu_codigos,
         "ciiu_descripcion": ciiu_descripcion or "",
+        # The registry's own state: ACTIVA, CANCELADA, "MATRICULA NUEVA,
+        # CONSTITUCION POR TRASLADO"... A company that is not active is
+        # still enriched — the CRM needs to know it is gone so it can
+        # deactivate it instead of losing effort on it.
+        "estado_matricula": str(record.get("estado_matricula") or "").strip(),
         "clase_riesgo_num": decreto.get("clase_riesgo_ul_num"),
         "clase_riesgo_desc": decreto.get("clase_riesgo_ul_desc"),
         # The economic sector follows the MAIN activity (the primary CIIU).
