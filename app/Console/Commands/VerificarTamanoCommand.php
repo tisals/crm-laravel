@@ -41,7 +41,13 @@ class VerificarTamanoCommand extends Command
         $consulta = Entidad::query()->whereNotNull('sgrst_url')->where('sgrst_url', '<>', '');
 
         if ($this->option('sin-dato')) {
-            $consulta->whereNull('sgrst_estandares');
+            // The ones whose size is not known yet: either because the page
+            // was not read, or because the risk class was not there yet
+            // (the band needs both).
+            $consulta->where(function ($query): void {
+                $query->whereNull('sgrst_estandares')
+                    ->orWhereNull('tamano_empresa');
+            });
         } elseif (! $this->option('forzar')) {
             $consulta->whereNull('sgrst_estandares');
         }
@@ -71,7 +77,7 @@ class VerificarTamanoCommand extends Command
         $barra = $this->output->createProgressBar($total);
         $barra->start();
 
-        $consulta->orderBy('id')->chunk($lote, function ($entidades) use (&$verificadas, &$conDato, &$sinDato, $barra): void {
+        $consulta->orderBy('id')->chunk($lote, function ($entidades) use (&$verificadas, &$conDato, &$sinDato, &$sinBanda, $barra): void {
             $respuestas = Http::pool(function (Pool $pool) use ($entidades) {
                 return $entidades->map(function (Entidad $entidad) use ($pool) {
                     return $pool->get((string) $entidad->sgrst_url, [
