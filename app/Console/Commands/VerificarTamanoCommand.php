@@ -64,6 +64,7 @@ class VerificarTamanoCommand extends Command
         $verificadas = 0;
         $conDato = 0;
         $sinDato = 0;
+        $sinBanda = 0;
 
         $this->info("Verificando el tamaño de {$total} empresas ({$lote} en paralelo)...");
 
@@ -93,9 +94,20 @@ class VerificarTamanoCommand extends Command
                 }
 
                 if ($conteo !== null) {
+                    // The band needs the risk class too: the same 60
+                    // standards mean "more than 50 workers" for a risk I-III
+                    // company and "any size" for a risk IV-V one.
+                    $banda = $this->verificador->banda($conteo, $entidad->clase_riesgo_ul_num);
+
                     $entidad->sgrst_estandares = $conteo;
+                    $entidad->tamano_empresa = $banda;
                     $entidad->save();
-                    $conDato++;
+
+                    if ($banda === 'desconocido') {
+                        $sinBanda++;
+                    } else {
+                        $conDato++;
+                    }
                 } else {
                     $sinDato++;
                 }
@@ -109,11 +121,16 @@ class VerificarTamanoCommand extends Command
         $this->newLine(2);
 
         $this->info(sprintf(
-            'Verificadas: %d (con tamaño: %d, sin dato: %d)',
+            'Verificadas: %d (con banda de tamaño: %d, sin banda (riesgo IV-V o sin enriquecer): %d, sin dato: %d)',
             $verificadas,
             $conDato,
+            $sinBanda,
             $sinDato,
         ));
+
+        if ($sinBanda > 0) {
+            $this->line('  Las que no tienen banda necesitan el enriquecimiento (la clase de riesgo sale del CIIU): volvé a correrlo después de que termine.');
+        }
 
         return self::SUCCESS;
     }

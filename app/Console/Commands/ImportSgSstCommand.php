@@ -371,19 +371,19 @@ class ImportSgSstCommand extends Command
             return false;
         }
 
-        // The size, read from the company's own public record: the SG-SST
-        // applies a different set of standards depending on the size (21
-        // standards = up to 50 workers, risk class I-III). A company whose
-        // size is not known is not excluded: the criterion is applied
-        // where there is data.
-        $maxEstandares = $criterios['sgrst_estandares_max'] ?? null;
+        // The size, read from the company's own public record and crossed
+        // with its risk class (the same 60 standards mean "more than 50
+        // workers" for a risk I-III company and "any size" for a risk IV-V
+        // one). A company whose size cannot be told is NOT excluded: the
+        // criterion is applied where there is data.
+        $bandasAdmitidas = $criterios['tamano_bandas_admitidas'] ?? null;
 
-        if ($maxEstandares !== null) {
-            $estandares = $entidad->sgrst_estandares;
+        if (is_array($bandasAdmitidas) && $bandasAdmitidas !== []) {
+            $banda = $entidad->tamano_empresa;
 
-            if ($estandares === null) {
+            if ($banda === null || $banda === 'desconocido') {
                 $this->resumen['sin_dato_tamano']++;
-            } elseif ((int) $estandares > (int) $maxEstandares) {
+            } elseif (! in_array($banda, $bandasAdmitidas, true)) {
                 return false;
             }
         }
