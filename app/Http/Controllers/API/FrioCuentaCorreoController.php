@@ -36,6 +36,8 @@ class FrioCuentaCorreoController extends Controller
             'nombre' => ['required', 'string', 'max:120'],
             'host' => ['required', 'string', 'max:120'],
             'puerto' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'tope_diario' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'rotacion' => ['nullable', 'integer', 'min:0', 'max:20'],
             'usuario' => ['required', 'string', 'max:191'],
             'clave' => ['required', 'string', 'max:255'],
             'remitente_email' => ['required', 'email', 'max:191'],
@@ -48,6 +50,8 @@ class FrioCuentaCorreoController extends Controller
             'nombre' => $datos['nombre'],
             'host' => $datos['host'],
             'puerto' => $datos['puerto'] ?? 465,
+            'tope_diario' => $datos['tope_diario'] ?? 900,
+            'rotacion' => $datos['rotacion'] ?? 0,
             'usuario' => $datos['usuario'],
             'remitente_email' => $datos['remitente_email'],
             'remitente_nombre' => $datos['remitente_nombre'] ?? null,
@@ -68,6 +72,8 @@ class FrioCuentaCorreoController extends Controller
             'nombre' => ['sometimes', 'string', 'max:120'],
             'host' => ['sometimes', 'string', 'max:120'],
             'puerto' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'tope_diario' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'rotacion' => ['nullable', 'integer', 'min:0', 'max:20'],
             'usuario' => ['sometimes', 'string', 'max:191'],
             // The password is optional: if it is not sent, the current one
             // stays. It is never read back.

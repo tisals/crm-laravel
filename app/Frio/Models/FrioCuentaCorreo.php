@@ -23,6 +23,8 @@ class FrioCuentaCorreo extends Model
         'nombre',
         'host',
         'puerto',
+        'tope_diario',
+        'rotacion',
         'usuario',
         'clave_cifrada',
         'remitente_email',
