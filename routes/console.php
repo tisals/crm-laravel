@@ -8,6 +8,16 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// The engine of the cold campaigns: every five minutes it picks the emails
+// that go out today, respecting the daily cap of each account (900/day) and
+// the rotation of the accounts.
+Schedule::command('crm:frio-enviar')
+    ->everyFiveMinutes()
+    ->timezone('America/Bogota')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Refresh the dashboard KPI snapshot nightly at 3am (off-peak).
 // Reads serve from a single SELECT instead of 70+ aggregations → sub-50ms
 // dashboard load. Manual trigger: `php artisan crm:refresh-dashboard-snapshot`.
@@ -34,3 +44,14 @@ Schedule::command('crm:refresh-user-identity-snapshot')
 Schedule::command('app:process-webhook-outbox')
     ->everyThirtySeconds()
     ->withoutOverlapping();
+
+// Digest semanal de operacion (odd/tasks/digest-semanal-operacion.md).
+// Un solo documento semanal: cada bloque declara su fuente y su fecha de
+// corte, para que un numero distinto al esperado sea explicable por el dato
+// y no se convierta en discusion interpersonal.
+// Manual: `php artisan digest:semanal --stdout`.
+Schedule::command('digest:semanal')
+    ->weeklyOn(1, '07:00')
+    ->timezone('America/Bogota')
+    ->withoutOverlapping()
+    ->onOneServer();

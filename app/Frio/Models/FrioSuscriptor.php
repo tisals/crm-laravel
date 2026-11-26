@@ -76,6 +76,14 @@ class FrioSuscriptor extends Model
         return $this->belongsTo(FrioPaso::class, 'paso_actual_id');
     }
 
+    /**
+     * The cohort it belongs to: every step is relative to the group's start.
+     */
+    public function grupo()
+    {
+        return $this->belongsTo(FrioGrupo::class, 'grupo_id');
+    }
+
     public function proximoPaso()
     {
         return $this->belongsTo(FrioPaso::class, 'proximo_paso_id');

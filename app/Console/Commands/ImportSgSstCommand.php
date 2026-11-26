@@ -148,6 +148,18 @@ class ImportSgSstCommand extends Command
                 ]);
             }
 
+            // The autoevaluation travels with the subscriber: the copy says
+            // "su autoevaluacion dio 47,5 %".
+            $suscriptorExistente = FrioSuscriptor::where('campania_id', $campania->id)
+                ->where('entidad_id', $entidadId)
+                ->first();
+
+            if ($suscriptorExistente !== null && $suscriptorExistente->calificacion === null) {
+                $suscriptorExistente->calificacion = $fila['calificacion'];
+                $suscriptorExistente->semaforo = $fila['semaforo'];
+                $suscriptorExistente->save();
+            }
+
             if ($soloNuevas) {
                 return;
             }

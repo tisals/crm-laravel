@@ -20,6 +20,7 @@ use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\FrioCampaniaController;
 use App\Http\Controllers\API\FrioCuentaCorreoController;
 use App\Http\Controllers\API\FrioPasoController;
+use App\Http\Controllers\API\FrioTrackingController;
 use App\Http\Controllers\API\LugarEntidadController;
 use App\Http\Controllers\API\MaestroController;
 use App\Http\Controllers\API\MovimientoController;
@@ -43,6 +44,15 @@ Route::prefix('v1')->group(function () {
     // Public endpoints
     Route::get('/health', fn () => response()->json(['status' => 'ok']));
     Route::get('/plans', [PlanController::class, 'index']);
+
+    // The tracking of the cold campaigns. The links live on the BRAND's
+    // domain and the site calls these endpoints to report the click and the
+    // open. The token is signed with the APP_KEY: it identifies the contact
+    // and the step, and it cannot be forged.
+    Route::get('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
+        ->name('frio.tracking.clic');
+    Route::get('/frio/tracking/{token}.gif', [FrioTrackingController::class, 'apertura'])
+        ->name('frio.tracking.apertura');
     // Moved to Modules/CRM:
     // Route::post('/webhook/registration', [SailusWebhookController::class, 'registration'])
     //     ->middleware('auth:sanctum')
