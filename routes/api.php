@@ -17,6 +17,9 @@ use App\Http\Controllers\API\EntidadCanalController;
 use App\Http\Controllers\API\EntidadController;
 use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
+use App\Http\Controllers\API\FrioCampaniaController;
+use App\Http\Controllers\API\FrioCuentaCorreoController;
+use App\Http\Controllers\API\FrioPasoController;
 use App\Http\Controllers\API\LugarEntidadController;
 use App\Http\Controllers\API\MaestroController;
 use App\Http\Controllers\API\MovimientoController;
@@ -368,6 +371,30 @@ Route::prefix('v1')->group(function () {
             Route::get('/entidad/{id}/usuarios', [EntidadUsuarioController::class, 'index'])->name('entidad.usuarios.index');
             Route::post('/entidad-usuario', [EntidadUsuarioController::class, 'store'])->name('entidad-usuario.store');
             Route::delete('/entidad-usuario', [EntidadUsuarioController::class, 'destroy'])->name('entidad-usuario.destroy');
+        });
+
+        // Campañas de contacto frío: la pantalla de revisión (copia, pasos,
+        // aprobación) y las cuentas SMTP (la clave va cifrada en la base).
+        Route::middleware('rbac')->group(function () {
+            Route::get('/frio/campanias', [FrioCampaniaController::class, 'index'])->name('frio.campanias.index');
+            Route::post('/frio/campanias', [FrioCampaniaController::class, 'store'])->name('frio.campanias.store');
+            Route::get('/frio/campanias/{campania}', [FrioCampaniaController::class, 'show'])->name('frio.campanias.show');
+            Route::put('/frio/campanias/{campania}', [FrioCampaniaController::class, 'update'])->name('frio.campanias.update');
+            Route::post('/frio/campanias/{campania}/activar', [FrioCampaniaController::class, 'activar'])->name('frio.campanias.activar');
+            Route::post('/frio/campanias/{campania}/desactivar', [FrioCampaniaController::class, 'desactivar'])->name('frio.campanias.desactivar');
+            Route::get('/frio/campanias/{campania}/suscriptores', [FrioCampaniaController::class, 'suscriptores'])->name('frio.campanias.suscriptores');
+
+            Route::get('/frio/campanias/{campania}/pasos', [FrioPasoController::class, 'index'])->name('frio.pasos.index');
+            Route::get('/frio/pasos/{paso}', [FrioPasoController::class, 'show'])->name('frio.pasos.show');
+            Route::put('/frio/pasos/{paso}', [FrioPasoController::class, 'update'])->name('frio.pasos.update');
+            Route::post('/frio/pasos/{paso}/aprobar', [FrioPasoController::class, 'aprobar'])->name('frio.pasos.aprobar');
+            Route::post('/frio/pasos/{paso}/rechazar', [FrioPasoController::class, 'rechazar'])->name('frio.pasos.rechazar');
+            Route::post('/frio/pasos/{paso}/preview', [FrioPasoController::class, 'preview'])->name('frio.pasos.preview');
+
+            Route::get('/frio/cuentas-correo', [FrioCuentaCorreoController::class, 'index'])->name('frio.cuentas-correo.index');
+            Route::post('/frio/cuentas-correo', [FrioCuentaCorreoController::class, 'store'])->name('frio.cuentas-correo.store');
+            Route::put('/frio/cuentas-correo/{cuenta}', [FrioCuentaCorreoController::class, 'update'])->name('frio.cuentas-correo.update');
+            Route::post('/frio/cuentas-correo/{cuenta}/probar', [FrioCuentaCorreoController::class, 'probar'])->name('frio.cuentas-correo.probar');
         });
     });
 });

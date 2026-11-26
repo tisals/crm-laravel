@@ -37,6 +37,7 @@ class Entidad extends Model
         'email',
         'telefono',
         'cantidad_empleados',
+        'area_tic',
         'rut',
         'logo',
         'estado',
