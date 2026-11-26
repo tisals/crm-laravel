@@ -373,6 +373,13 @@ async def socrata_empleados_por_nit(
     datasets = datasets_por_camara(camara_comercio)
 
     if not datasets:
+        # The chamber is known and publishes no headcount (Bogota and
+        # Medellin do not): there is nothing to ask, and asking the whole
+        # catalogue would cost seconds on every company of the country.
+        if camara_comercio:
+            return None, None
+
+        # The chamber is unknown: a bounded sweep of the biggest datasets.
         datasets = DATASETS_EMPLEADOS_FALLBACK
 
     registros = await socrata_query_by_nit(

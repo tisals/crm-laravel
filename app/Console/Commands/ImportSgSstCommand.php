@@ -4,11 +4,11 @@ namespace App\Console\Commands;
 
 use App\Application\UseCases\Contacto\StoreContactoUseCase;
 use App\Application\UseCases\Entidad\StoreEntidadUseCase;
-use App\Application\UseCases\Oportunidad\StoreOportunidadUseCase;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\ClasificarAreaTicService;
 use App\Frio\Services\ClasificarDestinatarioService;
+use App\Frio\Services\CrearOportunidadFrioService;
 use App\Frio\Services\LectorBaseSgSstService;
 use App\Models\Entidad;
 use Modules\CRM\Models\Contacto;
@@ -68,7 +68,7 @@ class ImportSgSstCommand extends Command
         private readonly ClasificarAreaTicService $clasificadorAreaTic,
         private readonly StoreEntidadUseCase $storeEntidad,
         private readonly StoreContactoUseCase $storeContacto,
-        private readonly StoreOportunidadUseCase $storeOportunidad,
+        private readonly CrearOportunidadFrioService $creadorOportunidad,
     ) {
         parent::__construct();
     }
@@ -405,15 +405,13 @@ class ImportSgSstCommand extends Command
     }
 
     /**
-     * The opportunity: one per company, in the first stage of the campaign's
-     * pipeline.
+     * The pipeline row of the cold contact.
+     *
+     * It gets the campaign's SIMPLE code, not the offer code: the GC code
+     * belongs to the quotation, and a cold contact is not a quotation.
      */
     private function crearOportunidad(Entidad $entidad, Contacto $contacto, FrioCampania $campania): void
     {
-        if ($campania->pipeline_id === null) {
-            return;
-        }
-
         $yaExiste = Oportunidad::query()
             ->where('entidad_id', $entidad->id)
             ->where('pipeline_id', $campania->pipeline_id)
@@ -424,26 +422,7 @@ class ImportSgSstCommand extends Command
             return;
         }
 
-        $etapa = PipelineEtapa::where('pipeline_id', $campania->pipeline_id)
-            ->orderBy('orden')
-            ->first();
-
-        if ($etapa === null) {
-            return;
-        }
-
-        $this->storeOportunidad->execute([
-            'entidad_id' => $entidad->id,
-            'contacto_id' => $contacto->id,
-            'pipeline_id' => $campania->pipeline_id,
-            'pipeline_etapa_id' => $etapa->id,
-            // `oportunidad.fecha` is NOT NULL.
-            'fecha' => now()->toDateString(),
-            'estado' => 'Activa',
-            'fuente_canal' => 'Frio',
-            'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',
-            'observaciones' => 'Suscrito a la campaña de contacto frío '.$campania->codigo.'.',
-        ]);
+        $this->creadorOportunidad->crear($entidad, $contacto, $campania);
     }
 
     /**

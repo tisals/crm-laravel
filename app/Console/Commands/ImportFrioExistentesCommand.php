@@ -2,15 +2,14 @@
 
 namespace App\Console\Commands;
 
-use App\Application\UseCases\Oportunidad\StoreOportunidadUseCase;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\ClasificarDestinatarioService;
+use App\Frio\Services\CrearOportunidadFrioService;
 use App\Models\Entidad;
 use Illuminate\Console\Command;
 use Modules\CRM\Models\Contacto;
 use Modules\CRM\Models\Oportunidad;
-use Modules\CRM\Models\PipelineEtapa;
 
 /**
  * Subscribes the prospects that are ALREADY in the CRM to the cold contact
@@ -35,7 +34,7 @@ class ImportFrioExistentesCommand extends Command
 
     public function __construct(
         private readonly ClasificarDestinatarioService $clasificador,
-        private readonly StoreOportunidadUseCase $storeOportunidad,
+        private readonly CrearOportunidadFrioService $creadorOportunidad,
     ) {
         parent::__construct();
     }
@@ -138,6 +137,10 @@ class ImportFrioExistentesCommand extends Command
         })->first();
     }
 
+    /**
+     * The pipeline row of the cold contact: the campaign's simple code, not
+     * the offer code.
+     */
     private function crearOportunidad(Entidad $entidad, Contacto $contacto, FrioCampania $campania): void
     {
         if ($campania->pipeline_id === null) {
@@ -154,26 +157,7 @@ class ImportFrioExistentesCommand extends Command
             return;
         }
 
-        $etapa = PipelineEtapa::where('pipeline_id', $campania->pipeline_id)
-            ->orderBy('orden')
-            ->first();
-
-        if ($etapa === null) {
-            return;
-        }
-
-        $this->storeOportunidad->execute([
-            'entidad_id' => $entidad->id,
-            'contacto_id' => $contacto->id,
-            'pipeline_id' => $campania->pipeline_id,
-            'pipeline_etapa_id' => $etapa->id,
-            // `oportunidad.fecha` is NOT NULL.
-            'fecha' => now()->toDateString(),
-            'estado' => 'Activa',
-            'fuente_canal' => 'Frio',
-            'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',
-            'observaciones' => 'Suscrito a la campaña de contacto frío '.$campania->codigo.'.',
-        ]);
+        $this->creadorOportunidad->crear($entidad, $contacto, $campania);
     }
 
     private function suscribir(Entidad $entidad, Contacto $contacto, FrioCampania $campania): void
