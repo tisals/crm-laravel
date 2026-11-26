@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Frio\Models\FrioCuentaCorreo;
 use App\Http\Controllers\API\Concerns\ApiResponse;
+use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 

@@ -6,6 +6,7 @@ use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioSuscriptor;
 use App\Http\Controllers\API\Concerns\ApiResponse;
+use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
