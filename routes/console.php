@@ -8,11 +8,13 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// The engine of the cold campaigns: every five minutes it picks the emails
-// that go out today, respecting the daily cap of each account (900/day) and
-// the rotation of the accounts.
+// The engine of the cold campaigns: every minute it checks what the rate
+// of the account allows and queues that many emails. The daily cap is a
+// RATE, not a batch: the 900 of the day leave spread over the working
+// window (one every ~32 seconds), instead of all at once at the beginning
+// of the morning.
 Schedule::command('crm:frio-enviar')
-    ->everyFiveMinutes()
+    ->everyMinute()
     ->timezone('America/Bogota')
     ->withoutOverlapping()
     ->onOneServer()

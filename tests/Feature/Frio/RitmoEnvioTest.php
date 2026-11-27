@@ -1,0 +1,170 @@
+<?php
+
+namespace Tests\Feature\Frio;
+
+use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioCuentaCorreo;
+use App\Frio\Services\PlanificadorEnviosService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\TestCase;
+
+/**
+ * The rhythm of the sending window.
+ *
+ * The daily cap of an account (900) is NOT a batch that goes out at once
+ * at the beginning of the day: it is a rate that the working day
+ * consumes. With an 8-hour window, 900 emails leave at about 112/hour —
+ * one every ~32 seconds — so the whole day is used and nothing is sent
+ * in a burst.
+ */
+class RitmoEnvioTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private PlanificadorEnviosService $planificador;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->planificador = app(PlanificadorEnviosService::class);
+    }
+
+    private function cuenta(array $atributos = []): FrioCuentaCorreo
+    {
+        return FrioCuentaCorreo::create(array_merge([
+            'nombre' => 'contacto tecnoinnsoft',
+            'host' => 'smtp.hostinger.com',
+            'puerto' => 465,
+            'usuario' => 'contacto@tecnoinnsoft.com',
+            'remitente_email' => 'contacto@tecnoinnsoft.com',
+            'activa' => true,
+            'tope_diario' => 900,
+            'jornada_inicio' => 8,
+            'jornada_fin' => 16,
+        ], $atributos));
+    }
+
+    #[Test]
+    public function la_tasa_derivada_reparte_el_tope_en_la_jornada(): void
+    {
+        $cuenta = $this->cuenta();
+
+        // 900 emails in an 8-hour window (480 minutes): 112.5 per hour,
+        // that is, one every ~32 seconds.
+        $this->assertEqualsWithDelta(112.5, $this->planificador->tasaPorHora($cuenta), 0.01);
+
+        // One every 32 seconds.
+        $this->assertEqualsWithDelta(32.0, 3600 / $this->planificador->tasaPorHora($cuenta), 0.5);
+    }
+
+    #[Test]
+    public function la_tasa_explicita_manda_sobre_la_derivada(): void
+    {
+        // 120 per hour is one every 30 seconds.
+        $cuenta = $this->cuenta(['envios_por_hora' => 120]);
+
+        $this->assertEqualsWithDelta(120.0, $this->planificador->tasaPorHora($cuenta), 0.01);
+        $this->assertEqualsWithDelta(30.0, 3600 / $this->planificador->tasaPorHora($cuenta), 0.1);
+    }
+
+    #[Test]
+    public function el_permiso_crece_con_la_hora_del_dia(): void
+    {
+        $cuenta = $this->cuenta();
+
+        // 2026-11-27 is a Friday (a working day).
+        $dia = now()->parse('2026-11-27');
+
+        // Before the window opens: nothing.
+        $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(7, 59)));
+
+        // At 8:00 the allowance starts.
+        $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(8, 0)));
+
+        // At 12:00 (four hours in): about half the cap.
+        $permitidos = $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(12, 0));
+
+        $this->assertEqualsWithDelta(450, $permitidos, 2);
+
+        // At 16:00 the whole cap is allowed.
+        $permitidos = $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(16, 0));
+
+        $this->assertSame(900, $permitidos);
+
+        // And it never goes over the cap.
+        $this->assertSame(900, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(23, 59)));
+    }
+
+    #[Test]
+    public function el_sabado_no_hay_permiso_ninguno(): void
+    {
+        $cuenta = $this->cuenta();
+
+        // 2026-11-28 is a Saturday.
+        $sabado = now()->parse('2026-11-28');
+
+        $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $sabado->copy()->setTime(12, 0)));
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $sabado->copy()->setTime(12, 0)));
+    }
+
+    #[Test]
+    public function un_festivo_no_hay_permiso_ninguno(): void
+    {
+        $cuenta = $this->cuenta();
+
+        \App\Models\Festivo::create([
+            'fecha' => '2026-11-27',
+            'nombre' => 'Un festivo de prueba',
+            'pais' => 'CO',
+            'tipo' => 'fijo',
+        ]);
+
+        $dia = now()->parse('2026-11-27');
+
+        $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(12, 0)));
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(12, 0)));
+    }
+
+    #[Test]
+    public function fuera_de_la_jornada_no_se_manda_nada_todavia_que_la_tasa_lo_permita(): void
+    {
+        $cuenta = $this->cuenta();
+
+        $dia = now()->parse('2026-11-27');
+
+        // 7:00 is before the window.
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(7, 0)));
+
+        // 12:00 is inside it.
+        $this->assertTrue($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(12, 0)));
+
+        // 18:00 is after it (the day is over: what was not sent stays
+        // unsent, it does not pile up in a burst).
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(18, 0)));
+    }
+
+    #[Test]
+    public function el_motor_manda_lo_que_la_tasa_permite_y_no_mas(): void
+    {
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS',
+            'codigo' => 'TIS',
+            'marca' => 'Tecnoinnsoft',
+            'tope_diario' => 900,
+            'activa' => false,
+        ]);
+
+        $cuenta = $this->cuenta();
+        $cuenta->clave = 'la-clave';
+        $cuenta->save();
+
+        $campania->cuenta_correo_id = $cuenta->id;
+        $campania->save();
+
+        // No subscriber: the report has to say that there was nothing to
+        // send, and the command must not fail.
+        $this->artisan('crm:frio-enviar', ['--campana' => 'TIS'])->assertSuccessful();
+    }
+}

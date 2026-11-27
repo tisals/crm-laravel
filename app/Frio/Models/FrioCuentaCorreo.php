@@ -24,6 +24,9 @@ class FrioCuentaCorreo extends Model
         'host',
         'puerto',
         'tope_diario',
+        'jornada_inicio',
+        'jornada_fin',
+        'envios_por_hora',
         'rotacion',
         'usuario',
         'clave_cifrada',
@@ -48,6 +51,10 @@ class FrioCuentaCorreo extends Model
     protected $casts = [
         'activa' => 'boolean',
         'puerto' => 'integer',
+        'tope_diario' => 'integer',
+        'jornada_inicio' => 'integer',
+        'jornada_fin' => 'integer',
+        'envios_por_hora' => 'integer',
     ];
 
     public function campanias()

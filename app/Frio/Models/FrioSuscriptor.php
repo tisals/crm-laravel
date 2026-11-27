@@ -38,6 +38,8 @@ class FrioSuscriptor extends Model
         'autorizacion_estado',
         'motivo_clasificacion',
         'banda',
+        'calificacion',
+        'semaforo',
         'paso_actual_id',
         'proximo_paso_id',
         'proximo_envio_at',
@@ -54,6 +56,7 @@ class FrioSuscriptor extends Model
         'primer_envio_at' => 'datetime',
         'ultimo_envio_at' => 'datetime',
         'envios_total' => 'integer',
+        'calificacion' => 'float',
     ];
 
     public function campania()

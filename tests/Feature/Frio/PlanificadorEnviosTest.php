@@ -40,25 +40,36 @@ class PlanificadorEnviosTest extends TestCase
         ]);
     }
 
-    public function test_las_cuentas_alternan_por_dia(): void
+    public function test_las_cuentas_alternan_por_dia_habil(): void
     {
         $primera = $this->cuenta(0);
         $segunda = $this->cuenta(1);
 
-        $hoy = now()->startOfDay();
+        // 2026-11-27 is a Friday; the next working day is Monday.
+        $viernes = now()->parse('2026-11-27');
 
         // Exactly one of them sends each day, and the other one the next
-        // day (which one depends on the day of the rotation).
-        $primeraManda = $this->planificador->laCuentaMandaHoy($primera, 2, $hoy);
-        $segundaManda = $this->planificador->laCuentaMandaHoy($segunda, 2, $hoy);
+        // WORKING day (which one depends on the day of the rotation).
+        $primeraManda = $this->planificador->laCuentaMandaHoy($primera, 2, $viernes);
+        $segundaManda = $this->planificador->laCuentaMandaHoy($segunda, 2, $viernes);
 
         $this->assertNotSame($primeraManda, $segundaManda);
 
-        $manana = $hoy->copy()->addDay();
+        $lunes = now()->parse('2026-11-30');
 
         $this->assertNotSame(
             $primeraManda,
-            $this->planificador->laCuentaMandaHoy($primera, 2, $manana),
+            $this->planificador->laCuentaMandaHoy($primera, 2, $lunes),
+        );
+
+        // The weekend does not move the rotation: on Saturday the same
+        // account has its slot (and nothing is sent anyway, because it is
+        // not a working day).
+        $sabado = now()->parse('2026-11-28');
+
+        $this->assertSame(
+            $primeraManda,
+            $this->planificador->laCuentaMandaHoy($primera, 2, $sabado),
         );
     }
 
@@ -130,7 +141,7 @@ class PlanificadorEnviosTest extends TestCase
             ]);
         }
 
-        $inicio = now()->startOfDay();
+        $inicio = now()->parse('2026-11-27'); // a Friday
 
         $grupos = $this->planificador->crearGrupos($campania, 2, $inicio);
 
@@ -138,11 +149,12 @@ class PlanificadorEnviosTest extends TestCase
         $this->assertSame([1 => 2, 2 => 2, 3 => 1], $grupos);
 
         // The subscribers of the first group get their first step on the
-        // day the group starts plus the wait of the step.
+        // day the group starts plus the wait of the step, counted in
+        // WORKING days: Friday + 2 working days is Tuesday, not Sunday.
         $suscriptor = FrioSuscriptor::where('campania_id', $campania->id)->whereNotNull('grupo_id')->first();
 
         $this->assertNotNull($suscriptor->grupo_id);
-        $this->assertEquals($inicio->copy()->addDays(2), $suscriptor->proximo_envio_at?->startOfDay());
+        $this->assertEquals(now()->parse('2026-12-01'), $suscriptor->proximo_envio_at?->startOfDay());
     }
 
     public function test_solo_hay_dos_grupos_en_vuelo_y_el_resto_espera(): void
@@ -286,5 +298,136 @@ class PlanificadorEnviosTest extends TestCase
             'proximo_paso_id' => $pasoId,
             'proximo_envio_at' => now(),
         ]);
+    }
+
+    public function test_la_espera_de_un_paso_cuenta_dias_habiles_no_de_calendario(): void
+    {
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS',
+            'codigo' => 'TIS',
+            'tope_diario' => 900,
+        ]);
+
+        // The step of day 0.
+        $diaCero = \App\Frio\Models\FrioPaso::create([
+            'campania_id' => $campania->id,
+            'orden' => 1,
+            'tipo' => 'comercial',
+            'espera_dias' => 0,
+            'asunto' => 'Hola',
+            'cuerpo' => 'Cuerpo',
+        ]);
+
+        // The step of day 2.
+        $diaDos = \App\Frio\Models\FrioPaso::create([
+            'campania_id' => $campania->id,
+            'orden' => 2,
+            'tipo' => 'comercial',
+            'espera_dias' => 2,
+            'asunto' => 'Hola otra vez',
+            'cuerpo' => 'Cuerpo',
+        ]);
+
+        $entidad = \App\Models\Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '930000001',
+            'nombre' => 'EMPRESA UNO',
+            'estado' => 'Prospecto',
+        ]);
+
+        $contacto = \Modules\CRM\Models\Contacto::create([
+            'entidad_id' => $entidad->id,
+            'nombres' => 'Contacto',
+            'email_contacto' => 'contacto@empresa.com',
+            'estado' => 'Activo',
+        ]);
+
+        $suscriptor = FrioSuscriptor::create([
+            'campania_id' => $campania->id,
+            'entidad_id' => $entidad->id,
+            'contacto_id' => $contacto->id,
+            'tipo_destinatario' => 'institucional',
+            'base_legal' => 'b2b_institucional',
+            'autorizacion_estado' => 'no_requerida',
+            'estado' => 'activo',
+            'proximo_paso_id' => $diaCero->id,
+        ]);
+
+        // 2026-11-27 is a Friday.
+
+        // (a) The step that is PENDING is the one that dates the send: a
+        // subscriber whose pending step is the day 0 one is due on the
+        // group's day (not two days later).
+        $viernes = now()->parse('2026-11-27');
+
+        $fecha = $this->planificador->fechaDelPaso($campania, $suscriptor, $viernes);
+
+        $this->assertSame('2026-11-27', $fecha?->toDateString());
+
+        // (b) The wait counts WORKING days: the step of day 2 falls on
+        // Tuesday (Friday + 2 working days), not on Sunday.
+        $suscriptor->proximo_paso_id = $diaDos->id;
+        $suscriptor->save();
+
+        $fecha = $this->planificador->fechaDelPaso($campania, $suscriptor, $viernes);
+
+        $this->assertSame('2026-12-01', $fecha?->toDateString());
+    }
+
+    public function test_la_rotacion_no_se_desplaza_por_el_fin_de_semana(): void
+    {
+        // Friday and the following Monday are consecutive WORKING days, so
+        // the rotation advances by one between them (not by three).
+        $viernes = now()->parse('2026-11-27');
+        $lunes = now()->parse('2026-11-30');
+
+        $this->assertSame(
+            $this->planificador->indiceDia($viernes) + 1,
+            $this->planificador->indiceDia($lunes),
+        );
+
+        // And the same for a Saturday: it is not a working day, so it does
+        // not advance the rotation at all.
+        $sabado = now()->parse('2026-11-28');
+
+        $this->assertSame(
+            $this->planificador->indiceDia($viernes),
+            $this->planificador->indiceDia($sabado),
+        );
+    }
+
+    public function test_un_grupo_sobrevive_nueve_dias_habiles_y_no_nueve_de_calendario(): void
+    {
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS',
+            'codigo' => 'TIS',
+            'tope_diario' => 900,
+        ]);
+
+        \App\Frio\Models\FrioPaso::create([
+            'campania_id' => $campania->id,
+            'orden' => 1,
+            'tipo' => 'comercial',
+            'espera_dias' => 0,
+            'asunto' => 'Hola',
+            'cuerpo' => 'Cuerpo',
+        ]);
+
+        // A group that started twelve calendar days ago is ten working days
+        // old: it is finished, so there is room for a new one.
+        \App\Frio\Models\FrioGrupo::create([
+            'campania_id' => $campania->id,
+            'numero' => 1,
+            'inicio_at' => now()->startOfDay()->subDays(12),
+            'estado' => 'activo',
+        ]);
+
+        // There has to be somebody waiting for a group.
+        $this->suscriptor($campania, 'pendiente@empresa.com', FrioSuscriptor::AUTORIZACION_NO_REQUERIDA, 0);
+
+        $grupos = $this->planificador->mantenerGrupos($campania, 2, 900);
+
+        $this->assertCount(1, $grupos);
     }
 }

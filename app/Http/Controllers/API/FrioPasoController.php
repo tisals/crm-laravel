@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\API;
 
 use App\Frio\Models\FrioPaso;
+use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Services\ResolverPlantillasService;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +19,10 @@ use Illuminate\Http\Request;
 class FrioPasoController extends Controller
 {
     use ApiResponse;
+
+    public function __construct(
+        private readonly ResolverPlantillasService $resolver,
+    ) {}
 
     public function index(Request $request, int $campaniaId): JsonResponse
     {
@@ -87,14 +93,82 @@ class FrioPasoController extends Controller
 
     /**
      * A preview of the copy with the placeholders of a real contact.
+     *
+     * The reviewer does not want to read a template: they want to read the
+     * message that is going to go out. So the preview renders the copy
+     * with the data of a REAL subscriber (its company, its autoevaluation
+     * and its semaphore) and with the links that carry its own tracking
+     * token, and it says whose message it is.
+     *
+     * When there is no subscriber to show, it falls back to sample values
+     * (and says so).
      */
     public function preview(Request $request, FrioPaso $paso): JsonResponse
     {
         $datos = $request->validate([
-            'entidad_id' => ['nullable', 'integer', 'exists:entidad,id'],
+            'suscriptor_id' => ['nullable', 'integer', 'exists:frio_suscriptor,id'],
         ]);
 
-        $valores = [
+        $campania = $paso->campania;
+
+        $suscriptor = null;
+
+        if (($datos['suscriptor_id'] ?? null) !== null) {
+            $suscriptor = FrioSuscriptor::with(['entidad', 'contacto'])->find($datos['suscriptor_id']);
+        } else {
+            // A real one, at random: the copy is read with real numbers.
+            $suscriptor = FrioSuscriptor::with(['entidad', 'contacto'])
+                ->where('campania_id', $campania->id)
+                ->where('estado', FrioSuscriptor::ESTADO_ACTIVO)
+                ->inRandomOrder()
+                ->first();
+        }
+
+        if ($suscriptor === null) {
+            $valores = $this->valoresDeEjemplo();
+
+            return $this->successResponse([
+                'asunto' => strtr($paso->asunto, $valores),
+                'asunto_b' => strtr((string) $paso->asunto_b, $valores),
+                'preheader' => strtr((string) $paso->preheader, $valores),
+                'cuerpo' => strtr($paso->cuerpo, $valores),
+                'muestra' => [
+                    'real' => false,
+                    'suscriptor_id' => null,
+                    'nombre' => 'EMPRESA S.A.S.',
+                    'email' => 'destinatario@empresa.com',
+                ],
+            ]);
+        }
+
+        $contenido = $this->resolver->resolver($paso, $suscriptor, $campania);
+
+        return $this->successResponse([
+            'asunto' => $contenido['asunto'],
+            'asunto_b' => $contenido['asunto'],
+            'preheader' => $contenido['preheader'],
+            'cuerpo' => $contenido['cuerpo'],
+            'muestra' => [
+                'real' => true,
+                'suscriptor_id' => $suscriptor->id,
+                'nombre' => (string) ($suscriptor->entidad?->nombre ?? ''),
+                'email' => (string) ($suscriptor->contacto?->email_contacto ?? ''),
+                'persona' => trim((string) ($suscriptor->contacto?->nombres ?? '').' '.(string) ($suscriptor->contacto?->apellidos ?? '')),
+                'calificacion' => $suscriptor->calificacion,
+                'semaforo' => $suscriptor->semaforo,
+                'tipo_destinatario' => $suscriptor->tipo_destinatario,
+            ],
+        ]);
+    }
+
+    /**
+     * The values used when there is no real subscriber to show.
+     *
+     * @return array<string, string>
+     */
+    private function valoresDeEjemplo(): array
+    {
+        return [
             '{{nombre}}' => 'Nombre Apellido',
             '{{email}}' => 'destinatario@empresa.com',
             '{{empresa}}' => 'EMPRESA S.A.S.',
@@ -112,23 +186,5 @@ class FrioPasoController extends Controller
             '{{entidad_id}}' => '123',
             '{{envios_total}}' => '3',
         ];
-
-        $entidadId = $datos['entidad_id'] ?? null;
-
-        if ($entidadId !== null) {
-            $entidad = \App\Models\Entidad::find($entidadId);
-
-            if ($entidad !== null) {
-                $valores['{{empresa}}'] = (string) $entidad->nombre;
-                $valores['{{entidad_id}}'] = (string) $entidad->id;
-            }
-        }
-
-        return $this->successResponse([
-            'asunto' => strtr($paso->asunto, $valores),
-            'asunto_b' => strtr((string) $paso->asunto_b, $valores),
-            'preheader' => strtr((string) $paso->preheader, $valores),
-            'cuerpo' => strtr($paso->cuerpo, $valores),
-        ]);
     }
 }

@@ -8,6 +8,7 @@ use App\Frio\Models\FrioEnvioDiario;
 use App\Frio\Models\FrioGrupo;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
+use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +41,10 @@ class PlanificadorEnviosService
      */
     private const ORIGEN_ROTACION = '2020-01-01';
 
+    public function __construct(
+        private readonly CalendarioLaboralService $calendario,
+    ) {}
+
     /**
      * Keeps a number of groups in flight.
      *
@@ -56,9 +61,12 @@ class PlanificadorEnviosService
      */
     public function mantenerGrupos(FrioCampania $campania, int $enVuelo = 2, int $tamano = 900): array
     {
-        // A group is alive until its last step (day 9) has been sent.
+        // A group is alive until its last step (day 9) has been sent. The
+        // days are WORKING days: a group that started on a Friday is still
+        // alive nine working days later (a fortnight and a half of
+        // calendar days), not nine calendar days.
         $vivos = FrioGrupo::where('campania_id', $campania->id)
-            ->where('inicio_at', '>=', now()->startOfDay()->subDays(8))
+            ->where('inicio_at', '>=', $this->calendario->restarHabiles(now()->startOfDay(), 9))
             ->count();
 
         if ($vivos >= $enVuelo) {
@@ -72,11 +80,11 @@ class PlanificadorEnviosService
 
         // The next pair starts when the previous one finished its rhythm.
         $inicio = $ultimo !== null
-            ? $ultimo->inicio_at->copy()->addDays(9)->startOfDay()
-            : now()->startOfDay();
+            ? $this->calendario->sumarHabiles($ultimo->inicio_at, 9)
+            : $this->calendario->siguienteHabil(now());
 
         if ($inicio->isPast()) {
-            $inicio = now()->startOfDay();
+            $inicio = $this->calendario->siguienteHabil(now());
         }
 
         $grupos = [];
@@ -197,6 +205,110 @@ class PlanificadorEnviosService
     }
 
     /**
+     * Whether the account is inside its sending window.
+     *
+     * The window is the working day of the account: outside it, nothing
+     * goes out (and neither on a Saturday, a Sunday or a holiday).
+     */
+    public function dentroDeLaJornada(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): bool
+    {
+        $momento = $momento ?? now();
+
+        if (! $this->calendario->esHabil($momento)) {
+            return false;
+        }
+
+        $inicio = $this->inicioDeJornada($cuenta, $momento);
+        $fin = $this->finDeJornada($cuenta, $momento);
+
+        return $momento->greaterThanOrEqualTo($inicio) && $momento->lessThan($fin);
+    }
+
+    /**
+     * How many emails the account is ALLOWED to have sent by this moment.
+     *
+     * The daily cap is not a batch: it is a rate that the working day
+     * consumes. With a cap of 900 and an 8-hour window, the allowance
+     * grows at about 112 emails per hour — one every ~32 seconds. The
+     * engine asks this every minute and sends only what it allows.
+     */
+    public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
+    {
+        $momento = $momento ?? now();
+
+        if (! $this->calendario->esHabil($momento)) {
+            return 0;
+        }
+
+        $inicio = $this->inicioDeJornada($cuenta, $momento);
+        $fin = $this->finDeJornada($cuenta, $momento);
+
+        if ($momento->lessThan($inicio)) {
+            return 0;
+        }
+
+        $tope = (int) $cuenta->tope_diario;
+
+        // The elapsed minutes of the window. The difference is computed
+        // with the timestamps because Carbon 3's `diffIn*` returns the
+        // SIGNED difference from this to the other date, and the sign
+        // changes between versions.
+        $minutos = max(1, (int) round(($fin->getTimestamp() - $inicio->getTimestamp()) / 60));
+        $transcurridos = min(
+            (int) round(($momento->getTimestamp() - $inicio->getTimestamp()) / 60),
+            $minutos,
+        );
+
+        $porHora = $this->tasaPorHora($cuenta, $minutos);
+
+        return max(0, min($tope, (int) floor($porHora * ($transcurridos / 60))));
+    }
+
+    /**
+     * The rate of the account, in emails per hour.
+     *
+     * It is the explicit one when it is set, and the derived one
+     * otherwise: the cap spread over the length of the window.
+     */
+    public function tasaPorHora(FrioCuentaCorreo $cuenta, ?int $minutosVentana = null): float
+    {
+        if ($cuenta->envios_por_hora !== null) {
+            return (float) $cuenta->envios_por_hora;
+        }
+
+        $minutos = $minutosVentana ?? $this->minutosDeVentana($cuenta);
+
+        return $minutos > 0 ? ((float) $cuenta->tope_diario / $minutos) * 60 : 0.0;
+    }
+
+    /**
+     * How long the sending window is, in minutes.
+     */
+    public function minutosDeVentana(FrioCuentaCorreo $cuenta): int
+    {
+        $inicio = (int) $cuenta->jornada_inicio;
+        $fin = (int) $cuenta->jornada_fin;
+
+        return max(0, ($fin - $inicio) * 60);
+    }
+
+    /**
+     * The moment the window opens on the given day.
+     */
+    private function inicioDeJornada(FrioCuentaCorreo $cuenta, CarbonInterface $fecha): CarbonInterface
+    {
+        return $fecha->copy()->startOfDay()->addHours((int) $cuenta->jornada_inicio);
+    }
+
+    /**
+     * The moment the window closes on the given day.
+     */
+    private function finDeJornada(FrioCuentaCorreo $cuenta, CarbonInterface $fecha): CarbonInterface
+    {
+        return $fecha->copy()->startOfDay()->addHours((int) $cuenta->jornada_fin);
+    }
+
+    /**
      * How many emails the account sent today.
      */
     public function cuotaUsada(FrioCuentaCorreo $cuenta, ?CarbonInterface $fecha = null): int
@@ -244,25 +356,61 @@ class PlanificadorEnviosService
 
     /**
      * The day index used by the rotation.
+     *
+     * The index counts WORKING days, so the slots of the accounts do not
+     * drift over a weekend (or a holiday week): with two accounts, the
+     * first one sends on Monday and the second one on Tuesday, and the
+     * week after they start over on Monday.
      */
     public function indiceDia(CarbonInterface $fecha): int
     {
-        return (int) $fecha->diffInDays(self::ORIGEN_ROTACION, true);
+        return $this->calendario->diasHabiles(
+            Carbon::parse(self::ORIGEN_ROTACION),
+            $fecha,
+        );
     }
 
     /**
      * When the next step of a subscriber is due: the day of the group plus
      * the wait of the step.
+     *
+     * The wait counts WORKING days: a group that starts on Friday reaches
+     * its second step on Tuesday, not on Sunday. The weekends and the
+     * holidays are not working days and never delay a step (they do not
+     * count as one either).
      */
     public function fechaDelPaso(FrioCampania $campania, FrioSuscriptor $suscriptor, CarbonInterface $inicioGrupo): ?CarbonInterface
     {
-        $paso = $this->siguientePaso($campania, $suscriptor);
+        $paso = $this->pasoPendiente($campania, $suscriptor);
 
         if ($paso === null) {
             return null;
         }
 
-        return $inicioGrupo->copy()->startOfDay()->addDays((int) $paso->espera_dias);
+        return $this->fechaDelPasoDe($inicioGrupo, (int) $paso->espera_dias);
+    }
+
+    /**
+     * The step that is waiting to be sent: the one in `proximo_paso_id`
+     * (the first one of the sequence when the subscriber has not received
+     * anything yet).
+     */
+    public function pasoPendiente(FrioCampania $campania, FrioSuscriptor $suscriptor): ?FrioPaso
+    {
+        if ($suscriptor->proximo_paso_id === null) {
+            return $campania->pasos()->orderBy('orden')->first();
+        }
+
+        return FrioPaso::find($suscriptor->proximo_paso_id);
+    }
+
+    /**
+     * The date of a step: the start of the group plus its wait, counted
+     * in working days.
+     */
+    public function fechaDelPasoDe(CarbonInterface $inicioGrupo, int $esperaDias): CarbonInterface
+    {
+        return $this->calendario->sumarHabiles($inicioGrupo, $esperaDias);
     }
 
     /**

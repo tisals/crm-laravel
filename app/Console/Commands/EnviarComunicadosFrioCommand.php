@@ -74,18 +74,32 @@ class EnviarComunicadosFrioCommand extends Command
                 continue;
             }
 
+            // The calendar: nothing goes out on a Saturday, a Sunday or a
+            // holiday, and nothing goes out outside the sending window.
+            if (! $this->planificador->dentroDeLaJornada($cuenta)) {
+                $this->line("  {$campania->codigo}: fuera de la jornada de envío (o hoy no es día hábil).");
+
+                continue;
+            }
+
             $usados = $this->planificador->cuotaUsada($cuenta);
-            $restante = (int) $cuenta->tope_diario - $usados;
+
+            // The cap is a RATE, not a batch: the allowance grows with the
+            // minutes of the day that went by, so the 900 of the day leave
+            // spread over the window (one every ~32 seconds) instead of
+            // all at once at the beginning of the morning.
+            $permitidos = $this->planificador->permitidosAhora($cuenta);
+            $restante = $permitidos - $usados;
 
             if ($restante <= 0) {
-                $this->line("  {$campania->codigo}: ya se usaron los {$cuenta->tope_diario} de hoy.");
+                $this->line("  {$campania->codigo}: la tasa todavía no da más (enviados {$usados}, permitidos {$permitidos}).");
 
                 continue;
             }
 
             $elegibles = $this->planificador->elegibles($campania, $restante);
 
-            $this->line("  {$campania->codigo}: {$elegibles->count()} a enviar (cuota {$usados}/{$cuenta->tope_diario}).");
+            $this->line("  {$campania->codigo}: {$elegibles->count()} a enviar (cuota {$usados}/{$permitidos} permitidos hoy, tope {$cuenta->tope_diario}).");
 
             foreach ($elegibles as $suscriptor) {
                 if ($this->option('simular')) {

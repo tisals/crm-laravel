@@ -57,6 +57,11 @@ services:
       # The bind mount lets the Laravel-side drift test read the JSON file
       # directly from inside the container without requiring a build step.
       - ./mcp_server:/var/www/html/mcp_server
+      # The OPcache tuning is mounted (and not baked into the image) so it
+      # can be changed without rebuilding: with validate_timestamps=0 the
+      # running PHP-FPM never re-reads a changed file, so an edit stays
+      # invisible until the container restarts.
+      - ./docker/opcache-tune.ini:/usr/local/etc/php/conf.d/zz-opcache-tune.ini:ro
     networks:
       - dev
       - sailus-shared

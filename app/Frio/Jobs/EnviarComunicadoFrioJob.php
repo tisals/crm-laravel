@@ -164,8 +164,11 @@ class EnviarComunicadoFrioJob implements ShouldQueue
 
         $grupo = $suscriptor->grupo_id ? $suscriptor->grupo() : null;
 
+        // The next step is dated with the same rule as the plan (working
+        // days): the weekends and the holidays never delay a step and
+        // never count as one.
         $suscriptor->proximo_envio_at = $siguiente !== null && $grupo !== null
-            ? $grupo->inicio_at->copy()->startOfDay()->addDays((int) $siguiente->espera_dias)
+            ? $planificador->fechaDelPasoDe($grupo->inicio_at, (int) $siguiente->espera_dias)
             : null;
 
         $suscriptor->save();
