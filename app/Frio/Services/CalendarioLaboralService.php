@@ -3,7 +3,6 @@
 namespace App\Frio\Services;
 
 use Carbon\CarbonInterface;
-use Illuminate\Support\Facades\Cache;
 
 /**
  * The work calendar of Colombia.
@@ -177,6 +176,10 @@ class CalendarioLaboralService
     /**
      * The holidays of a year, indexed by date.
      *
+     * They are read from the table every time (the table is small and
+     * indexed) and kept in memory for the life of the service: a holiday
+     * that somebody corrects has to be seen at once, not a day later.
+     *
      * @return array<string, string>
      */
     public function festivosDe(int $anio): array
@@ -185,19 +188,13 @@ class CalendarioLaboralService
             return $this->festivos[$anio];
         }
 
-        $clave = 'frio:festivos:'.$anio;
-
-        $this->festivos[$anio] = Cache::remember(
-            $clave,
-            now()->addDay(),
-            fn (): array => \App\Models\Festivo::query()
-                ->where('pais', 'CO')
-                ->whereYear('fecha', $anio)
-                ->orderBy('fecha')
-                ->pluck('nombre', 'fecha')
-                ->map(fn (string $nombre): string => $nombre)
-                ->toArray(),
-        );
+        $this->festivos[$anio] = \App\Models\Festivo::query()
+            ->where('pais', 'CO')
+            ->whereYear('fecha', $anio)
+            ->orderBy('fecha')
+            ->pluck('nombre', 'fecha')
+            ->map(fn (string $nombre): string => $nombre)
+            ->toArray();
 
         return $this->festivos[$anio];
     }
