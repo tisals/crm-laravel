@@ -6,6 +6,7 @@ use App\Frio\Services\VerificarTamanoService;
 use App\Models\Entidad;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -78,24 +79,35 @@ class VerificarTamanoCommand extends Command
         $barra->start();
 
         $consulta->orderBy('id')->chunk($lote, function ($entidades) use (&$verificadas, &$conDato, &$sinDato, &$sinBanda, $barra): void {
-            $respuestas = Http::pool(function (Pool $pool) use ($entidades) {
-                return $entidades->map(function (Entidad $entidad) use ($pool) {
-                    return $pool->get((string) $entidad->sgrst_url, [
-                        'timeout' => 40,
-                        'connectTimeout' => 15,
-                        'headers' => [
-                            'User-Agent' => 'Mozilla/5.0 (compatible; Tecnoinnsoft CRM)',
-                        ],
-                    ]);
-                })->all();
-            });
+            $respuestas = [];
+
+            try {
+                $respuestas = Http::pool(function (Pool $pool) use ($entidades) {
+                    return $entidades->map(function (Entidad $entidad) use ($pool) {
+                        return $pool->get((string) $entidad->sgrst_url, [
+                            'timeout' => 40,
+                            'connectTimeout' => 15,
+                            'headers' => [
+                                'User-Agent' => 'Mozilla/5.0 (compatible; Tecnoinnsoft CRM)',
+                            ],
+                        ]);
+                    })->all();
+                });
+            } catch (\Throwable) {
+                // A batch that could not be read is not a reason to stop:
+                // the companies are counted as "without data" and the next
+                // run picks them up.
+                $respuestas = [];
+            }
 
             foreach ($entidades as $indice => $entidad) {
                 $respuesta = $respuestas[$indice] ?? null;
 
                 $conteo = null;
 
-                if ($respuesta !== null && $respuesta->successful()) {
+                // The pool hands back the EXCEPTION of a failed request, not
+                // a response: it has to be checked before anything else.
+                if ($respuesta instanceof Response && $respuesta->successful()) {
                     $conteo = $this->verificador->contarEstandares($respuesta->body());
                 }
 

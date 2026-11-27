@@ -344,6 +344,27 @@ class ImportSgSstCommand extends Command
     }
 
     /**
+     * Whether the entity belongs to the campaign's tenant.
+     *
+     * deseguridad and tecnoinnsoft are separate tenants: a campaign only
+     * touches the companies of its own brand.
+     */
+    private function esDelTenant(Entidad $entidad, FrioCampania $campania): bool
+    {
+        $marca = trim((string) ($campania->marca ?? ''));
+
+        if ($marca === '') {
+            return true;
+        }
+
+        $linea = trim((string) ($entidad->linea_negocio ?? ''));
+
+        // An entity without a line of business is not assigned to any
+        // tenant yet: it is admitted (the directory decides later).
+        return $linea === '' || mb_strtolower($linea) === mb_strtolower($marca);
+    }
+
+    /**
      * The audience criteria of the campaign.
      */
     private function cumpleFiltros(Entidad $entidad, array $fila, array $criterios): bool

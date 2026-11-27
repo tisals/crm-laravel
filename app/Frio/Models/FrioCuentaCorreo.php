@@ -37,6 +37,14 @@ class FrioCuentaCorreo extends Model
 
     protected $hidden = ['clave_cifrada'];
 
+    /**
+     * `clave_configurada` is the only thing the screen needs to know about
+     * the password: whether there is one. The accessor is NOT serialized
+     * unless it is appended, so it is declared here (the encrypted value
+     * itself stays hidden).
+     */
+    protected $appends = ['clave_configurada'];
+
     protected $casts = [
         'activa' => 'boolean',
         'puerto' => 'integer',

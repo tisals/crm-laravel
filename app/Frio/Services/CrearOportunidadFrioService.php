@@ -4,6 +4,7 @@ namespace App\Frio\Services;
 
 use App\Frio\Models\FrioCampania;
 use App\Models\Entidad;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\CRM\Models\Contacto;
 use Modules\CRM\Models\Oportunidad;
@@ -46,22 +47,32 @@ class CrearOportunidadFrioService
             return null;
         }
 
-        $oportunidad = Oportunidad::create([
-            'entidad_id' => $entidad->id,
-            'contacto_id' => $contacto->id,
-            'pipeline_id' => $campania->pipeline_id,
-            'pipeline_etapa_id' => $etapa->id,
-            // `oportunidad.fecha` is NOT NULL.
-            'fecha' => now()->toDateString(),
-            'estado' => 'Activa',
-            'fuente_canal' => 'Frio',
-            'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',
-            'observaciones' => 'Suscrito a la campaña de contacto frío '.$campania->codigo.'.',
-        ]);
+        $oportunidad = DB::transaction(function () use ($entidad, $contacto, $campania, $etapa): Oportunidad {
+            // `oportunidad.codigo` is NOT NULL and UNIQUE, and the cold code
+            // needs the id of the row (the id is minted by the insert). So
+            // the row goes in with a temporary placeholder and the real
+            // code is stamped right after, inside the same transaction:
+            // either the row has its final code or it does not exist.
+            $oportunidad = Oportunidad::create([
+                'entidad_id' => $entidad->id,
+                'contacto_id' => $contacto->id,
+                'pipeline_id' => $campania->pipeline_id,
+                'pipeline_etapa_id' => $etapa->id,
+                'codigo' => 'TMP-'.Str::upper(Str::random(10)),
+                // `oportunidad.fecha` is NOT NULL.
+                'fecha' => now()->toDateString(),
+                'estado' => 'Activa',
+                'fuente_canal' => 'Frio',
+                'linea_negocio' => $campania->marca ?? 'Tecnoinnsoft',
+                'observaciones' => 'Suscrito a la campaña de contacto frío '.$campania->codigo.'.',
+            ]);
 
-        // The code needs the id, so it is stamped right after the insert.
-        $oportunidad->codigo = $this->codigo($campania, (int) $oportunidad->id);
-        $oportunidad->save();
+            // The code needs the id, so it is stamped right after the insert.
+            $oportunidad->codigo = $this->codigo($campania, (int) $oportunidad->id);
+            $oportunidad->save();
+
+            return $oportunidad;
+        });
 
         return $oportunidad;
     }
@@ -74,3 +85,4 @@ class CrearOportunidadFrioService
         return Str::upper($campania->codigo).'-'.str_pad((string) $oportunidadId, 6, '0', STR_PAD_LEFT);
     }
 }
+

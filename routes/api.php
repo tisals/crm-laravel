@@ -19,6 +19,7 @@ use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\FrioCampaniaController;
 use App\Http\Controllers\API\FrioCuentaCorreoController;
+use App\Http\Controllers\API\FrioFunnelWebhookController;
 use App\Http\Controllers\API\FrioPasoController;
 use App\Http\Controllers\API\FrioTrackingController;
 use App\Http\Controllers\API\LugarEntidadController;
@@ -53,6 +54,16 @@ Route::prefix('v1')->group(function () {
         ->name('frio.tracking.clic');
     Route::get('/frio/tracking/{token}.gif', [FrioTrackingController::class, 'apertura'])
         ->name('frio.tracking.apertura');
+
+    // The events of the TIS funnel (the digital diagnostic).
+    // The plugin sends the payload signed with HMAC-SHA256 and the CRM
+    // verifies it: without the signature nobody can make the CRM believe
+    // that a company registered for the diagnostic.
+    // This is also where the CONSENT is recorded: whoever registers for
+    // the diagnostic accepted to be contacted, and the tax id says which
+    // company it was.
+    Route::post('/frio/funnel', FrioFunnelWebhookController::class)
+        ->name('frio.funnel');
     // Moved to Modules/CRM:
     // Route::post('/webhook/registration', [SailusWebhookController::class, 'registration'])
     //     ->middleware('auth:sanctum')

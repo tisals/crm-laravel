@@ -38,6 +38,10 @@ class FrioCampaniaController extends Controller
 
         return $this->successResponse([
             'campania' => $campania,
+            // The steps travel at the TOP level: the screen reads them from
+            // there (they are also inside "campania" because they are a
+            // loaded relation, but the contract of the detail is flat).
+            'pasos' => $campania->pasos,
             'suscriptores' => [
                 'total' => $campania->suscriptores()->count(),
                 'institucionales' => $campania->suscriptores()
