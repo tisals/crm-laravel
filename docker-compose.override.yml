@@ -34,5 +34,14 @@ services:
           php artisan app:process-webhook-outbox 2>&1 || true
           sleep 30
         done &
+        # Loop del scheduler de Laravel (cada 60s).
+        # SIN ESTO no corre NINGUN comando programado: el motor de las
+        # campanas de contacto frio (crm:frio-enviar, cada minuto), el
+        # planificador de grupos (crm:frio-planificar, cada hora) ni los
+        # snapshots del dashboard (crm:refresh-dashboard-snapshot).
+        while true; do
+          php artisan schedule:run 2>&1 || true
+          sleep 60
+        done &
         # Esperar nginx (mantiene el container vivo)
         wait $$NGINX_PID
