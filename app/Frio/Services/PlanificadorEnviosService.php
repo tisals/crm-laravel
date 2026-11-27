@@ -81,8 +81,11 @@ class PlanificadorEnviosService
 
         $grupos = [];
 
+        // One group per free slot: the next pair starts when the previous
+        // one finished its rhythm, NOT all at once (that would put the
+        // whole audience in the sequence on day 0 and break the plan).
         for ($i = $vivos; $i < $enVuelo; $i++) {
-            $grupos += $this->crearGrupos($campania, $tamano, $inicio);
+            $grupos += $this->crearGrupos($campania, $tamano, $inicio, $tamano);
         }
 
         return $grupos;
@@ -92,15 +95,30 @@ class PlanificadorEnviosService
      * Creates the groups of a campaign and assigns the subscribers that do
      * not have one yet.
      *
+     * @param  int|null  $limite  How many subscribers enter the sequence.
+     *                           `null` takes all the pending ones (the
+     *                           whole audience is grouped at once, for an
+     *                           explicit start date). A number takes only
+     *                           that many, which is what the plan in
+     *                           flight needs: ONE group per free slot.
      * @return array<int, int> the number of subscribers per group
      */
-    public function crearGrupos(FrioCampania $campania, int $tamano = 900, ?CarbonInterface $inicio = null): array
-    {
-        $pendientes = FrioSuscriptor::where('campania_id', $campania->id)
+    public function crearGrupos(
+        FrioCampania $campania,
+        int $tamano = 900,
+        ?CarbonInterface $inicio = null,
+        ?int $limite = null,
+    ): array {
+        $consulta = FrioSuscriptor::where('campania_id', $campania->id)
             ->whereNull('grupo_id')
             ->where('estado', FrioSuscriptor::ESTADO_ACTIVO)
-            ->inRandomOrder()
-            ->get();
+            ->inRandomOrder();
+
+        if ($limite !== null) {
+            $consulta->limit($limite);
+        }
+
+        $pendientes = $consulta->get();
 
         if ($pendientes->isEmpty()) {
             return [];
@@ -152,12 +170,19 @@ class PlanificadorEnviosService
             ->whereNotNull('proximo_envio_at')
             ->where('proximo_envio_at', '<=', now())
             ->where(function ($query) {
-                // The natural persons wait for their permission.
-                $query->where('autorizacion_estado', '!=', FrioSuscriptor::AUTORIZACION_PENDIENTE)
-                    ->orWhereIn('autorizacion_estado', [
-                        FrioSuscriptor::AUTORIZACION_NO_REQUERIDA,
-                        FrioSuscriptor::AUTORIZACION_AUTORIZADO,
-                    ]);
+                // The natural persons wait for their permission: the only
+                // email they can receive while they wait is the one that
+                // ASKS for it. The commercial steps stay locked until they
+                // answer.
+                $query->whereIn('autorizacion_estado', [
+                    FrioSuscriptor::AUTORIZACION_NO_REQUERIDA,
+                    FrioSuscriptor::AUTORIZACION_AUTORIZADO,
+                ])
+                    ->orWhereIn('proximo_paso_id', function ($sub) {
+                        $sub->select('id')
+                            ->from('frio_paso')
+                            ->where('tipo', FrioPaso::TIPO_AUTORIZACION);
+                    });
             })
             ->whereNotIn('id', function ($query) use ($hoy) {
                 // The ones that already received one today.
