@@ -212,7 +212,9 @@ class PlanificadorEnviosService
      */
     public function dentroDeLaJornada(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): bool
     {
-        $momento = $momento ?? now();
+        // The window is COLOMBIAN: the application runs in UTC, but the
+        // working day of the sender is the one of Bogota.
+        $momento = $this->calendario->local($momento ?? now());
 
         if (! $this->calendario->esHabil($momento)) {
             return false;
@@ -234,7 +236,7 @@ class PlanificadorEnviosService
      */
     public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
     {
-        $momento = $momento ?? now();
+        $momento = $this->calendario->local($momento ?? now());
 
         if (! $this->calendario->esHabil($momento)) {
             return 0;

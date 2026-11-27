@@ -32,11 +32,11 @@ class CalendarioLaboralTest extends TestCase
     public function el_sabado_y_el_domingo_no_son_dias_habiles(): void
     {
         // 2026-11-28 is a Saturday, 2026-11-29 is a Sunday.
-        $this->assertFalse($this->calendario->esHabil(now()->parse('2026-11-28')));
+        $this->assertFalse($this->calendario->esHabil(now()->parse('2026-11-28 00:00:00', 'America/Bogota')));
         $this->assertFalse($this->calendario->esHabil(now()->parse('2026-11-29')));
 
         // 2026-11-27 is a Friday.
-        $this->assertTrue($this->calendario->esHabil(now()->parse('2026-11-27')));
+        $this->assertTrue($this->calendario->esHabil(now()->parse('2026-11-27 00:00:00', 'America/Bogota')));
     }
 
     #[Test]
@@ -49,20 +49,20 @@ class CalendarioLaboralTest extends TestCase
             'tipo' => 'fijo',
         ]);
 
-        $this->assertTrue($this->calendario->esFestivo(now()->parse('2026-11-27')));
-        $this->assertFalse($this->calendario->esHabil(now()->parse('2026-11-27')));
+        $this->assertTrue($this->calendario->esFestivo(now()->parse('2026-11-27 00:00:00', 'America/Bogota')));
+        $this->assertFalse($this->calendario->esHabil(now()->parse('2026-11-27 00:00:00', 'America/Bogota')));
     }
 
     #[Test]
     public function la_espera_de_un_paso_cuenta_dias_habiles_y_no_de_calendario(): void
     {
         // Friday + 1 working day = Monday (the weekend does not count).
-        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27'), 1);
+        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27 00:00:00', 'America/Bogota'), 1);
 
         $this->assertSame('2026-11-30', $resultado->toDateString());
 
         // Friday + 2 working days = Tuesday.
-        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27'), 2);
+        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27 00:00:00', 'America/Bogota'), 2);
 
         $this->assertSame('2026-12-01', $resultado->toDateString());
     }
@@ -80,7 +80,7 @@ class CalendarioLaboralTest extends TestCase
 
         // Friday + 1 working day would be Monday, but Monday is a holiday:
         // it becomes Tuesday.
-        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27'), 1);
+        $resultado = $this->calendario->sumarHabiles(now()->parse('2026-11-27 00:00:00', 'America/Bogota'), 1);
 
         $this->assertSame('2026-12-01', $resultado->toDateString());
     }
@@ -88,7 +88,7 @@ class CalendarioLaboralTest extends TestCase
     #[Test]
     public function el_siguiente_dia_habil_de_un_sabado_es_el_lunes(): void
     {
-        $resultado = $this->calendario->siguienteHabil(now()->parse('2026-11-28'));
+        $resultado = $this->calendario->siguienteHabil(now()->parse('2026-11-28 00:00:00', 'America/Bogota'));
 
         $this->assertSame('2026-11-30', $resultado->toDateString());
     }
@@ -98,8 +98,8 @@ class CalendarioLaboralTest extends TestCase
     {
         // Monday 2026-11-23 to Monday 2026-11-30: 5 working days.
         $dias = $this->calendario->diasHabiles(
-            now()->parse('2026-11-23'),
-            now()->parse('2026-11-30'),
+            now()->parse('2026-11-23 00:00:00', 'America/Bogota'),
+            now()->parse('2026-11-30 00:00:00', 'America/Bogota'),
         );
 
         $this->assertSame(5, $dias);

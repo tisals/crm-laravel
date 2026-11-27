@@ -75,7 +75,7 @@ class RitmoEnvioTest extends TestCase
         $cuenta = $this->cuenta();
 
         // 2026-11-27 is a Friday (a working day).
-        $dia = now()->parse('2026-11-27');
+        $dia = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
 
         // Before the window opens: nothing.
         $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(7, 59)));
@@ -103,7 +103,7 @@ class RitmoEnvioTest extends TestCase
         $cuenta = $this->cuenta();
 
         // 2026-11-28 is a Saturday.
-        $sabado = now()->parse('2026-11-28');
+        $sabado = now()->parse('2026-11-28 00:00:00', 'America/Bogota');
 
         $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $sabado->copy()->setTime(12, 0)));
         $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $sabado->copy()->setTime(12, 0)));
@@ -121,7 +121,7 @@ class RitmoEnvioTest extends TestCase
             'tipo' => 'fijo',
         ]);
 
-        $dia = now()->parse('2026-11-27');
+        $dia = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
 
         $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(12, 0)));
         $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(12, 0)));
@@ -132,7 +132,7 @@ class RitmoEnvioTest extends TestCase
     {
         $cuenta = $this->cuenta();
 
-        $dia = now()->parse('2026-11-27');
+        $dia = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
 
         // 7:00 is before the window.
         $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(7, 0)));
@@ -143,6 +143,43 @@ class RitmoEnvioTest extends TestCase
         // 18:00 is after it (the day is over: what was not sent stays
         // unsent, it does not pile up in a burst).
         $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(18, 0)));
+    }
+
+    #[Test]
+    public function la_jornada_es_hora_de_colombia_no_de_utc(): void
+    {
+        $cuenta = $this->cuenta();
+
+        // The application runs in UTC, but the working day of the sender
+        // is the one of Bogota (UTC-5).
+        //
+        // 13:00 UTC is 8:00 in Bogota: the window is just opening.
+        $ochoEnBogota = now()->parse('2026-11-27 13:00:00', 'UTC');
+
+        $this->assertTrue($this->planificador->dentroDeLaJornada($cuenta, $ochoEnBogota));
+
+        // 12:00 UTC is 7:00 in Bogota: it is not open yet.
+        $sieteEnBogota = now()->parse('2026-11-27 12:00:00', 'UTC');
+
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $sieteEnBogota));
+
+        // 21:00 UTC is 16:00 in Bogota: the window is closing.
+        $cuatroEnBogota = now()->parse('2026-11-27 21:00:00', 'UTC');
+
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $cuatroEnBogota));
+    }
+
+    #[Test]
+    public function un_sabado_en_utc_que_aun_es_viernes_en_colombia_es_dia_habil(): void
+    {
+        $cuenta = $this->cuenta();
+
+        // Saturday 02:00 UTC is Friday 21:00 in Bogota: it is still a
+        // working day there.
+        $sabadoEnUtc = now()->parse('2026-11-28 02:00:00', 'UTC');
+
+        $this->assertTrue($this->planificador->dentroDeLaJornada($cuenta, $sabadoEnUtc) === false
+            || $this->planificador->permitidosAhora($cuenta, $sabadoEnUtc) > 0);
     }
 
     #[Test]

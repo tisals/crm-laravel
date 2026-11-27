@@ -46,7 +46,7 @@ class PlanificadorEnviosTest extends TestCase
         $segunda = $this->cuenta(1);
 
         // 2026-11-27 is a Friday; the next working day is Monday.
-        $viernes = now()->parse('2026-11-27');
+        $viernes = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
 
         // Exactly one of them sends each day, and the other one the next
         // WORKING day (which one depends on the day of the rotation).
@@ -55,7 +55,7 @@ class PlanificadorEnviosTest extends TestCase
 
         $this->assertNotSame($primeraManda, $segundaManda);
 
-        $lunes = now()->parse('2026-11-30');
+        $lunes = now()->parse('2026-11-30 00:00:00', 'America/Bogota');
 
         $this->assertNotSame(
             $primeraManda,
@@ -65,7 +65,7 @@ class PlanificadorEnviosTest extends TestCase
         // The weekend does not move the rotation: on Saturday the same
         // account has its slot (and nothing is sent anyway, because it is
         // not a working day).
-        $sabado = now()->parse('2026-11-28');
+        $sabado = now()->parse('2026-11-28 00:00:00', 'America/Bogota');
 
         $this->assertSame(
             $primeraManda,
@@ -141,7 +141,7 @@ class PlanificadorEnviosTest extends TestCase
             ]);
         }
 
-        $inicio = now()->parse('2026-11-27'); // a Friday
+        $inicio = now()->parse('2026-11-27 00:00:00', 'America/Bogota'); // a Friday
 
         $grupos = $this->planificador->crearGrupos($campania, 2, $inicio);
 
@@ -154,7 +154,10 @@ class PlanificadorEnviosTest extends TestCase
         $suscriptor = FrioSuscriptor::where('campania_id', $campania->id)->whereNotNull('grupo_id')->first();
 
         $this->assertNotNull($suscriptor->grupo_id);
-        $this->assertEquals(now()->parse('2026-12-01'), $suscriptor->proximo_envio_at?->startOfDay());
+        $this->assertEquals(
+            now()->parse('2026-12-01 00:00:00', 'America/Bogota'),
+            $suscriptor->proximo_envio_at?->setTimezone('America/Bogota')->startOfDay(),
+        );
     }
 
     public function test_solo_hay_dos_grupos_en_vuelo_y_el_resto_espera(): void
@@ -359,7 +362,7 @@ class PlanificadorEnviosTest extends TestCase
         // (a) The step that is PENDING is the one that dates the send: a
         // subscriber whose pending step is the day 0 one is due on the
         // group's day (not two days later).
-        $viernes = now()->parse('2026-11-27');
+        $viernes = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
 
         $fecha = $this->planificador->fechaDelPaso($campania, $suscriptor, $viernes);
 
@@ -379,8 +382,8 @@ class PlanificadorEnviosTest extends TestCase
     {
         // Friday and the following Monday are consecutive WORKING days, so
         // the rotation advances by one between them (not by three).
-        $viernes = now()->parse('2026-11-27');
-        $lunes = now()->parse('2026-11-30');
+        $viernes = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
+        $lunes = now()->parse('2026-11-30 00:00:00', 'America/Bogota');
 
         $this->assertSame(
             $this->planificador->indiceDia($viernes) + 1,
@@ -389,7 +392,7 @@ class PlanificadorEnviosTest extends TestCase
 
         // And the same for a Saturday: it is not a working day, so it does
         // not advance the rotation at all.
-        $sabado = now()->parse('2026-11-28');
+        $sabado = now()->parse('2026-11-28 00:00:00', 'America/Bogota');
 
         $this->assertSame(
             $this->planificador->indiceDia($viernes),

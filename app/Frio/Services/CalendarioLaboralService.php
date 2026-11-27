@@ -26,6 +26,16 @@ use Illuminate\Support\Facades\Cache;
 class CalendarioLaboralService
 {
     /**
+     * The timezone of the calendar.
+     *
+     * The application runs in UTC, but the calendar is COLOMBIAN: a
+     * Friday that is still Friday in Bogota is a working day here, even
+     * if in UTC it is already Saturday. Without this, the working window
+     * of the engine would be three hours off (8:00 Bogota is 13:00 UTC).
+     */
+    public const ZONA = 'America/Bogota';
+
+    /**
      * How long it looks for the next working day before giving up (a
      * calendar with 30 consecutive non-working days would be a bug, not a
      * holiday calendar).
@@ -45,9 +55,9 @@ class CalendarioLaboralService
      */
     public function esFestivo(CarbonInterface $fecha): bool
     {
-        $clave = $fecha->toDateString();
+        $local = $this->local($fecha);
 
-        return isset($this->festivosDe((int) $fecha->year)[$clave]);
+        return isset($this->festivosDe((int) $local->year)[$local->toDateString()]);
     }
 
     /**
@@ -55,11 +65,21 @@ class CalendarioLaboralService
      */
     public function esHabil(CarbonInterface $fecha): bool
     {
-        if ($fecha->isWeekend()) {
+        $local = $this->local($fecha);
+
+        if ($local->isWeekend()) {
             return false;
         }
 
-        return ! $this->esFestivo($fecha);
+        return ! $this->esFestivo($local);
+    }
+
+    /**
+     * The date in the calendar's timezone.
+     */
+    public function local(CarbonInterface $fecha): CarbonInterface
+    {
+        return $fecha->copy()->setTimezone(self::ZONA);
     }
 
     /**
@@ -69,7 +89,7 @@ class CalendarioLaboralService
      */
     public function siguienteHabil(CarbonInterface $fecha): CarbonInterface
     {
-        $resultado = $fecha->copy()->startOfDay();
+        $resultado = $this->local($fecha)->startOfDay();
         $intentos = 0;
 
         while (! $this->esHabil($resultado) && $intentos < self::MAXIMO_DIAS) {
@@ -93,7 +113,7 @@ class CalendarioLaboralService
             return $this->siguienteHabil($fecha);
         }
 
-        $resultado = $fecha->copy()->startOfDay();
+        $resultado = $this->local($fecha)->startOfDay();
 
         for ($i = 0; $i < $dias; $i++) {
             $resultado = $resultado->addDay();
@@ -114,7 +134,7 @@ class CalendarioLaboralService
      */
     public function restarHabiles(CarbonInterface $fecha, int $dias): CarbonInterface
     {
-        $resultado = $fecha->copy()->startOfDay();
+        $resultado = $this->local($fecha)->startOfDay();
 
         for ($i = 0; $i < $dias; $i++) {
             $resultado = $resultado->subDay();
@@ -141,7 +161,7 @@ class CalendarioLaboralService
         }
 
         $dias = 0;
-        $actual = $desde->copy()->startOfDay();
+        $actual = $this->local($desde)->startOfDay();
 
         while ($actual->lessThan($hasta)) {
             $actual = $actual->addDay();
