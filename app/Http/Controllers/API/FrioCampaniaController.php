@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioEvento;
+use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
@@ -52,9 +53,36 @@ class FrioCampaniaController extends Controller
                     ->where('autorizacion_estado', 'autorizado')->count(),
                 'suprimidos' => $campania->suscriptores()
                     ->where('estado', 'suprimido')->count(),
+                // The ones the copy CANNOT be written for: the sequence
+                // talks about the autoevaluation and they do not have one
+                // (they are not in the SG-SST register). Their message
+                // does not go out: it would say "su autoevaluacion dio ".
+                'sin_autoevaluacion' => $this->sinAutoevaluacion($campania),
             ],
             'eventos' => $this->resumenEventos($campania),
         ]);
+    }
+
+    /**
+     * How many subscribers of the campaign cannot receive the sequence
+     * because the copy needs their autoevaluation and they do not have
+     * one.
+     */
+    private function sinAutoevaluacion(FrioCampania $campania): int
+    {
+        $necesita = $campania->pasos->contains(function (FrioPaso $paso): bool {
+            return str_contains($paso->cuerpo, '{{calificacion}}')
+                || str_contains($paso->asunto, '{{calificacion}}');
+        });
+
+        if (! $necesita) {
+            return 0;
+        }
+
+        return $campania->suscriptores()
+            ->where('calificacion', null)
+            ->where('estado', '!=', 'suprimido')
+            ->count();
     }
 
     public function store(Request $request): JsonResponse

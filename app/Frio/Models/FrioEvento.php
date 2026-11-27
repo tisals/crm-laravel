@@ -24,6 +24,12 @@ class FrioEvento extends Model
     public const DIAGNOSTICO = 'diagnostico';
     public const REBOTE = 'rebote';
 
+    /**
+     * The message was NOT sent because the copy needs data the
+     * subscriber does not have (its autoevaluation, for example).
+     */
+    public const CONTENIDO_INCOMPLETO = 'contenido_incompleto';
+
     protected $fillable = [
         'campania_id',
         'suscriptor_id',

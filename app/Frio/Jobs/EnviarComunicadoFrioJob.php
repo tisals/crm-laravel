@@ -68,6 +68,24 @@ class EnviarComunicadoFrioJob implements ShouldQueue
 
         $contenido = $resolver->resolver($paso, $suscriptor, $campania);
 
+        // A message with a hole in it does not go out: "su autoevaluacion
+        // dio " says more about the sender than about the recipient. The
+        // subscriber stays where it is (it can be fixed and it will be
+        // picked up again) and the reason is recorded.
+        if (($contenido['placeholders_vacios'] ?? []) !== []) {
+            FrioEvento::create([
+                'campania_id' => $campania->id,
+                'suscriptor_id' => $suscriptor->id,
+                'entidad_id' => $suscriptor->entidad_id,
+                'paso_id' => $paso->id,
+                'evento' => FrioEvento::CONTENIDO_INCOMPLETO,
+                'ts' => now(),
+                'meta' => ['placeholders' => $contenido['placeholders_vacios']],
+            ]);
+
+            return;
+        }
+
         $this->enviar($cuenta, $contenido, $suscriptor, $paso, $campania);
 
         $this->registrar($contenido, $suscriptor, $paso, $campania, $planificador);
@@ -103,11 +121,12 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         }
 
         Mail::mailer('frio')
-            ->alwaysFrom(
+            ->send(new ComunicadoFrioMail(
+                $contenido['asunto'],
+                $contenido['cuerpo'],
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: $campania->marca,
-            )
-            ->send(new ComunicadoFrioMail($contenido['asunto'], $contenido['cuerpo']));
+            ));
     }
 
     /**

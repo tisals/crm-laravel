@@ -203,7 +203,7 @@ class LectorBaseSgSstService
             'apellidos_representante' => $apellidosRep,
             'nombre_representante' => $nombreRep,
             'calificacion' => $calificacion,
-            'semaforo' => $this->limpiar($valor('semaforo-estado')),
+            'semaforo' => $this->semaforo($valor('semaforo-estado')),
             'url' => $valor('url'),
             'banda' => $this->banda($calificacion),
         ];
@@ -269,6 +269,25 @@ class LectorBaseSgSstService
     private function limpiar(string $texto): string
     {
         return trim(preg_replace('/\s+/', ' ', $texto) ?? $texto);
+    }
+
+    /**
+     * The semaphore of the autoevaluation, with its whole name.
+     *
+     * The Ministry's export truncates the label ("Moderad..."), and the
+     * copy says it to the recipient: "su autoevaluacion dio 74,3%,
+     * Moderad...". It is normalized here so the message reads well.
+     */
+    private function semaforo(string $valor): string
+    {
+        $valor = $this->limpiar($valor);
+
+        return match (true) {
+            mb_stripos($valor, 'critic') !== false => 'Crítico',
+            mb_stripos($valor, 'moderad') !== false => 'Moderado',
+            mb_stripos($valor, 'aceptab') !== false => 'Aceptable',
+            default => $valor,
+        };
     }
 
     private function soloDigitos(string $texto): string

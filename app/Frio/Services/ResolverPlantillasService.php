@@ -53,12 +53,50 @@ class ResolverPlantillasService
 
         $variante = $this->variante($paso, $suscriptor);
 
+        $asunto = strtr($paso->asuntoPara($variante), $valores);
+        $preheader = strtr((string) ($paso->preheader ?? ''), $valores);
+        $cuerpo = strtr($paso->cuerpo, $valores);
+
         return [
-            'asunto' => strtr($paso->asuntoPara($variante), $valores),
-            'preheader' => strtr((string) ($paso->preheader ?? ''), $valores),
-            'cuerpo' => strtr($paso->cuerpo, $valores),
+            'asunto' => $asunto,
+            'preheader' => $preheader,
+            'cuerpo' => $cuerpo,
             'variante' => $variante,
+            // The placeholders that the copy needs and the subscriber does
+            // NOT have (its qualification, for example). A message with a
+            // hole in it does not go out: "su autoevaluacion dio " says
+            // more about the sender than about the recipient.
+            'placeholders_vacios' => $this->placeholdersVacios($paso, $valores),
         ];
+    }
+
+    /**
+     * The placeholders that the copy uses and that resolve to nothing.
+     *
+     * Only the ones the copy actually uses count: a step that does not
+     * mention the qualification does not need it.
+     *
+     * @param  array<string, string>  $valores
+     * @return array<int, string>
+     */
+    private function placeholdersVacios(FrioPaso $paso, array $valores): array
+    {
+        $texto = $paso->asuntoPara('a').' '.$paso->asunto_b.' '.$paso->asunto_c
+            .' '.$paso->preheader.' '.$paso->cuerpo;
+
+        $vacios = [];
+
+        foreach (array_keys($valores) as $placeholder) {
+            if (! str_contains($texto, $placeholder)) {
+                continue;
+            }
+
+            if (trim($valores[$placeholder]) === '') {
+                $vacios[] = $placeholder;
+            }
+        }
+
+        return $vacios;
     }
 
     /**

@@ -20,11 +20,14 @@ class ComunicadoFrioMail extends Mailable
     public function __construct(
         public string $asunto,
         public string $cuerpo,
+        public string $fromAddress,
+        public string $fromName,
     ) {}
 
     public function build(): self
     {
-        return $this->subject($this->asunto)
+        return $this->from($this->fromAddress, $this->fromName)
+            ->subject($this->asunto)
             ->html(nl2br(e($this->cuerpo)));
     }
 }
