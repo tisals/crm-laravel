@@ -3,7 +3,8 @@
 namespace App\Frio\Services;
 
 use App\Frio\Models\FrioSuscriptor;
-use Illuminate\Support\Facades\Crypt;
+use App\Frio\Models\FrioToken;
+use Illuminate\Support\Str;
 
 /**
  * The token of the tracking links.
@@ -14,8 +15,10 @@ use Illuminate\Support\Facades\Crypt;
  * right subscriber, which is what makes the metrics and the automatic
  * promotion of the stage possible.
  *
- * The token is signed with the APP_KEY: it cannot be forged, and it does
- * not carry any personal data (only ids).
+ * The token is opaque and random, and it is stored: it says nothing about
+ * the contact (it used to be the encrypted payload, which made a 400
+ * character link that the recipient read as the text of the link), and it
+ * cannot be guessed.
  */
 class TokenTrackingService
 {
@@ -29,57 +32,45 @@ class TokenTrackingService
     public const TIPO_BAJA = 'baja';
 
     /**
-     * Signs a token for a subscriber and a kind of link.
+     * The token of a subscriber and a kind of link.
+     *
+     * It is created once and reused: the same message rendered twice (the
+     * preview, a retry of the job) gives the same link, and the row count
+     * stays bounded by (subscriber, kind, step).
      */
     public function generar(FrioSuscriptor $suscriptor, string $tipo): string
     {
-        $payload = implode('|', [
-            (string) $suscriptor->id,
-            (string) ($suscriptor->proximo_paso_id ?? 0),
-            $tipo,
-        ]);
+        $registro = FrioToken::firstOrCreate(
+            [
+                'suscriptor_id' => $suscriptor->id,
+                'tipo' => $tipo,
+                'paso_id' => $suscriptor->proximo_paso_id,
+            ],
+            [
+                'token' => Str::random(24),
+            ],
+        );
 
-        $cifrado = Crypt::encryptString($payload);
-
-        return rtrim(strtr(base64_encode($cifrado), '+/', '-_'), '=');
+        return $registro->token;
     }
 
     /**
-     * Verifies a token.
+     * Resolves a token.
      *
      * @return array{suscriptor_id:int,paso_id:int,tipo:string}|null
      */
     public function verificar(string $token): ?array
     {
-        $codificado = strtr($token, '-_', '+/');
-        $padding = strlen($codificado) % 4;
+        $registro = FrioToken::where('token', $token)->first();
 
-        if ($padding > 0) {
-            $codificado .= str_repeat('=', 4 - $padding);
-        }
-
-        $cifrado = base64_decode($codificado, true);
-
-        if ($cifrado === false) {
-            return null;
-        }
-
-        try {
-            $payload = Crypt::decryptString($cifrado);
-        } catch (\Throwable) {
-            return null;
-        }
-
-        $partes = explode('|', $payload);
-
-        if (count($partes) !== 3) {
+        if ($registro === null) {
             return null;
         }
 
         return [
-            'suscriptor_id' => (int) $partes[0],
-            'paso_id' => (int) $partes[1],
-            'tipo' => $partes[2],
+            'suscriptor_id' => (int) $registro->suscriptor_id,
+            'paso_id' => (int) ($registro->paso_id ?? 0),
+            'tipo' => (string) $registro->tipo,
         ];
     }
 

@@ -445,8 +445,8 @@ class ImportSgSstCommand extends Command
 
         $contacto = $this->storeContacto->execute([
             'entidad_id' => $entidad->id,
-            'nombres' => $fila['nombres_representante'] !== '' ? $fila['nombres_representante'] : $fila['nombre'],
-            'apellidos' => $fila['apellidos_representante'],
+            'nombres' => $this->limpiarNombre($fila['nombres_representante'] !== '' ? $fila['nombres_representante'] : $fila['nombre']),
+            'apellidos' => $this->limpiarNombre($fila['apellidos_representante']),
             'cargo' => 'Representante Legal',
             'rol' => 'Representante Legal',
             'email_contacto' => $correo,
@@ -614,5 +614,17 @@ class ImportSgSstCommand extends Command
         $this->line("  sin dato de tamano:       {$r['sin_dato_tamano']}");
         $this->line("  sin correo entregable:    {$r['sin_correo_valido']}");
         $this->line("  errores:                  {$r['errores']}");
+    }
+
+    /**
+     * "Santiago N/A" is how the public register writes "there is no second
+     * name". It is not a name, and it must not end up in a salutation.
+     */
+    private function limpiarNombre(string $nombre): string
+    {
+        $nombre = trim((string) preg_replace('/\s+/u', ' ', $nombre));
+        $nombre = trim((string) preg_replace('/\bN\/A\b/iu', ' ', $nombre));
+
+        return trim((string) preg_replace('/\s+/u', ' ', $nombre));
     }
 }
