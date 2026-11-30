@@ -178,19 +178,19 @@ class PlanificadorEnviosService
             ->whereNotNull('proximo_envio_at')
             ->where('proximo_envio_at', '<=', now())
             ->where(function ($query) {
-                // The natural persons wait for their permission: the only
-                // email they can receive while they wait is the one that
-                // ASKS for it. The commercial steps stay locked until they
-                // answer.
+                // The negative option (owner's decision, 2026-11-28): the
+                // natural person gets the permission REQUESTED in the first
+                // step and the opt-out is one click away, so the sequence
+                // does NOT stop while the answer is pending. Silence keeps
+                // it going; the unsubscribe stops it forever (it sets
+                // estado = suprimido, which the query above already
+                // filters), and a rejection is recorded in
+                // autorizacion_estado for the audit.
                 $query->whereIn('autorizacion_estado', [
                     FrioSuscriptor::AUTORIZACION_NO_REQUERIDA,
                     FrioSuscriptor::AUTORIZACION_AUTORIZADO,
-                ])
-                    ->orWhereIn('proximo_paso_id', function ($sub) {
-                        $sub->select('id')
-                            ->from('frio_paso')
-                            ->where('tipo', FrioPaso::TIPO_AUTORIZACION);
-                    });
+                    FrioSuscriptor::AUTORIZACION_PENDIENTE,
+                ]);
             })
             ->whereNotIn('id', function ($query) use ($hoy) {
                 // The ones that already received one today.
