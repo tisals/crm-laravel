@@ -40,6 +40,7 @@ class FrioPaso extends Model
         'etapa_destino',
         'estado',
         'activo',
+        'copy_hash',
         'created_by',
         'updated_by',
     ];
@@ -50,6 +51,45 @@ class FrioPaso extends Model
         'orden' => 'integer',
         'espera_dias' => 'integer',
     ];
+
+    /**
+     * The fields that ARE the copy.
+     */
+    private const CAMPOS_COPIA = [
+        'asunto',
+        'asunto_b',
+        'asunto_c',
+        'preheader',
+        'cuerpo',
+        'cta_etiqueta',
+        'cta_url',
+        'etapa_destino',
+    ];
+
+    protected static function booted(): void
+    {
+        // A copy that a human rewrote is no longer the copy of the seed.
+        // The fingerprint is dropped HERE and not in the controller, so the
+        // rule holds no matter how the copy was changed (the screen, the
+        // console, a script).
+        static::updating(function (FrioPaso $paso): void {
+            $cambiaLaCopia = false;
+
+            foreach (self::CAMPOS_COPIA as $campo) {
+                if ($paso->isDirty($campo)) {
+                    $cambiaLaCopia = true;
+
+                    break;
+                }
+            }
+
+            // The seed writes the fingerprint together with the copy: it
+            // is saying "this is the copy of the file". A human does not.
+            if ($cambiaLaCopia && ! $paso->isDirty('copy_hash')) {
+                $paso->copy_hash = null;
+            }
+        });
+    }
 
     public function campania()
     {
@@ -79,5 +119,18 @@ class FrioPaso extends Model
     public function estaAprobado(): bool
     {
         return $this->estado === self::ESTADO_APROBADO;
+    }
+
+    /**
+     * The fingerprint of the copy that is stored.
+     *
+     * It is the fingerprint of the FILE the seed wrote, and NOT the
+     * fingerprint of what the step holds: a step that was edited by hand
+     * keeps the fingerprint of the seed that created it, and that is
+     * exactly how the seed knows that it must not overwrite it.
+     */
+    public function copyHash(string $contenido): string
+    {
+        return hash('sha256', $contenido);
     }
 }
