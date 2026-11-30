@@ -5,8 +5,10 @@ namespace App\Http\Controllers\API;
 use App\Frio\Models\FrioCuentaCorreo;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Mail\ComunicadoFrioMail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * The sending accounts (SMTP).
@@ -98,39 +100,54 @@ class FrioCuentaCorreoController extends Controller
     }
 
     /**
-     * Checks that the account can authenticate: the password is decrypted
-     * in memory, used, and never shown.
+     * Checks that the account can send: the password is decrypted in
+     * memory, a test email goes to the account itself, and nothing is
+     * shown.
+     *
+     * The test goes through the SAME transport the engine uses (the
+     * mailer of Laravel with the account's own settings). A test that
+     * went through a different one would prove nothing about the
+     * sending, and it would miss the two things that fail in the field:
+     * a wrong scheme for the port and a "from" that the provider does
+     * not accept.
      */
     public function probar(FrioCuentaCorreo $cuenta): JsonResponse
     {
         $clave = $cuenta->clave();
 
         if ($clave === null) {
-            return $this->errorResponse('La cuenta no tiene clave guardada.', 422);
+            return $this->errorResponse('La cuenta no tiene clave guardada, o la clave no se puede leer.', 422);
         }
 
         try {
-            // The class lives in Transport\Smtp since Symfony 6.1; the old
-            // Transport\SmtpTransport path does not exist any more and the
-            // test of the account failed with a "class not found" that had
-            // nothing to do with the credentials.
-            $transporte = new \Symfony\Component\Mailer\Transport\Smtp\SmtpTransport(
-                $cuenta->host.':'.$cuenta->puerto,
-                null,
-                $cuenta->usuario,
-                $clave
-            );
+            config(['mail.mailers.frio' => [
+                'transport' => 'smtp',
+                'host' => $cuenta->host,
+                'port' => (int) $cuenta->puerto,
+                'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
+                'username' => $cuenta->usuario,
+                'password' => $clave,
+                'timeout' => 30,
+            ]]);
 
-            $transporte->start();
+            Mail::mailer('frio')->send(new ComunicadoFrioMail(
+                'Prueba de envío — '.now()->format('d/m/Y H:i'),
+                'Este es un correo de prueba de la cuenta "'.$cuenta->nombre.'".'
+                ."\n\n"
+                .'Si lo estás leyendo, la cuenta puede enviar. No hay nada que responder.',
+                $cuenta->remitente_email,
+                $cuenta->remitente_email,
+                $cuenta->remitente_nombre ?: 'Minerva',
+            ));
 
             return $this->successResponse([
                 'host' => $cuenta->host,
                 'puerto' => $cuenta->puerto,
                 'usuario' => $cuenta->usuario,
                 'remitente' => $cuenta->remitente_email,
-            ], 200, 'Conexion correcta.');
+            ], 200, 'Conexión correcta: se envió un correo de prueba a '.$cuenta->remitente_email.'.');
         } catch (\Throwable $e) {
-            return $this->errorResponse('No se pudo conectar: '.$e->getMessage(), 422);
+            return $this->errorResponse('No se pudo enviar: '.$e->getMessage(), 422);
         }
     }
 }

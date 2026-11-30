@@ -86,7 +86,23 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
-        $this->enviar($cuenta, $contenido, $suscriptor, $paso, $campania);
+        // The event and the step advance only when the email left. A
+        // subscriber without an address is NOT a send: recording it as
+        // one would take it out of the sequence forever without ever
+        // having received anything.
+        if (! $this->enviar($cuenta, $contenido, $suscriptor, $paso, $campania)) {
+            FrioEvento::create([
+                'campania_id' => $campania->id,
+                'suscriptor_id' => $suscriptor->id,
+                'entidad_id' => $suscriptor->entidad_id,
+                'paso_id' => $paso->id,
+                'evento' => FrioEvento::CONTENIDO_INCOMPLETO,
+                'ts' => now(),
+                'meta' => ['motivo' => 'El contacto no tiene direccion de correo.'],
+            ]);
+
+            return;
+        }
 
         $this->registrar($contenido, $suscriptor, $paso, $campania, $planificador);
         $this->avanzar($suscriptor, $paso, $campania, $planificador);
@@ -94,6 +110,10 @@ class EnviarComunicadoFrioJob implements ShouldQueue
 
     /**
      * Sends through the account of the campaign.
+     *
+     * It returns whether the email ACTUALLY went out. A subscriber with
+     * no address is not a send: the event and the step advance only when
+     * the message left.
      */
     private function enviar(
         \App\Frio\Models\FrioCuentaCorreo $cuenta,
@@ -101,7 +121,7 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         FrioSuscriptor $suscriptor,
         FrioPaso $paso,
         FrioCampania $campania,
-    ): void {
+    ): bool {
         // The account's own transport: the credentials are decrypted here
         // and never leave the process.
         config(['mail.mailers.frio' => [
@@ -117,16 +137,19 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         $destinatario = (string) ($suscriptor->contacto?->email_contacto ?? '');
 
         if ($destinatario === '') {
-            return;
+            return false;
         }
 
         Mail::mailer('frio')
             ->send(new ComunicadoFrioMail(
                 $contenido['asunto'],
                 $contenido['cuerpo'],
+                $destinatario,
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: $campania->marca,
             ));
+
+        return true;
     }
 
     /**
