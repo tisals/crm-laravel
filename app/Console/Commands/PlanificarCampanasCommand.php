@@ -39,7 +39,15 @@ class PlanificarCampanasCommand extends Command
         $consulta = FrioCampania::query();
 
         if ($codigo = trim((string) $this->option('campana'))) {
+            // A campaign asked for by name is planned even if it is asleep:
+            // that is how the pilot is armed the day before its start.
             $consulta->where('codigo', $codigo);
+        } else {
+            // WITHOUT a name, only the campaigns that are ACTIVE are
+            // planned. An asleep campaign with its audience already
+            // grouped is a loaded gun: the day someone presses "Activar",
+            // thousands of emails go out in one morning.
+            $consulta->where('activa', true);
         }
 
         $campanas = $consulta->orderBy('codigo')->get();
