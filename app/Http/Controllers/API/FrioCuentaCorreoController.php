@@ -110,7 +110,11 @@ class FrioCuentaCorreoController extends Controller
         }
 
         try {
-            $transporte = new \Symfony\Component\Mailer\Transport\SmtpTransport(
+            // The class lives in Transport\Smtp since Symfony 6.1; the old
+            // Transport\SmtpTransport path does not exist any more and the
+            // test of the account failed with a "class not found" that had
+            // nothing to do with the credentials.
+            $transporte = new \Symfony\Component\Mailer\Transport\Smtp\SmtpTransport(
                 $cuenta->host.':'.$cuenta->puerto,
                 null,
                 $cuenta->usuario,

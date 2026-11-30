@@ -93,11 +93,17 @@ class FrioCuentaCorreo extends Model
     }
 
     /**
-     * Whether a password is stored (it cannot be read back).
+     * Whether the password is stored AND can be read back.
+     *
+     * A stored password that does not decrypt is NOT a configured
+     * password: it happens when the APP_KEY changes after the password was
+     * saved, and the account then looks ready on the screen while every
+     * send fails. Saying the truth here is what stops the engine from
+     * trying.
      */
     public function getClaveConfiguradaAttribute(): bool
     {
-        return filled($this->clave_cifrada);
+        return $this->clave() !== null;
     }
 
     /**
@@ -109,6 +115,6 @@ class FrioCuentaCorreo extends Model
             && filled($this->host)
             && filled($this->usuario)
             && filled($this->remitente_email)
-            && filled($this->clave_cifrada);
+            && $this->clave() !== null;
     }
 }
