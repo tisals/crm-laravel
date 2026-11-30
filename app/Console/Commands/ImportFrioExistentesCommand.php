@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\ClasificarDestinatarioService;
 use App\Frio\Services\CrearOportunidadFrioService;
@@ -16,10 +17,11 @@ use Modules\CRM\Models\Oportunidad;
  * pipeline.
  *
  * They are not new leads: they are the companies that already subscribed to
- * deseguridad (which is part of tecnoinnsoft), so there is a commercial
- * relationship and their contact does not need a new authorization. They
- * were, however, never in a campaign, so they had no sequence, no event log
- * and no metrics.
+ * deseguridad (which is part of tecnoinnsoft), so they are already known to
+ * the business. Being known is NOT the same as being a client: the campaign
+ * only claims a prior commercial relationship when the entity really is one
+ * (a client). A prospect that lives in the CRM is a B2B prospect, and that
+ * is what its classification says.
  */
 class ImportFrioExistentesCommand extends Command
 {
@@ -28,6 +30,7 @@ class ImportFrioExistentesCommand extends Command
         {--linea= : Only the entities of this business line (Deseguridad, Tecnoinnsoft)}
         {--estado=Prospecto : Only the entities in this state (empty = all)}
         {--limit=0 : How many to process (0 = all)}
+        {--reclasificar : Recompute the classification of the subscribers that already exist}
         {--dry-run : Report what would happen without writing anything}';
 
     protected $description = 'Suscribe al pipeline de contacto frío los prospectos que ya estan en el CRM';
@@ -61,6 +64,14 @@ class ImportFrioExistentesCommand extends Command
 
         $limite = (int) $this->option('limit');
         $dryRun = (bool) $this->option('dry-run');
+
+        // The classification of the rows that already exist is recomputed
+        // with the SAME evidence the import uses. It fixes the data without
+        // touching the sequence: the step, the schedule and the counters of
+        // every subscriber stay exactly as they are.
+        if ($this->option('reclasificar')) {
+            return $this->reclasificar($campania, $dryRun);
+        }
 
         $suscritos = 0;
         $sinContacto = 0;
@@ -170,13 +181,16 @@ class ImportFrioExistentesCommand extends Command
             return;
         }
 
-        // There is already a relationship: no new authorization is needed.
+        // A prior relationship only exists when the entity really is a
+        // client. Being in the CRM as a prospect is not one: claiming it
+        // would be a false statement about the legal basis.
         $clasificacion = $this->clasificador->clasificar(
             (string) $contacto->email_contacto,
             trim((string) $contacto->nombres.' '.(string) $contacto->apellidos),
             (string) $entidad->nombre,
             $entidad->dominio,
-            true,
+            $this->tieneRelacionPrevia($entidad),
+            $this->esPersonaNatural($entidad),
         );
 
         $primerPaso = $campania->pasos()->where('tipo', 'comercial')->orderBy('orden')->first()
@@ -203,5 +217,128 @@ class ImportFrioExistentesCommand extends Command
         // the qualification (it is the register that has it), so it is left
         // empty here and is filled by the import of the base.
         return null;
+    }
+
+    /**
+     * Whether the entity really is a client: that is the only thing that
+     * makes a "prior commercial relationship" true.
+     */
+    private function tieneRelacionPrevia(Entidad $entidad): bool
+    {
+        if ($entidad->cliente_desde !== null) {
+            return true;
+        }
+
+        return in_array((string) $entidad->estado, ['Cliente', 'Activo', 'Propia'], true);
+    }
+
+    /**
+     * Whether the entity is a natural person. The entity carries the truth
+     * (its `tipo_persona`); the mailbox is only a hint.
+     */
+    private function esPersonaNatural(Entidad $entidad): bool
+    {
+        return (string) $entidad->tipo_persona === 'Natural';
+    }
+
+    /**
+     * Recomputes the classification of the subscribers that already exist.
+     *
+     * Only the four classification fields are written. The sequence, the
+     * schedule, the counters and the state of every subscriber are left
+     * untouched: this is a data fix, not a restart.
+     */
+    private function reclasificar(FrioCampania $campania, bool $dryRun): int
+    {
+        $this->info('Reclasificando los suscriptores existentes de '.$campania->codigo.'...');
+
+        // The two doors of the sequence. If the classification changes which
+        // door a subscriber goes through, the step is corrected with it: a
+        // natural person cannot start at the commercial step, and a company
+        // does not need to be asked for a permission it never required.
+        $pasoAutorizacion = $campania->pasos()
+            ->where('tipo', FrioPaso::TIPO_AUTORIZACION)
+            ->orderBy('orden')
+            ->first();
+
+        $pasoComercial = $campania->pasos()
+            ->where('tipo', FrioPaso::TIPO_COMERCIAL)
+            ->orderBy('orden')
+            ->first();
+
+        $revisados = 0;
+        $cambiados = 0;
+        $detalle = [];
+
+        FrioSuscriptor::query()
+            ->where('campania_id', $campania->id)
+            ->with(['entidad', 'contacto'])
+            ->chunkById(200, function ($suscriptores) use ($dryRun, $pasoAutorizacion, $pasoComercial, &$revisados, &$cambiados, &$detalle): void {
+                foreach ($suscriptores as $suscriptor) {
+                    $entidad = $suscriptor->entidad;
+                    $contacto = $suscriptor->contacto;
+
+                    if ($entidad === null || $contacto === null) {
+                        continue;
+                    }
+
+                    $revisados++;
+
+                    $clasificacion = $this->clasificador->clasificar(
+                        (string) $contacto->email_contacto,
+                        trim((string) $contacto->nombres.' '.(string) $contacto->apellidos),
+                        (string) $entidad->nombre,
+                        $entidad->dominio,
+                        $this->tieneRelacionPrevia($entidad),
+                        $this->esPersonaNatural($entidad),
+                    );
+
+                    $cambia = $suscriptor->tipo_destinatario !== $clasificacion['tipo_destinatario']
+                        || $suscriptor->base_legal !== $clasificacion['base_legal']
+                        || $suscriptor->autorizacion_estado !== $clasificacion['autorizacion_estado'];
+
+                    if (! $cambia) {
+                        continue;
+                    }
+
+                    $cambiados++;
+                    $transicion = $suscriptor->base_legal.' -> '.$clasificacion['base_legal'];
+                    $detalle[$transicion] = ($detalle[$transicion] ?? 0) + 1;
+
+                    if ($dryRun) {
+                        continue;
+                    }
+
+                    $suscriptor->tipo_destinatario = $clasificacion['tipo_destinatario'];
+                    $suscriptor->base_legal = $clasificacion['base_legal'];
+                    $suscriptor->autorizacion_estado = $clasificacion['autorizacion_estado'];
+                    $suscriptor->motivo_clasificacion = $clasificacion['motivo'];
+
+                    // Only a subscriber that has received NOTHING can have
+                    // its step corrected: rewinding one that already got an
+                    // email would send it twice.
+                    if ($suscriptor->envios_total === 0) {
+                        $requierePermiso = $clasificacion['autorizacion_estado'] === FrioSuscriptor::AUTORIZACION_PENDIENTE;
+
+                        if ($requierePermiso && $pasoAutorizacion !== null) {
+                            $suscriptor->proximo_paso_id = $pasoAutorizacion->id;
+                        } elseif (! $requierePermiso && $pasoComercial !== null
+                            && $suscriptor->proximo_paso_id === $pasoAutorizacion?->id) {
+                            $suscriptor->proximo_paso_id = $pasoComercial->id;
+                        }
+                    }
+
+                    $suscriptor->save();
+                }
+            });
+
+        $this->newLine();
+        $this->info("Revisados: {$revisados}, reclasificados: {$cambiados}".($dryRun ? ' (dry-run)' : ''));
+
+        foreach ($detalle as $transicion => $cuantos) {
+            $this->line("  - {$transicion}: {$cuantos}");
+        }
+
+        return self::SUCCESS;
     }
 }

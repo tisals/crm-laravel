@@ -47,8 +47,12 @@ class FrioCampaniaController extends Controller
                 'total' => $campania->suscriptores()->count(),
                 'institucionales' => $campania->suscriptores()
                     ->where('tipo_destinatario', 'institucional')->count(),
+                'personas_naturales' => $campania->suscriptores()
+                    ->where('tipo_destinatario', 'persona_natural')->count(),
                 'requieren_autorizacion' => $campania->suscriptores()
                     ->where('autorizacion_estado', 'pendiente')->count(),
+                'con_relacion_previa' => $campania->suscriptores()
+                    ->where('base_legal', 'relacion_previa')->count(),
                 'autorizados' => $campania->suscriptores()
                     ->where('autorizacion_estado', 'autorizado')->count(),
                 'suprimidos' => $campania->suscriptores()

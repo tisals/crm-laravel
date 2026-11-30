@@ -85,11 +85,23 @@ class ClasificarDestinatarioService
         $dominio = $this->parteDominio($email);
 
         if ($relacionPrevia) {
+            // A prior relationship says NOTHING about whether the recipient
+            // is a natural person: an existing company is still a company.
+            // Marking every known contact as "persona_natural" made the
+            // campaign report 2.202 natural persons that do not exist (they
+            // are all juridical persons), and a report that lies about the
+            // data is worthless in an audit.
+            $esPersona = $entidadEsPersonaNatural;
+
             return [
-                'tipo_destinatario' => self::TIPO_PERSONA_NATURAL,
+                'tipo_destinatario' => $esPersona
+                    ? self::TIPO_PERSONA_NATURAL
+                    : self::TIPO_INSTITUCIONAL,
                 'base_legal' => self::BASE_RELACION_PREVIA,
                 'autorizacion_estado' => self::AUTORIZACION_NO_REQUERIDA,
-                'motivo' => 'Ya existe una relacion comercial previa: el contacto ya esta en el CRM.',
+                'motivo' => 'Ya existe una relacion comercial previa con esta '
+                    .($esPersona ? 'persona natural' : 'empresa')
+                    .': no requiere una nueva autorizacion.',
             ];
         }
 
