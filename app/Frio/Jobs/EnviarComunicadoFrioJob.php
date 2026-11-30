@@ -48,6 +48,14 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
+        // The subscriber is marked as "do not write to this one here":
+        // it is being written to by another campaign (the pilot). The
+        // queue can hold a job for a while, and the mark can be raised
+        // after the job was queued, so the job checks it too.
+        if ($suscriptor->estaExcluido()) {
+            return;
+        }
+
         $paso = FrioPaso::find($this->pasoId);
         $campania = FrioCampania::with('cuentaCorreo')->find($suscriptor->campania_id);
 

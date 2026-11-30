@@ -47,6 +47,8 @@ class FrioSuscriptor extends Model
         'ultimo_envio_at',
         'envios_total',
         'estado',
+        'excluido',
+        'excluido_motivo',
         'created_by',
         'updated_by',
     ];
@@ -57,6 +59,7 @@ class FrioSuscriptor extends Model
         'ultimo_envio_at' => 'datetime',
         'envios_total' => 'integer',
         'calificacion' => 'float',
+        'excluido' => 'boolean',
     ];
 
     public function campania()
@@ -115,9 +118,25 @@ class FrioSuscriptor extends Model
             return false;
         }
 
+        if ($this->excluido) {
+            return false;
+        }
+
         return in_array($this->autorizacion_estado, [
             self::AUTORIZACION_NO_REQUERIDA,
             self::AUTORIZACION_AUTORIZADO,
         ], true);
+    }
+
+    /**
+     * Whether the subscriber is marked as "do not write to this one
+     * here".
+     *
+     * It is NOT a suppression: the person stays in the audience and
+     * comes back when the mark is lifted.
+     */
+    public function estaExcluido(): bool
+    {
+        return (bool) $this->excluido;
     }
 }

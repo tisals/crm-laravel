@@ -175,6 +175,11 @@ class PlanificadorEnviosService
         return FrioSuscriptor::query()
             ->where('campania_id', $campania->id)
             ->where('estado', FrioSuscriptor::ESTADO_ACTIVO)
+            // The ones marked as "do not write to this one here": they
+            // are in the audience, but they are being written to by
+            // another campaign (the pilot). Writing to them twice is
+            // worse than waiting.
+            ->where('excluido', false)
             ->whereNotNull('proximo_envio_at')
             ->where('proximo_envio_at', '<=', now())
             ->where(function ($query) {

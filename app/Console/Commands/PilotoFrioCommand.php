@@ -89,7 +89,8 @@ class PilotoFrioCommand extends Command
         $this->info("Campaña piloto: {$campania->nombre} ({$campania->codigo})");
         $this->line('  Pasos: '.count($pasos).' ('.($this->option('activar') ? 'aprobados' : 'en borrador hasta que se aprueben').').');
         $this->line("  Suscriptores del piloto: {$suscritos}");
-        $this->line('  La campaña grande "'.$origen->codigo.'" sigue intacta e inactiva.');
+        $this->line('  En la campaña "'.$origen->codigo.'" esas mismas empresas quedan marcadas:');
+        $this->line('  siguen en la audiencia, pero el motor no les escribe mientras el piloto corre.');
 
         if ($simular) {
             $this->newLine();
@@ -143,11 +144,17 @@ class PilotoFrioCommand extends Command
         $existente = FrioCampania::where('codigo', $codigo)->first();
 
         if ($existente !== null) {
+            // 'activa' is NOT touched: arming the pilot again does not
+            // turn off a campaign that is already running. Only the
+            // flag --activar starts it, and only a person stops it.
+            $datosSinActiva = $datos;
+            unset($datosSinActiva['activa']);
+
             if (! $simular) {
-                $existente->update($datos);
+                $existente->update($datosSinActiva);
             }
 
-            $this->line('  Campaña ya existía: se actualiza.');
+            $this->line('  Campaña ya existía: se actualiza (sin tocar si está activa).');
 
             return $simular ? new FrioCampania($datos + ['codigo' => $codigo]) : $existente->fresh();
         }
@@ -194,13 +201,30 @@ class PilotoFrioCommand extends Command
             // goes on the left.
             $payload = ['espera_dias' => $espera] + $datos;
 
+            $hash = CopiaCampanaTis::hashDe($payload);
+
             $existente = FrioPaso::where('campania_id', $campania->id)
                 ->where('orden', $datos['orden'])
                 ->first();
 
             if ($existente !== null) {
+                // The copy did NOT change: whatever was approved stays
+                // approved. Arming the pilot again does not send the copy
+                // back to draft.
+                if ($existente->copy_hash === $hash) {
+                    $pasos[] = $existente;
+
+                    continue;
+                }
+
+                // The copy DID change: the step goes back to draft,
+                // because what is approved is what was read.
                 if (! $simular) {
-                    $existente->update($payload + ['estado' => FrioPaso::ESTADO_BORRADOR, 'activo' => false]);
+                    $existente->update($payload + [
+                        'estado' => FrioPaso::ESTADO_BORRADOR,
+                        'activo' => false,
+                        'copy_hash' => $hash,
+                    ]);
                 }
 
                 $pasos[] = $simular ? new FrioPaso($payload) : $existente->fresh();
@@ -218,10 +242,48 @@ class PilotoFrioCommand extends Command
                 'campania_id' => $campania->id,
                 'estado' => FrioPaso::ESTADO_BORRADOR,
                 'activo' => false,
+                'copy_hash' => $hash,
             ]);
         }
 
         return $pasos;
+    }
+
+    /**
+     * Marks the companies of the pilot in the big campaign.
+     *
+     * They stay in the audience of the big one (nothing is lost), but
+     * they are marked as "the pilot is writing to them": the engine
+     * skips them there, so nobody receives the same message twice.
+     */
+    private function marcarEnLaOrigen(FrioCampania $campania, FrioCampania $origen, bool $simular): int
+    {
+        $entidadesDelPiloto = FrioSuscriptor::where('campania_id', $campania->id)
+            ->pluck('entidad_id')
+            ->all();
+
+        if ($entidadesDelPiloto === []) {
+            return 0;
+        }
+
+        $motivo = 'En el piloto '.$campania->codigo.'. No escribir aca hasta que termine.';
+
+        $marcados = FrioSuscriptor::where('campania_id', $origen->id)
+            ->whereIn('entidad_id', $entidadesDelPiloto)
+            ->where(function ($q) {
+                $q->where('excluido', false)->orWhereNull('excluido');
+            })
+            ->update([
+                'excluido' => true,
+                'excluido_motivo' => $motivo,
+                'updated_at' => now(),
+            ]);
+
+        if ($marcados > 0 && ! $simular) {
+            $this->line("  Marcadas {$marcados} empresas en la campana {$origen->codigo}: el piloto les escribe.");
+        }
+
+        return $marcados;
     }
 
     /**
@@ -250,6 +312,12 @@ class PilotoFrioCommand extends Command
         }
 
         $yaSuscritos = FrioSuscriptor::where('campania_id', $campania->id)->count();
+
+        // The mark on the big campaign is raised EVERY run, including
+        // the ones that were subscribed by a previous run: the command
+        // has to be able to fix a campaign that was armed before the
+        // mark existed.
+        $this->marcarEnLaOrigen($campania, $origen, $simular);
 
         if ($yaSuscritos >= $limite) {
             $this->line("  El piloto ya tiene {$yaSuscritos} suscriptores: no se agrega nadie más.");
@@ -313,6 +381,13 @@ class PilotoFrioCommand extends Command
                     'proximo_envio_at' => null,
                     'estado' => FrioSuscriptor::ESTADO_ACTIVO,
                 ]);
+
+                // The company stays in the audience of the big campaign,
+                // but marked: it is being written to by the pilot, and
+                // writing to it twice is worse than waiting.
+                $plantilla->excluido = true;
+                $plantilla->excluido_motivo = 'En el piloto '.$campania->codigo.'. No escribir aca hasta que termine.';
+                $plantilla->save();
             }
 
             $suscritos++;

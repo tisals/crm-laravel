@@ -244,6 +244,27 @@ TXT,
     }
 
     /**
+     * The fingerprint of a step's copy.
+     *
+     * It is what tells "the file changed" from "somebody rewrote this
+     * by hand": a step whose fingerprint is the one of the file still
+     * holds what the file says, and a step with a different one was
+     * touched by a person.
+     */
+    public static function hashDe(array $datos): string
+    {
+        return hash('sha256', implode("\n", [
+            (string) ($datos['asunto'] ?? ''),
+            (string) ($datos['asunto_b'] ?? ''),
+            (string) ($datos['asunto_c'] ?? ''),
+            (string) ($datos['preheader'] ?? ''),
+            (string) ($datos['cuerpo'] ?? ''),
+            (string) ($datos['cta_etiqueta'] ?? ''),
+            (string) ($datos['cta_url'] ?? ''),
+        ]));
+    }
+
+    /**
      * The stages of the tecnoinnsoft campaign's pipeline.
      *
      * @return array<int, string>
