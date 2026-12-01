@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Me;
 
+use App\Application\Services\IdentidadTenantService;
 use App\Models\UserIdentitySnapshot;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -18,7 +19,7 @@ use Throwable;
  *     apps: [{id, slug, nombre, tipo, permisos: [vista, ...]}],
  *     permisos: [vista, ...],   // deduped union of core + scoped across all apps
  *     rol: {id, nombre},
- *     scope_label: 'v1',
+ *     scope_label: 'v2',
  *     snapshot_at: ISO8601 timestamp
  *   }
  *
@@ -37,14 +38,27 @@ class GetMyIdentityUseCase
     /** Cache TTL: 5 minutes. */
     private const CACHE_TTL_SECONDS = 300;
 
-    /** Snapshot staleness threshold — see ADD-AUTH-001 §6.5 (24h+2h slack). */
+    /** Snapshot staleness threshold â€” see ADD-AUTH-001 Â§6.5 (24h+2h slack). */
     private const STALENESS_HOURS = 26;
 
     private const CACHE_KEY_PREFIX = 'auth:me:identity:';
 
+    /**
+     * The version of the shape of the bundle.
+     *
+     * v2: the entities of the bundle ARE the tenants of the user, and
+     * each one carries its apps (the slugs): that is what the SSO
+     * membership check of Mercury reads.
+     */
+    private const SCOPE_LABEL = 'v2';
+
+    public function __construct(
+        private IdentidadTenantService $identidad,
+    ) {}
+
     public function execute(int $userId): ?array
     {
-        $cacheKey = self::CACHE_KEY_PREFIX."{$userId}:v1";
+        $cacheKey = self::CACHE_KEY_PREFIX."{$userId}:".self::SCOPE_LABEL;
 
         // 1. Try Redis cache first (graceful on Redis down).
         try {
@@ -95,6 +109,13 @@ class GetMyIdentityUseCase
             return false;
         }
 
+        // A snapshot of another shape does not serve: the bundle changed
+        // and the old payload would answer a question that no longer
+        // exists.
+        if ($row->scope_label !== self::SCOPE_LABEL) {
+            return false;
+        }
+
         return $row->computed_at->gt(
             Carbon::now()->subHours(self::STALENESS_HOURS)
         );
@@ -127,86 +148,16 @@ class GetMyIdentityUseCase
             return null;
         }
 
-        // Apps the user has access to. Two access models:
-        //   - rol_id=1 (admin): sees ALL apps in the catalog (apps table
-        //     WHERE deleted_at IS NULL), regardless of whether any entity
-        //     contracts them. entidades_count = how many entities have
-        //     the app via app_entidad.
-        //   - Non-admin: sees apps reachable via tenant membership
-        //     (entidad_usuario → app_entidad → apps), filtered to apps
-        //     with at least one active app_entidad row.
-        $isAdmin = ((int) $user->rol_id === 1);
+        // The apps the user reaches and the tenants he works with (each
+        // one with its apps): the same answer the login of Mercury gets,
+        // from the same place.
+        $apps = $this->identidad->appsDe($userId, (int) $user->rol_id);
+        $tenants = $this->identidad->tenantsDe($userId);
 
-        if ($isAdmin) {
-            $appsQuery = $conn
-                ->table('apps')
-                ->leftJoin('app_entidad', function ($join) {
-                    $join->on('app_entidad.app_id', '=', 'apps.id')
-                        ->where('app_entidad.estado', 'Activo');
-                })
-                ->whereNull('apps.deleted_at');
-        } else {
-            $appsQuery = $conn
-                ->table('entidad_usuario')
-                ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-                ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
-                ->where('entidad_usuario.usuario_id', $userId)
-                ->where('app_entidad.estado', 'Activo')
-                ->whereNull('apps.deleted_at');
-        }
-
-        $apps = $appsQuery
-            ->groupBy('apps.id', 'apps.slug', 'apps.nombre', 'apps.tipo', 'apps.auth_type')
-            ->select(
-                'apps.id',
-                'apps.slug',
-                'apps.nombre',
-                'apps.tipo',
-                'apps.auth_type',
-                DB::raw('COUNT(DISTINCT app_entidad.entidad_id) as entidades_count')
-            )
-            ->orderBy('apps.nombre')
-            ->get()
-            ->map(function ($row) use ($userId, $conn) {
-                $permisos = $conn
-                    ->table('usuario_app_permisos')
-                    ->where('usuario_id', $userId)
-                    ->where('app_id', $row->id)
-                    ->whereNull('deleted_at')
-                    ->orderBy('vista')
-                    ->pluck('vista')
-                    ->all();
-
-                return [
-                    'id' => (int) $row->id,
-                    'slug' => $row->slug,
-                    'nombre' => $row->nombre,
-                    'tipo' => $row->tipo,
-                    'auth_type' => $row->auth_type,
-                    'entidades_count' => (int) $row->entidades_count,
-                    'permisos' => $permisos,
-                ];
-            })
-            ->all();
-
-        // Entities (tenants) the user belongs to. Filter out commercial
-        // assignments (CRM leads/clients: 'Cliente', 'Prospecto', 'Inactivo')
-        // so that only true organizational/brand memberships ('Propia',
-        // 'Activo') are returned. Without this filter, a Comercial user
-        // with 700+ assigned entities would see all of them in the
-        // bundle — breaking janus dashboard and ballooning JWT size
-        // (mercurio doc cross-team/TENANT-FILTER-COORDINATION.md, 2026-10-16).
-        $entities = $conn
-            ->table('entidad_usuario as eu')
-            ->join('entidad as e', 'e.id', '=', 'eu.entidad_id')
-            ->where('eu.usuario_id', $userId)
-            ->whereNotIn('e.estado', ['Cliente', 'Prospecto', 'Inactivo'])
-            ->whereNull('e.deleted_at')
-            ->orderBy('e.nombre')
-            ->get(['e.id', 'e.nombre'])
-            ->map(fn ($r) => ['id' => (int) $r->id, 'nombre' => $r->nombre])
-            ->all();
-
+        // The entities of the bundle ARE the tenants of the user. They
+        // used to be filtered by state ('Propia'/'Activo', never a CRM
+        // client), but a tenant is the entity that has the apps marked:
+        // that is the definition, and it does not depend on the state.
         // Deduped union of core rol permissions + all scoped permissions
         // across every app the user is in.
         $corePermisos = $conn
@@ -244,9 +195,13 @@ class GetMyIdentityUseCase
                 'nombre' => $user->rol_nombre,
             ],
             'apps' => $apps,
-            'entities' => $entities,
+            'entities' => $tenants,
+            // The vocabulary of the SSO broker: it renames `entities` to
+            // `tenants` when the answer does not have it, and its
+            // membership check reads `tenants[].apps`.
+            'tenants' => $tenants,
             'permisos' => $permisos,
-            'scope_label' => 'v1',
+            'scope_label' => self::SCOPE_LABEL,
             'snapshot_at' => Carbon::now()->toIso8601String(),
         ];
     }
@@ -282,7 +237,7 @@ class GetMyIdentityUseCase
             ['user_id' => $userId],
             [
                 'payload' => json_encode($payload),
-                'scope_label' => $payload['scope_label'] ?? 'v1',
+                'scope_label' => $payload['scope_label'] ?? self::SCOPE_LABEL,
                 'computed_at' => $now,
                 'is_stale' => false,
             ]
