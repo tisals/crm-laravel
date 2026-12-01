@@ -35,10 +35,26 @@ class GetDashboardSnapshotUseCase
         ?int $comercialId = null,
         ?string $fechaInicio = null,
         ?string $fechaFin = null,
-        ?Usuario $authUser = null
+        ?Usuario $authUser = null,
+        ?int $entidadId = null
     ): array {
         $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
         $year = $fechaInicio ? (int) date('Y', strtotime($fechaInicio)) : (int) date('Y');
+
+        // The snapshot is precomputed per scope (global or per commercial):
+        // it does NOT know about an entity. When the header filters by
+        // entity, the numbers have to be computed live, or the screen
+        // would show the whole company's numbers under a banner that says
+        // "you are seeing only this one".
+        if ($entidadId !== null) {
+            return $this->liveUseCase->execute(
+                comercialId: $effectiveComercialId,
+                fechaInicio: $fechaInicio,
+                fechaFin: $fechaFin,
+                authUser: $authUser,
+                entidadId: $entidadId,
+            );
+        }
 
         $scope = $effectiveComercialId ? "comercial:{$effectiveComercialId}" : 'global';
         $cacheKey = self::CACHE_PREFIX."{$scope}:{$year}";
