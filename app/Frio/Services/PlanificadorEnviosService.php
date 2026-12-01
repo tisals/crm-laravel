@@ -236,7 +236,7 @@ class PlanificadorEnviosService
      *
      * The daily cap is not a batch: it is a rate that the working day
      * consumes. With a cap of 900 and an 8-hour window, the allowance
-     * grows at about 112 emails per hour â€” one every ~32 seconds. The
+     * grows at about 112 emails per hour — one every ~32 seconds. The
      * engine asks this every minute and sends only what it allows.
      */
     public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int

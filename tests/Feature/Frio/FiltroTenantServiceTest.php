@@ -110,8 +110,8 @@ class FiltroTenantServiceTest extends TestCase
             [$ambas->id, $soloTis->id, $sinHistoria->id],
             $query->pluck('id')->all(),
             'TIS es la marca de la casa: ve sus clientes y las empresas sin historia, '
-            .'porque un prospecto capturado hoy todavÃ­a no tiene oportunidad. '
-            .'Lo que no ve es la empresa que solo trabajÃ³ con la otra marca.'
+            .'porque un prospecto capturado hoy todavía no tiene oportunidad. '
+            .'Lo que no ve es la empresa que solo trabajó con la otra marca.'
         );
     }
 

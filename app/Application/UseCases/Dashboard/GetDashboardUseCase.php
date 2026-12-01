@@ -23,7 +23,7 @@ class GetDashboardUseCase
      * @param  int|null  $comercialId  Filter ventas by commercial's assigned entities (super_admin only).
      * @param  string|null  $fechaInicio  Optional start date for ALL sections.
      * @param  string|null  $fechaFin  Optional end date for ALL sections.
-     * @param  Usuario|null  $authUser  Authenticated user â€” role determines auto-filtering.
+     * @param  Usuario|null  $authUser  Authenticated user — role determines auto-filtering.
      */
     public function execute(
         ?int $comercialId = null,
@@ -104,7 +104,7 @@ class GetDashboardUseCase
 
         $nuevosLeadsMes = (int) $leadsQuery->count();
 
-        // --- Tasa de conversiÃ³n ---
+        // --- Tasa de conversión ---
         $oppQuery = Oportunidad::query();
         $this->applyActiveVersionFilter($oppQuery);
         $this->applyDateFilter($oppQuery, $fechaInicio, $fechaFin, 'oportunidad.fecha');
@@ -296,7 +296,7 @@ class GetDashboardUseCase
 
     /**
      * Reusable base query for ventas (won details + commercial + date filter).
-     * Does NOT include month/year restriction â€” callers add that if needed.
+     * Does NOT include month/year restriction — callers add that if needed.
      */
     private function baseVentasQuery(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null)
     {
@@ -369,7 +369,7 @@ class GetDashboardUseCase
         $year = $this->resolveYear($fechaInicio);
         $meses = $this->getMonthLabels();
 
-        $prospectos = [];  // entidades DISTINTAS que recibieron cotizaciÃ³n ese mes
+        $prospectos = [];  // entidades DISTINTAS que recibieron cotización ese mes
         $montos = [];      // suma vr_total de esas oportunidades
 
         for ($m = 1; $m <= 12; $m++) {
@@ -553,7 +553,7 @@ class GetDashboardUseCase
         if ($fechaInicio && $fechaFin) {
             $query->whereBetween($dateField, [$fechaInicio, $fechaFin]);
         } elseif (! $fechaInicio && ! $fechaFin) {
-            // Rango por defecto: Enero 1 al dÃ­a actual del aÃ±o en curso
+            // Rango por defecto: Enero 1 al día actual del año en curso
             $now = now();
             $query->whereDate($dateField, '>=', $now->copy()->startOfYear()->toDateString())
                 ->whereDate($dateField, '<=', $now->toDateString());
