@@ -281,11 +281,11 @@ class PilotoFrioCommand extends Command
     }
 
     /**
-     * The five steps of the pilot.
+     * The steps of the pilot.
      *
-     * The days are re-indexed: the permission stays on day 0 (a natural
-     * person of the pilot would enter there) and the commercial steps
-     * fall on the days 0, 1, 2 and 3.
+     * The pilot is made of COMPANIES, so it has no permission step: the
+     * four commercial messages are numbered 1 to 4, and they fall on the
+     * days 0, 1, 2 and 3.
      *
      * The pilot is a pilot: it has to answer a question THIS week, and a
      * sequence that takes nine working days answers it the week after
@@ -304,11 +304,15 @@ class PilotoFrioCommand extends Command
             $tipo = (string) ($datos['tipo'] ?? 'comercial');
 
             if ($tipo === 'autorizacion') {
-                $espera = $dias['autorizacion'];
-            } else {
-                $espera = $dias['comercial'][$indice] ?? 0;
-                $indice++;
+                // The pilot is made of COMPANIES: they do not need a
+                // permission. The step that asks for it is not created,
+                // so the sequence of the pilot starts at its first
+                // commercial message and the numbering does not skip.
+                continue;
             }
+
+            $espera = $dias['comercial'][$indice] ?? 0;
+            $indice++;
 
             // The union of PHP keeps the keys of the LEFT side: the day of
             // the pilot has to be written OVER the one of the file, so it
