@@ -48,6 +48,21 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
+        // The engine enqueues every minute and the event that says
+        // "already sent" does not exist until the first job goes
+        // through: the same subscriber can be queued TWICE for the same
+        // step. The one that goes first registers the send, and this
+        // one finds it there: the message is sent ONCE.
+        $yaEnviado = FrioEvento::query()
+            ->where('suscriptor_id', $suscriptor->id)
+            ->where('paso_id', $this->pasoId)
+            ->where('evento', FrioEvento::CORREO_ENVIADO)
+            ->exists();
+
+        if ($yaEnviado) {
+            return;
+        }
+
         // The subscriber is marked as "do not write to this one here":
         // it is being written to by another campaign (the pilot). The
         // queue can hold a job for a while, and the mark can be raised

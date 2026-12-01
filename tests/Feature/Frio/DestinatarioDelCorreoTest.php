@@ -163,4 +163,27 @@ class DestinatarioDelCorreoTest extends TestCase
         $this->assertSame(0, (int) $suscriptor->envios_total);
         $this->assertSame($paso->id, $suscriptor->proximo_paso_id);
     }
+
+    #[Test]
+    public function el_mismo_paso_no_se_manda_dos_veces(): void
+    {
+        Mail::fake();
+
+        [, $paso, $suscriptor] = $this->escenario('sst@acero.com');
+
+        // The first job goes through and advances the step.
+        $this->enviar($suscriptor->id, $paso->id);
+
+        Mail::assertSent(ComunicadoFrioMail::class, 1);
+
+        // The engine enqueues every minute and the event of the first
+        // job may not exist yet: the same job can be queued twice. The
+        // second one finds the step already behind and sends nothing.
+        $this->enviar($suscriptor->id, $paso->id);
+
+        Mail::assertSent(ComunicadoFrioMail::class, 1);
+
+        $suscriptor->refresh();
+        $this->assertSame(1, (int) $suscriptor->envios_total);
+    }
 }
