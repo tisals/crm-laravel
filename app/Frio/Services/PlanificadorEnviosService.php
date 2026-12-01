@@ -236,7 +236,7 @@ class PlanificadorEnviosService
      *
      * The daily cap is not a batch: it is a rate that the working day
      * consumes. With a cap of 900 and an 8-hour window, the allowance
-     * grows at about 112 emails per hour — one every ~32 seconds. The
+     * grows at about 112 emails per hour â€” one every ~32 seconds. The
      * engine asks this every minute and sends only what it allows.
      */
     public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
@@ -405,10 +405,73 @@ class PlanificadorEnviosService
     public function pasoPendiente(FrioCampania $campania, FrioSuscriptor $suscriptor): ?FrioPaso
     {
         if ($suscriptor->proximo_paso_id === null) {
-            return $campania->pasos()->orderBy('orden')->first();
+            return $this->primerPasoAplicable($campania, $suscriptor);
         }
 
-        return FrioPaso::find($suscriptor->proximo_paso_id);
+        $paso = FrioPaso::find($suscriptor->proximo_paso_id);
+
+        // The step of the subscriber may have stopped applying: a
+        // company does not need to authorize anything, so the step of
+        // authorization is not for it. Skipping it here is what keeps
+        // that copy from going out.
+        if ($paso !== null && ! $this->aplicaAlDestinatario($paso, $suscriptor)) {
+            return $this->siguientePasoPara($campania, $paso, $suscriptor);
+        }
+
+        return $paso;
+    }
+
+    /**
+     * Whether a step is FOR this subscriber.
+     *
+     * One condition: the step of type `autorizacion` is only for the
+     * recipients that need to authorize (a person). A company does not
+     * authorize anything: sending it that copy would send a message that
+     * was already removed from the campaign.
+     *
+     * This is the predicate of the PLANNING: the dates of a campaign are
+     * computed before the copy is approved, so the approval cannot be
+     * part of it or the plan would come out empty.
+     */
+    public function aplicaAlDestinatario(FrioPaso $paso, FrioSuscriptor $suscriptor): bool
+    {
+        if ($paso->tipo === FrioPaso::TIPO_AUTORIZACION) {
+            return $suscriptor->autorizacion_estado !== FrioSuscriptor::AUTORIZACION_NO_REQUERIDA;
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the step can be SENT to this subscriber.
+     *
+     * The step has to be for it, and its copy has to be approved: what
+     * is approved is what was read. That is the same rule that keeps a
+     * campaign from being activated with steps that nobody approved.
+     *
+     * The `activo` column is not consulted: it moves together with
+     * `estado` (approving turns it on, sending it back to draft turns it
+     * off) and its database default is off, so reading it would silently
+     * disable a step that was created approved.
+     */
+    public function aplica(FrioPaso $paso, FrioSuscriptor $suscriptor): bool
+    {
+        return $paso->estado === FrioPaso::ESTADO_APROBADO
+            && $this->aplicaAlDestinatario($paso, $suscriptor);
+    }
+
+    /**
+     * The first step that applies to the subscriber.
+     */
+    public function primerPasoAplicable(FrioCampania $campania, FrioSuscriptor $suscriptor): ?FrioPaso
+    {
+        foreach ($campania->pasos()->orderBy('orden')->get() as $paso) {
+            if ($this->aplicaAlDestinatario($paso, $suscriptor)) {
+                return $paso;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -428,7 +491,7 @@ class PlanificadorEnviosService
         $actual = $suscriptor->proximo_paso_id;
 
         if ($actual === null) {
-            return $campania->pasos()->orderBy('orden')->first();
+            return $this->primerPasoAplicable($campania, $suscriptor);
         }
 
         $paso = FrioPaso::find($actual);
@@ -437,6 +500,28 @@ class PlanificadorEnviosService
             return null;
         }
 
-        return $campania->pasos()->where('orden', '>', $paso->orden)->orderBy('orden')->first();
+        return $this->siguientePasoPara($campania, $paso, $suscriptor);
+    }
+
+    /**
+     * The next step after one, for this subscriber.
+     *
+     * The order alone is not enough: a step that does not apply to the
+     * subscriber is jumped over, not queued.
+     */
+    public function siguientePasoPara(FrioCampania $campania, FrioPaso $actual, FrioSuscriptor $suscriptor): ?FrioPaso
+    {
+        $candidatos = $campania->pasos()
+            ->where('orden', '>', $actual->orden)
+            ->orderBy('orden')
+            ->get();
+
+        foreach ($candidatos as $paso) {
+            if ($this->aplicaAlDestinatario($paso, $suscriptor)) {
+                return $paso;
+            }
+        }
+
+        return null;
     }
 }

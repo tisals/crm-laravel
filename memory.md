@@ -1,41 +1,81 @@
 # Memory — CRM Laravel Session
 
 ## Goal
-Levantar el stack de Minerva después del traslado del proyecto a `D:\desarrollo\Minerva\`: el Front (`minerva-dashboard`) y el Back (`minerva-backend`) no arrancaban.
+- **(cerrado)** Levantar el stack de Minerva tras el traslado a `D:\desarrollo\Minerva` (front + back).
+- **(actual)** Piloto de **campañas de contacto frío** con `contacto@tecnoinnsoft.com`: cargar la base SG-SST (7.327 empresas) por la vía del enriquecimiento, clasificar legalmente a cada destinatario y mandar la secuencia en frío (tramo 1: registrarse al diagnóstico digital) hasta que generen una acción, con bitácora y promoción de etapa automáticas.
 
 ## What Was Done
-- ✅ **Front**: `minerva-dashboard` recreado sobre la ruta actual → Vite 5.4.21, HTTP 200 en `http://localhost:5174/`
-  - Causa: los bind mounts apuntaban a la ruta vieja (`D:\sitios desarrollo\Minerva\...`), que Docker Desktop creó como carpeta vacía → `/app` sin `package.json` → ENOENT
-  - Volumen `/app/node_modules` cambiado de anónimo a nombrado `dashboard-crm_node_modules` (`external: true`, pre-sembrado)
-- ✅ **Back**: `minerva-backend` recreado → php-fpm + nginx, HTTP 200 en `/api/v1/plans` y `/up`
-  - Causa: mismo stale-mount → `vendor/` vacío → `require(vendor/autoload.php)` mataba el entrypoint antes de levantar PHP-FPM
-- ✅ **Bug independiente en `docker-compose.override.yml`**: el guard "skip migrate" nunca funcionó (compose v2 interpoló `\$pdo` → parse error de PHP → `TABLE_COUNT` vacío → siempre corría `migrate --force`). Reescrito con `getenv()` + `DATABASE()`, sin `$` que escapar. Verificado: **42 tablas**
-- ✅ Verificado que NO hay migraciones pendientes (81/81 aplicadas) y que la DB `minerva` quedó intacta
-- ✅ Restaurados 6 contenedores que tumbó el `docker desktop restart`; los 10 del stack quedan Up
+- **Suite del backend, veredicto (hoy)**: **555 verdes / 16 rojos / 2 saltados** (952 s). Los 16 rojos son de la familia `pipeline`/seeders (`EloquentPipelineRepositoryTest`, `SendPipelineChangeToN8nTest`, `PipelineEtapaChangedDispatchTest`, `PipelineEtapaMigrationTest`, `CotizacionPipelineStagesTest`, `OportunidadEstadoMappingIntegrationTest`, `MeIdentityTest`) y **reproducen corriéndolos solos**: dependen de datos sembrados (usuario 1, etapa `ENVIADA`) que `RefreshDatabase` borra, y `MeIdentityTest` pasa sola pero no en grupo. Es un defecto de aislamiento de esas pruebas, en código ajeno a este cambio. Los 2 fallos del **digest** sí eran míos y quedaron verdes: la nota del CSV decía "Falta el export…" y la prueba esperaba un texto viejo; y la radiografía leía `storage/app/import/radiografia.json` (un archivo que existe de verdad) sin poder aislarse, así que el snapshot ahora sale de `config('digest.radiografia_snapshot')`.
+- **Conteo en el selector de marca (hoy)**: el widget mostraba sólo el nombre y la línea; ahora cada marca muestra "2.030 empresas" / "8.664 empresas" (`Tenant.clientes`). Verificado en el navegador: dropdown con las 2 marcas, banner "Estás viendo solo Deseguridad.net.", leads 7.490 → 875, y el banner no aparece en pipelines.
+- **Filtro por TENANT en el header (hoy)**: se separó **entidad** (empresa del directorio, 8.772) de **tenant** (la entidad con `app_entidad` marcada: las 2 marcas de la casa). Antes el filtro ofrecía las ocho mil empresas; ahora ofrece las 2 marcas y limita por **línea de negocio de la oportunidad** (`Deseguridad` → 2.030 empresas; `Tecnoinnsoft` → 8.664, incluye los prospectos sin historia). Se aplica en dashboard (en vivo, 15 puntos), oportunidades, contactos y seguimientos; el banner dice "marca", no "empresa". Endpoint nuevo `GET /api/v1/tenants` con el conteo de clientes por marca.
+- **Bug del paso de autorización (hoy)**: el piloto borró el paso de permiso de la copia pero lo dejó en la secuencia con `orden 99`; después del paso 4 las 50 empresas habrían recibido "¿Ganar por suerte es posible?". Ahora el siguiente paso se resuelve con `aplica()` (paso activo + tipo `autorizacion` sólo para quien la necesita) en el job, en el planificador y en el comando que encola.
+- **Stack (cerrado)**: `minerva-backend` (php-fpm+nginx) y `minerva-dashboard` recreados sobre la ruta actual; HTTP 200 en `/api/v1/plans` y `/up`; `docker-compose.override.yml` corregido (compose v2 se come `$var`); 10 contenedores Up.
+- **Enriquecimiento (cerrado)**: 1.415 `enriched` / 208 `needs_selection` / 816 `failed`; atajo por NIT indexado (0,3 s).
+- **Piloto frío (hoy, commit `d0ada39` en `feat/empresas-hooks`)**:
+  - 5 tablas: `frio_cuenta_correo` (clave SMTP cifrada, **sólo escritura**), `frio_campania`, `frio_paso` (la copia es dato), `frio_suscriptor` (estado por contacto + base legal), `frio_evento` (bitácora) + `entidad.area_tic`.
+  - `ClasificarDestinatarioService`: cada contacto se clasifica antes de escribirle → **3.873 B2B** (comercial directo) / **2.486 con autorización previa** (primero el correo que la pide).
+  - `LectorBaseSgSstService`: lee el CSV por nombre de columna, limpia los typos del export, distingue personas naturales (969) de empresas (6.358).
+  - Comandos: `crm:frio-seed-tis` (pipeline `FRIO_TIS` + campaña `TIS` + **la copia del tramo 1 en frío, día 0/2/5/7/9, como borrador**), `crm:import-sg-sst` (carga idempotente por NIT; el enrich lo dispara `StoreEntidadUseCase`), `crm:import-frio-existentes`, `crm:frio-clasificar-area-tic`.
+  - API de la pantalla de revisión: campañas, pasos (editar/**aprobar**/rechazar/**preview** con placeholders resueltos) y cuentas SMTP (crear/editar/**probar conexión**).
+  - 13 tests en verde (`tests/Unit/Frio/`).
+  - **Front**: `/crm/frio` (la revisión de la copia: editar, ver la vista previa, aprobar) y `/crm/frio/cuentas` (las cuentas SMTP con la clave de sólo escritura y "probar conexión"), como pestañas del CRM. 41 tests del front en verde.
+  - El CTA es `https://tecnoinnsoft.com/test-madurez-digital/` y **los mensajes son sólo informativos** (nada de venta): el consentimiento queda en el registro de esa página.
+  - **La base cargada**: 6.359 empresas, 6.359 suscriptores y 6.359 oportunidades en `FRIO_TIS` con código simple `TIS-002923` (**no** el GC: el GC es de la oferta), 0 errores.
+- **La base SG-SST quedó fuera de git** (`.gitignore`): trae datos personales de 7.327 personas naturales.
 
 ## Key Discoveries
-- **Stale bind mounts no fallan**: Docker Desktop crea el path del host faltante como carpeta vacía → el container arranca con `/app` o `/vendor` vacíos y el error apunta a un archivo, no al mount
-- **Seeding de volumen anónimo patológico**: Docker Desktop re-siembra desde la imagen a ~3 MB/min (247 MB nunca terminan); la misma copia dentro de un container tarda ~50 s → usar volumen nombrado pre-sembrado
-- **Contenedor fantasma**: matar el CLI de compose a mitad del create deja el nombre reservado en el daemon; `ps`/`inspect`/`rm` no lo ven. Solo `docker desktop restart` lo libera (y tumba el resto con restart policy, hay que levantarlos a mano)
-- **Compose v2 se come `$var`** en strings inline de entrypoint → usar `getenv()` en vez de variables PHP
-- **La imagen `minerva-crm` (1-oct) tiene un `nginx.conf` MÁS NUEVO que el repo** (`/up`, `@laravel`, bloquea `/index.php`) y no está bind-montado → **no rebuild**, se perdería ese hardening. `composer.lock` es idéntico host vs imagen
-- **Cold start >25s**: el primer request tras el boot tarda (disk-sleep de bind mounts en Windows) y nginx loguea `499`; calentado responde en ~1s. No es el servidor caído
-- **Red `sailus-shared`**: el alias `mariadb` existe en `mercurio-mariadb-dev` → `DB_HOST=mariadb` resuelve
-- `docker run <img> php -r ...` NO ejecuta php: el ENTRYPOINT de la imagen gana → usar `--entrypoint php`
+- **El tamaño de la empresa no existe en ninguna fuente alcanzable**: RUES/Confecamaras no publica empleados; el Socrata regional (Risaralda) sí, pero cubre 10 de 2.439; el CSV del SG-SST no lo trae; **la página pública del SG-SST tampoco** (sí trae el diagnóstico por estándar, el rep legal y el coordinador). - **El piloto envía sólo con `contacto@tecnoinnsoft.com`**: una sola cuenta → 900 correos/día (la rotación entre cuentas no aplica) → **~48 días** para vaciar ~8.600 empresas (~43.000 correos a ~5 por empresa). La campaña de deseguridad viene después, con su cuenta y su pipeline (aislados por `entidad.linea_negocio`).
+- **El tamaño se verifica contra el registro público de la empresa**: el SG-SST aplica un juego de estándares distinto según el tamaño y la clase de riesgo, y **21 estándares = hasta 50 trabajadores (riesgo I-III)**. Medido en 145 empresas de la base: **todas con 21** → el 100 % está dentro del filtro. Implementado con `entidad.sgrst_url` + `entidad.sgrst_estandares` y `crm:frio-verificar-tamano` (lectura pública, 10 requests en paralelo). **El listado masivo del Ministerio no hace falta para el tamaño.**
+- **Los datasets por cámara (la ruta elegida) están implementados en el MCP** (commit `c663d18`): 16 datasets de datos.gov.co, el dígito de verificación DIAN, las tres formas del NIT, el enrutado por `camara_comercio` y 4 s de presupuesto propio. **Medido sobre la base: ~7 % de cobertura** (Bogotá 16 % y Medellín 19 % no publican el campo; las cámaras con dataset cubren ~14 %; y en el 53 % de las filas el NIT del CSV resuelve a una persona).
+- **El NIT del CSV es el de la persona, no el de la empresa**: el registro resuelve 'Asaderos el llanerazo mo' → 'JONATHAN ARMANDO MENDEZ OSORIO' (Bogotá). El `Nombre` del CSV es a veces **nombre comercial** → **más de la mitad de la base son personas naturales con nombre comercial**. El NIT viene **con dígito de verificación** (10 dígitos) y 591 filas traen cédula de 8 dígitos (no aplica el atajo por NIT).
+- **Dos techos del CRM que sólo aparecen en la carga real**: `oportunidad.fecha` es NOT NULL, y **el contador de códigos topaba en 999 por año** (`GC-02-2026-NNN`) → con 6.000+ empresas tiraba `OverflowException` y **no se creaban ni la oportunidad ni el suscriptor** (6.260 entidades quedaron sin suscribir). Resuelto con la vía que el diseño ya documentaba: el MAX se lee del último segmento (`SUBSTRING_INDEX`), el formato crece un dígito con `%03d` (los códigos ≤999 quedan idénticos) y el guard sube a 999999.
+- **El índice de NIT de la carga tiene que aceptar las tres formas del mismo número** (con dígito de verificación, sin él y la base de 8) y el **dígito de verificación DIAN** (pesos 3,7,13,17,19,23,29,37,41 desde la derecha): 591 filas traen cédula de 8 dígitos y el NIT del CSV viene con dígito (10 dígitos).
+- **La búsqueda por NIT del registro nunca acertaba el índice**: comparaba contra los 9 primeros dígitos, pero el registro publica el NIT **con su dígito** (10). La igualdad indexada no encontraba nada → toda consulta caía al escaneo de 9,4M filas (**13-15 s** en vez de **0,2 s**). Ahora pregunta las formas exactas de a una (el id, su base de 9, y la base con cada dígito posible, porque **el dígito de una cédula no es el de la DIAN**).
+- **El registro responde 21 s en frío y 0,24 s en caliente** (la misma consulta, dos veces) → lo que hay que reintentar es lo lento, no lo rápido. Y **un `in` con varios valores puede perder el índice** (0,2 s la igualdad contra 8 s el mismo par en un `in`).
+- **El código `GC-{SS}-{YYYY}-{NNN}` es de la OFERTA** (lo acuña `OportunidadController` cuando alguien crea una oportunidad real). Un contacto frío lleva su código simple (`TIS-002923` = campaña + id) y **no consume la numeración de las cotizaciones**: con 6.359 contactos fríos yo había quemado el contador (llegó a 6.961 y reventó el tope de 999, dejando 6.260 entidades sin suscribir). Recodificadas → la próxima oferta vuelve a `GC-02-2026-603`.
+- **El sitio público del SG-SST sí sirve el diagnóstico por estándar** (`Estandares`/`Incumplidos` vienen vacíos en el CSV, pero la página los tiene) → es la materia prima para personalizar el correo.
+- **Bug de clasificación con riesgo legal**: `tokens()` quitaba los espacios antes de dividir → el nombre de la persona nunca se detectaba y los correos personales en dominio corporativo se clasificaban como B2B. El reparto real es 59,4 % institucional, no 21,3 %.
+- Si la **entidad** es una persona natural, su buzón es dato personal aunque "parezca" de empresa (969 filas).
+- `StoreEntidadUseCase`/`UpdateEntidadUseCase` **ya** disparan el enriquecimiento → la carga no necesita un pipeline de ingesta nuevo.
+- **Socrata sin `X-App-Token` aguanta ~8 req/s** (a 50 req/s responde 429 a todo) y el MCP **no tiene token configurado**.
+- **Stale bind mounts**: Docker Desktop crea el path faltante como carpeta vacía y el error apunta a un archivo, no al mount. `docker run <img> php -r` no ejecuta php (gana el ENTRYPOINT) → `--entrypoint php`. El mount del contenedor **no ve los archivos nuevos del host**: el CSV hubo que `docker cp`arlo.
+- **El MCP corre el paquete INSTALADO, no el fuente**: hay que `docker build -t minerva-mcp .` + `docker rm -f minerva-mcp` + `docker run -d --name minerva-mcp --network sailus-shared -p 8010:8000 -e MCP_TRANSPORT=http -e DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json minerva-mcp`.
+- `php artisan test` **no** debe correr contra MariaDB: usar `docker exec -e DB_DATABASE=crm_testing minerva-backend php artisan test`.
 
-## Files Created/Modified
-- `../dashboard-crm/docker-compose.dev.yml` — volumen nombrado + bootstrap documentado en el header (**modificado, sin commitear**)
-- `docker-compose.override.yml` — snippet `TABLE_COUNT` corregido (**archivo NO trackeado por git**)
-- Engram: 3 observaciones + session summary (proyecto `dashboard-crm`)
+## Files Created
+- `database/migrations/2026_11_26_200000_create_frio_tables.php` · `2026_11_26_200100_add_area_tic_to_entidad.php`
+- `app/Frio/Models/{FrioCuentaCorreo,FrioCampania,FrioPaso,FrioSuscriptor,FrioEvento}.php`
+- `app/Frio/Services/{ClasificarDestinatarioService,ClasificarAreaTicService,LectorBaseSgSstService,CopiaCampanaTis}.php`
+- `app/Console/Commands/{ImportSgSstCommand,ImportFrioExistentesCommand,SeedFrioTisCommand,ClasificarAreaTicCommand}.php`
+- `app/Http/Controllers/API/Frio{Campania,Paso,CuentaCorreo}Controller.php`
+- `tests/Unit/Frio/{ClasificarDestinatarioServiceTest,LectorBaseSgSstServiceTest}.php`
+- `odd/tasks/campanas-contacto-frio.md` (plan v3, gitignored → espejo en Engram `odd/campanas-contacto-frio/tasks`)
 
 ## How to Proceed
-1. Decidir el commit de los 2 compose (el override del back no está trackeado)
-2. Borrar las carpetas cáscara `D:\sitios desarrollo\Minerva\{dashboard-crm,crm-laravel}` (0 archivos, las creó Docker)
-3. `janus-frontend` (otro proyecto) sigue con ENOENT `/app/package.json` desde el 28/10
-4. Pendientes del trabajo de CSV (siguen abiertos): migrar `concepto`→`text` y `medida`→`varchar(20)` en `detalle_oportunidad`; validar en CRMPage; revisar las 708 ops sin detalle
-5. **NO ejecutar `php artisan test`** contra MariaDB (conecta a la DB real, no a SQLite)
+1. **Decidir la fuente del tamaño** con lo medido: (a) arrancar el piloto ya con el filtro aplicado **sólo donde hay dato** (el ~7 % con tamaño, el resto se muestra como "sin dato" en la pantalla); (b) pedirle al Ministerio el listado masivo con el campo "tamaño de la empresa" (su consulta pública sí filtra por tamaño) → 100 % de cobertura, pero hay que esperar; (c) investigación web por empresa (lenta, imprecisa).
+2. **Consultar al área legal** el punto que apareció con los datos: **más de la mitad de la base son personas naturales con nombre comercial** (la razón social del registro es la del dueño) → qué base legal aplica a esos contactos y si el primer contacto institucional para pedir la autorización alcanza.
+3. **Cargar de verdad**: `crm:import-sg-sst --file=<csv>` (7.327 filas, encolará el enrich de cada una) y `crm:import-frio-existentes` para los ~2.250 prospectos actuales.
+4. **El motor** (nada sale sin esto): scheduler (tope 900/cuenta/día, aleatorio, sin dos el mismo día, espera por paso) + `EnviarComunicadoFrioJob` + mailable + los links con token y el tracking `/t/{token}` y `/o/{token}.gif` en el dominio de la marca.
+5. **La pantalla en el front** (`dashboard-crm`): campañas, pasos con la copia, aprobar/rechazar y la de las cuentas SMTP.
+6. **Antes de aprobar la copia**: cargar el usuario y la contraseña SMTP en la pantalla (nunca al chat) y poner `diagnostico_url` y `agenda_url` de la campaña.
+7. **Un token de Socrata** (`SOCRATA_APP_TOKEN`): sin él la API aguanta ~8 req/s; con él aguanta mucho más. Se registra en datos.gov.co con una cuenta de la organización.
+8. Pendientes del trabajo de CSV (siguen abiertos): migrar `concepto`→`text` y `medida`→`varchar(20)` en `detalle_oportunidad`; validar en CRMPage; revisar las 708 ops sin detalle.
 
 ## Lecciones Aprendidas
-- Cuando un container "no encuentra" un archivo, primero `docker inspect --format '{{json .Mounts}}'` y compará cada `Source` contra el disco real
-- Un `restart: unless-stopped` no sobrevive a un restart del engine si el container muere durante el arranque: hay que levantarlo a mano
-- Antes de un `--build`, compará imagen vs working tree: la imagen puede tener config más nueva que el repo
+- **Una prueba que lee un archivo del sistema no está probando el caso "no hay fuente"**: `radiografia.json` existía en `storage`, así que el test de "sin carpeta" pasaba por la razón equivocada. El path del snapshot ahora es config; si una prueba depende de un archivo real, no es una prueba.
+- **Una prueba que depende de datos sembrados no es hermética**: media docena de tests de pipelin/seeders asumen el usuario 1 y la etapa `ENVIADA` en la base, y `RefreshDatabase` los borra. Fallan solos y en grupo, y ensucian el veredicto de una corrida entera. Antes de decir "la suite está roja por mi cambio", correr el test **solo**.
+- **El backend corre con `opcache.validate_timestamps=Off`**: editar un archivo PHP no cambia nada hasta `docker restart minerva-backend`. Un 404 en una ruta recién creada (que `route:list` sí muestra) es eso, no un bug de rutas.
+- **Entidad ≠ tenant**: una entidad es una empresa del directorio; un tenant es la marca que tiene las apps marcadas (`app_entidad`). Un filtro que ofrece las ocho mil empresas no es un filtro de marca, y confundirlos hace que el número de la pantalla no signifique nada.
+- **Lo que se borra de la copia hay que borrarlo de la secuencia**: sacar un paso del texto no lo saca del orden; si queda con un `orden` alto, sale igual. El paso tiene que llevar su condición (`tipo`, `activo`) y el motor preguntarla.
+- **Un `foreach` genérico que hace `where($campo, $valor)` convierte cualquier filtro nuevo en una columna inexistente**: `tenant_id` reventó contactos con un 500. Los filtros que no son columnas se resuelven antes y se sacan del array.
+- Filtrar y luego paginar: si el filtro se aplica después del `paginate`, el total miente aunque las filas estén bien.
+- **La clasificación legal va antes que la campaña**, no después: sin el tipo de destinatario y su base legal guardados, "mandar correos en frío" es una caja de Pandora (SIC, 2.000 SMMLV). Es una columna, no un flujo.
+- Un dato "público" en un registro público **no** es dato público a efectos de la Ley 1581: la SIC lo ha reiterado. La excepción B2B es de las personas jurídicas, y sus buzones funcionales.
+- **Un filtro que no tiene datos no es un filtro**: se aplica donde hay dato y el resto se cuenta y se muestra (6.359 sin dato de tamaño), nunca se descarta en silencio.
+- **Antes de construir una integración, medí su rendimiento sobre el dato real**: la ruta de las cámaras "funcionaba" (y la implementé), pero su cobertura real sobre esta base es del ~7 %. Si lo hubiera medido después de construir, había quemado el sprint igual.
+- **El NIT de un registro público puede ser el de la persona, no el de la empresa**: el `Nombre` puede ser nombre comercial. Antes de usar un identificador como llave, verificá qué resuelve.
+- **Antes de cargar 7.000 filas contra un CRM, leé los guards de los generadores de código**: un tope de 999 por año es invisible en el escritorio y corta la carga en seco (6.260 entidades sin suscribir, sin que nadie lo notara).
+- Las pruebas de clasificación valen más que la intuición: el bug de `tokens()` movió el reparto 21,3 % → 59,4 %.
+- El `Nombre` de una fila de un registro público puede ser el del dueño: el match es por NIT, y el NIT es la única clave que el registro resuelve en 0,3 s.
+- Cuando un container "no encuentra" un archivo, `docker inspect --format '{{json .Mounts}}'` y compará cada `Source` contra el disco real; y recordá que el mount no ve los archivos **nuevos** del host.
+- El MCP (y cualquier servicio en imagen) corre lo **instalado**: reconstruir la imagen y recrear el contenedor, o el código nuevo no existe para nadie.

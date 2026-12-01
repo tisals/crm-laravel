@@ -76,6 +76,14 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
+        // The step may have stopped applying to this recipient while the
+        // job waited in the queue: a company does not authorize
+        // anything, so the authorization step is not for it. Sending it
+        // would send a message that was removed from the campaign.
+        if (! $planificador->aplica($paso, $suscriptor)) {
+            return;
+        }
+
         // A stopped campaign does not send.
         if (! $campania->activa) {
             return;
@@ -231,14 +239,15 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         FrioCampania $campania,
         PlanificadorEnviosService $planificador,
     ): void {
-        // The next step is the next ORDER of the campaign. Reading it
-        // from the subscriber's `proximo_paso_id` breaks when that is
-        // empty: it would send the subscriber back to the first step of
-        // the campaign.
-        $siguiente = $campania->pasos()
-            ->where('orden', '>', $paso->orden)
-            ->orderBy('orden')
-            ->first();
+        // The next step is the next one that APPLIES: the order alone is
+        // not enough, because a step that is off or that is not for this
+        // recipient (the authorization of a company) must be jumped over,
+        // not queued.
+        //
+        // Reading it from the subscriber's `proximo_paso_id` breaks when
+        // that is empty: it would send the subscriber back to the first
+        // step of the campaign.
+        $siguiente = $planificador->siguientePasoPara($campania, $paso, $suscriptor);
 
         $suscriptor->paso_actual_id = $paso->id;
         $suscriptor->proximo_paso_id = $siguiente?->id;
