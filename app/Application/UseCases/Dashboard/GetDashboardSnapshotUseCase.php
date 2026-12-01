@@ -29,6 +29,7 @@ class GetDashboardSnapshotUseCase
 
     public function __construct(
         private GetDashboardUseCase $liveUseCase,
+        private \App\Frio\Services\FiltroTenantService $tenants,
     ) {}
 
     public function execute(
@@ -36,24 +37,35 @@ class GetDashboardSnapshotUseCase
         ?string $fechaInicio = null,
         ?string $fechaFin = null,
         ?Usuario $authUser = null,
-        ?int $entidadId = null
+        ?int $entidadId = null,
+        ?int $tenantId = null
     ): array {
         $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
         $year = $fechaInicio ? (int) date('Y', strtotime($fechaInicio)) : (int) date('Y');
 
         // The snapshot is precomputed per scope (global or per commercial):
-        // it does NOT know about an entity. When the header filters by
-        // entity, the numbers have to be computed live, or the screen
-        // would show the whole company's numbers under a banner that says
-        // "you are seeing only this one".
-        if ($entidadId !== null) {
-            return $this->liveUseCase->execute(
+        // it does NOT know about a tenant or an entity. When the header
+        // filters, the numbers have to be computed live, or the screen
+        // would show the whole portfolio's numbers under a banner that
+        // says "you are seeing only this one".
+        if ($entidadId !== null || $tenantId !== null) {
+            $kpis = $this->liveUseCase->execute(
                 comercialId: $effectiveComercialId,
                 fechaInicio: $fechaInicio,
                 fechaFin: $fechaFin,
                 authUser: $authUser,
                 entidadId: $entidadId,
+                tenantId: $tenantId,
             );
+
+            // A screen of zeros does not say WHY there are zeros. The
+            // administrator deserves to read that instead of guessing
+            // whether the filter is broken.
+            if ($this->estaVacio($kpis)) {
+                $kpis['_sin_actividad'] = true;
+            }
+
+            return $kpis;
         }
 
         $scope = $effectiveComercialId ? "comercial:{$effectiveComercialId}" : 'global';
@@ -95,6 +107,27 @@ class GetDashboardSnapshotUseCase
         }
 
         return $comercialId;
+    }
+
+    /**
+     * Whether the numbers are all zero: the company exists but has
+     * nothing recorded.
+     */
+    private function estaVacio(array $kpis): bool
+    {
+        $prospectos = $kpis['prospectos'] ?? [];
+        $ventas = $kpis['ventas'] ?? [];
+        $chart = $kpis['chart'] ?? [];
+
+        $hayLeads = (int) ($prospectos['nuevos_leads_mes'] ?? 0) > 0;
+        $hayVentas = (float) ($ventas['ventas_nuevas_mes'] ?? 0) > 0
+            || (float) ($ventas['ltv'] ?? 0) > 0;
+        $haySerie = collect($chart['prospectos'] ?? [])->contains(fn ($n) => (int) $n > 0)
+            || collect($chart['montos'] ?? [])->contains(fn ($n) => (float) $n > 0);
+        $hayFunnel = collect($ventas['funnel'] ?? [])->contains(fn ($f) => (int) ($f['total'] ?? 0) > 0);
+        $hayActividad = count($kpis['actividades_recientes'] ?? []) > 0;
+
+        return ! $hayLeads && ! $hayVentas && ! $haySerie && ! $hayFunnel && ! $hayActividad;
     }
 
     /**

@@ -87,6 +87,17 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
             });
         }
 
+        // The filter by TENANT (the brand): it limits the list to the
+        // clients of that tenant, which is not the same as one company.
+        if (! empty($filters['tenant_id'])) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'contacto.entidad_id');
+        }
+
+        // The parent applies every key as a column of the table, and
+        // tenant_id is not one: it is already resolved above.
+        unset($filters['tenant_id']);
+
         return parent::applyFilters($query, $filters);
     }
 

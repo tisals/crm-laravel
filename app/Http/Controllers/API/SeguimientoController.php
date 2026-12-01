@@ -37,7 +37,7 @@ class SeguimientoController extends Controller
     {
         $perPage = min($request->input('per_page', 15), 100);
         $filters = $request->only([
-            'oportunidad_id', 'contacto_id', 'entidad_id',
+            'oportunidad_id', 'contacto_id', 'entidad_id', 'tenant_id',
             'tipo', 'estado',
         ]);
 

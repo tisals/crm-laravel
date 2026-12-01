@@ -1,0 +1,140 @@
+<?php
+
+namespace App\Frio\Services;
+
+use App\Models\Entidad;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The filter by TENANT.
+ *
+ * An ENTITY is a company of the directory (eight thousand). A TENANT is
+ * the entity that has the apps marked (app_entidad): the brands of the
+ * own house, Deseguridad.net and Tecnoinnsoft SAS BIC. The filter of the
+ * header is a filter by TENANT: it answers "how is the operation of
+ * this brand going", not "what happened to this one company".
+ *
+ * WHICH COMPANIES ARE THE CLIENTS OF A TENANT: the line of business
+ * survived only in the OPPORTUNITY (the ERP kept "Linea Negocio" per
+ * opportunity). The migration of the tenant put every entity under
+ * tecnoinnsoft, so the line of the entity says nothing.
+ *
+ * The two tenants and their line:
+ *
+ *   deseguridad.net  -> safe-health: the 2.030 companies that worked
+ *                       with deseguridad.
+ *   tecnoinnsoft.com -> TIS: everything, because TIS absorbed the
+ *                       portfolio (a company can be client of both
+ *                       brands: it is multitenant).
+ */
+class FiltroTenantService
+{
+    /**
+     * The line of business of each tenant, by its domain.
+     */
+    private const LINEA_POR_DOMINIO = [
+        'deseguridad.net' => 'Deseguridad',
+        'tecnoinnsoft.com' => 'Tecnoinnsoft',
+    ];
+
+    /**
+     * Every line of business that exists. An entity with no opportunity
+     * with any of these has no history with a brand.
+     */
+    private const LINEAS = ['Tecnoinnsoft', 'Deseguridad'];
+
+    /**
+     * The line of a tenant, or null when it is not one of ours.
+     */
+    public function lineaDe(int $tenantId): ?string
+    {
+        $dominio = strtolower((string) (Entidad::find($tenantId)?->dominio ?? ''));
+
+        return self::LINEA_POR_DOMINIO[$dominio] ?? null;
+    }
+
+    /**
+     * The tenants of the house: the entities with an app marked.
+     *
+     * @return \Illuminate\Support\Collection<int, Entidad>
+     */
+    public function tenants()
+    {
+        $ids = DB::table('app_entidad')
+            ->where('estado', 'Activo')
+            ->distinct()
+            ->pluck('entidad_id')
+            ->all();
+
+        return Entidad::whereIn('id', $ids)
+            ->whereNull('deleted_at')
+            ->orderBy('nombre')
+            ->get();
+    }
+
+    /**
+     * How many companies this tenant sees.
+     *
+     * The number is the answer to "is this filter showing what I think
+     * it is showing": two thousand for the security brand, the whole
+     * portfolio for the house brand.
+     */
+    public function clientesDe(int $tenantId): int
+    {
+        $query = Entidad::query()->whereNull('deleted_at');
+
+        $this->aplicarEntidades($query, $tenantId, 'entidad.id');
+
+        return $query->count();
+    }
+
+    /**
+     * Limits a query to the clients of a tenant.
+     *
+     * The column is the one that holds the entity (oportunidad.entidad_id,
+     * contacto.entidad_id, entidad.id).
+     */
+    public function aplicarEntidades($query, int $tenantId, string $columna = 'oportunidad.entidad_id'): void
+    {
+        $linea = $this->lineaDe($tenantId);
+
+        if ($linea === null) {
+            return;
+        }
+
+        if ($linea === 'Tecnoinnsoft') {
+            // TIS is the house brand and it absorbed the portfolio: its
+            // clients are the ones that worked with TIS, plus the ones
+            // that have no history at all, because a company captured
+            // today has no opportunity yet and it is a prospect of the
+            // house. Leaving those out would make a brand new lead
+            // disappear from the screen.
+            //
+            // The ones that only ever worked with deseguridad stay out:
+            // they are not clients of TIS.
+            $query->where(function ($q) use ($columna, $linea) {
+                $q->whereExists(function ($sub) use ($columna, $linea) {
+                    $sub->select(DB::raw(1))
+                        ->from('oportunidad as o_linea')
+                        ->whereColumn('o_linea.entidad_id', $columna)
+                        ->where('o_linea.linea_negocio', $linea);
+                })->orWhereNotExists(function ($sub) use ($columna) {
+                    $sub->select(DB::raw(1))
+                        ->from('oportunidad as o_sin_linea')
+                        ->whereColumn('o_sin_linea.entidad_id', $columna)
+                        ->whereIn('o_sin_linea.linea_negocio', self::LINEAS);
+                });
+            });
+
+            return;
+        }
+
+        // The other line: the companies that worked with it.
+        $query->whereExists(function ($q) use ($columna, $linea) {
+            $q->select(DB::raw(1))
+                ->from('oportunidad as o_linea')
+                ->whereColumn('o_linea.entidad_id', $columna)
+                ->where('o_linea.linea_negocio', $linea);
+        });
+    }
+}

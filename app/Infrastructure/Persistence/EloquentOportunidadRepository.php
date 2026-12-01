@@ -139,6 +139,13 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             });
         }
 
+        // The filter by TENANT (the brand): it limits the list to the
+        // clients of that tenant, which is not the same as one company.
+        if (! empty($filters['tenant_id'])) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'oportunidad.entidad_id');
+        }
+
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {
                 continue;
@@ -147,7 +154,7 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             // is_latest is handled separately at the top of paginate() via the
             // $onlyLatest flag. Skip it here so the default case doesn't add
             // a contradictory WHERE is_latest = false when the caller wants all versions.
-            if ($field === 'is_latest') {
+            if ($field === 'is_latest' || $field === 'tenant_id') {
                 continue;
             }
 

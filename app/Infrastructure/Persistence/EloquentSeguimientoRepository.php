@@ -56,6 +56,13 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
             });
         }
 
+        // The filter by TENANT (the brand): it limits the list to the
+        // clients of that tenant, which is not the same as one company.
+        if (! empty($filters['tenant_id'])) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'seguimiento.entidad_id');
+        }
+
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {
                 continue;
@@ -66,6 +73,7 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
                 'oportunidad_id' => $query->where('oportunidad_id', $value),
                 'contacto_id' => $query->where('contacto_id', $value),
                 'entidad_id' => $query->where('entidad_id', $value),
+                'tenant_id' => null,  // already applied above
                 'tipo' => $query->where('tipo', $value),
                 'estado' => $query->where('estado', $value),
                 default => null,  // ignore unknown filter keys

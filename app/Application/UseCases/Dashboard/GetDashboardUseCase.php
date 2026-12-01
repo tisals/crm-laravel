@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Dashboard;
 
+use App\Frio\Services\FiltroTenantService;
 use App\Models\Contacto;
 use App\Models\DetalleOportunidad;
 use App\Models\Entidad;
@@ -12,6 +13,10 @@ use Illuminate\Support\Facades\DB;
 
 class GetDashboardUseCase
 {
+    public function __construct(
+        private readonly FiltroTenantService $tenants,
+    ) {}
+
     /**
      * Execute the dashboard metrics query.
      *
@@ -25,7 +30,8 @@ class GetDashboardUseCase
         ?string $fechaInicio = null,
         ?string $fechaFin = null,
         ?Usuario $authUser = null,
-        ?int $entidadId = null
+        ?int $entidadId = null,
+        ?int $tenantId = null
     ): array {
         // Default date range: January 1 to today
         $now = now();
@@ -36,11 +42,11 @@ class GetDashboardUseCase
         $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
 
         return [
-            'prospectos' => $this->getProspectosData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId),
-            'ventas' => $this->getVentasData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId),
-            'chart' => $this->getChartData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId),
-            'comerciales_ventas' => $this->getComercialesVentas($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId),
-            'actividades_recientes' => $this->getActividadesRecientes($effectiveComercialId, $entidadId),
+            'prospectos' => $this->getProspectosData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId, $tenantId),
+            'ventas' => $this->getVentasData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId, $tenantId),
+            'chart' => $this->getChartData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId, $tenantId),
+            'comerciales_ventas' => $this->getComercialesVentas($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId, $tenantId),
+            'actividades_recientes' => $this->getActividadesRecientes($effectiveComercialId, $entidadId, $tenantId),
         ];
     }
 
@@ -67,7 +73,7 @@ class GetDashboardUseCase
     //  Section: prospectos
     // -----------------------------------------------------------------------
 
-    private function getProspectosData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null): array
+    private function getProspectosData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null): array
     {
         $year = $this->resolveYear($fechaInicio);
 
@@ -94,6 +100,7 @@ class GetDashboardUseCase
         }
 
         $this->applyEntidadFilter($leadsQuery, $entidadId, 'contacto.entidad_id');
+        $this->applyFiltroTenant($leadsQuery, $tenantId, 'contacto.entidad_id');
 
         $nuevosLeadsMes = (int) $leadsQuery->count();
 
@@ -103,6 +110,7 @@ class GetDashboardUseCase
         $this->applyDateFilter($oppQuery, $fechaInicio, $fechaFin, 'oportunidad.fecha');
         $this->applyCommercialFilter($oppQuery, $comercialId);
         $this->applyEntidadFilter($oppQuery, $entidadId);
+        $this->applyFiltroTenant($oppQuery, $tenantId);
         $totalOpp = (int) (clone $oppQuery)->count();
         $ganadas = (int) (clone $oppQuery)->whereHas('pipelineEtapa', fn ($q) => $q->where('codigo', 'ACEPTADA'))->count();
         $tasaConversion = $totalOpp > 0 ? round(($ganadas / $totalOpp) * 100, 1) : 0.0;
@@ -117,6 +125,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($q, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($q, $comercialId);
             $this->applyEntidadFilter($q, $entidadId);
+            $this->applyFiltroTenant($q, $tenantId);
             $oportunidadesPorMes[$this->mesNombre($m)] = (int) $q->count();
         }
 
@@ -131,6 +140,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($q, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($q, $comercialId);
             $this->applyEntidadFilter($q, $entidadId);
+            $this->applyFiltroTenant($q, $tenantId);
             $oportunidadesMontoPorMes[$this->mesNombre($m)] = (float) ($q->sum('detalle_oportunidad.vr_total') ?: 0);
         }
 
@@ -146,6 +156,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($q, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($q, $comercialId);
             $this->applyEntidadFilter($q, $entidadId);
+            $this->applyFiltroTenant($q, $tenantId);
             $ventasMontoPorMes[$this->mesNombre($m)] = (float) ($q->sum('detalle_oportunidad.vr_total') ?: 0);
         }
 
@@ -164,6 +175,7 @@ class GetDashboardUseCase
                 });
             }
             $this->applyEntidadFilter($q, $entidadId, 'entidad.id');
+            $this->applyFiltroTenant($q, $tenantId, 'entidad.id');
             $entidadesPorMes[$this->mesNombre($m)] = (int) $q->count();
         }
 
@@ -178,6 +190,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($q, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($q, $comercialId);
             $this->applyEntidadFilter($q, $entidadId);
+            $this->applyFiltroTenant($q, $tenantId);
             $entidadesConvertidasMes[$this->mesNombre($m)] = (int) (clone $q)
                 ->distinct()
                 ->count('entidad_id');
@@ -189,6 +202,7 @@ class GetDashboardUseCase
         $this->applyDateFilter($oppEstadoQuery, $fechaInicio, $fechaFin, 'oportunidad.fecha');
         $this->applyCommercialFilter($oppEstadoQuery, $comercialId);
         $this->applyEntidadFilter($oppEstadoQuery, $entidadId);
+        $this->applyFiltroTenant($oppEstadoQuery, $tenantId);
         $oportunidadesPorEstado = (clone $oppEstadoQuery)
             ->join('pipeline_etapas', 'oportunidad.pipeline_etapa_id', '=', 'pipeline_etapas.id')
             ->select('pipeline_etapas.nombre as estado', DB::raw('COUNT(*) as total'))
@@ -213,7 +227,7 @@ class GetDashboardUseCase
     //  Section: ventas
     // -----------------------------------------------------------------------
 
-    private function getVentasData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null): array
+    private function getVentasData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null): array
     {
         $year = $this->resolveYear($fechaInicio);
 
@@ -259,6 +273,7 @@ class GetDashboardUseCase
         $this->applyActiveVersionFilter($funnelQuery);
         $this->applyCommercialFilter($funnelQuery, $comercialId);
         $this->applyEntidadFilter($funnelQuery, $entidadId);
+        $this->applyFiltroTenant($funnelQuery, $tenantId);
         $this->applyDateFilter($funnelQuery, $fechaInicio, $fechaFin, 'oportunidad.fecha');
         $funnel = (clone $funnelQuery)
             ->select(
@@ -283,7 +298,7 @@ class GetDashboardUseCase
      * Reusable base query for ventas (won details + commercial + date filter).
      * Does NOT include month/year restriction — callers add that if needed.
      */
-    private function baseVentasQuery(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null)
+    private function baseVentasQuery(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null)
     {
         $query = DetalleOportunidad::query()
             ->join('oportunidad', 'detalle_oportunidad.oportunidad_id', '=', 'oportunidad.id')
@@ -293,12 +308,13 @@ class GetDashboardUseCase
         $this->applyActiveVersionFilter($query);
         $this->applyCommercialFilter($query, $comercialId);
         $this->applyEntidadFilter($query, $entidadId);
+        $this->applyFiltroTenant($query, $tenantId);
         $this->applyDateFilter($query, $fechaInicio, $fechaFin, 'oportunidad.fecha');
 
         return $query;
     }
 
-    private function getComercialesVentas(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null): array
+    private function getComercialesVentas(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null): array
     {
         $query = DB::table('usuarios')
             ->select(
@@ -344,7 +360,7 @@ class GetDashboardUseCase
     //  Section: chart (12-month data for the graph)
     // -----------------------------------------------------------------------
 
-    private function getChartData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null): array
+    private function getChartData(?int $comercialId, ?string $fechaInicio, ?string $fechaFin, ?int $entidadId = null, ?int $tenantId = null): array
     {
         $year = $this->resolveYear($fechaInicio);
         $meses = $this->getMonthLabels();
@@ -361,6 +377,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($eq, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($eq, $comercialId);
             $this->applyEntidadFilter($eq, $entidadId);
+            $this->applyFiltroTenant($eq, $tenantId);
             $prospectos[] = (int) (clone $eq)->distinct()->count('entidad_id');
 
             // Line: suma vr_total de todas las oportunidades (con detalle) del mes
@@ -372,6 +389,7 @@ class GetDashboardUseCase
             $this->applyDateFilter($mq, $fechaInicio, $fechaFin, 'oportunidad.fecha');
             $this->applyCommercialFilter($mq, $comercialId);
             $this->applyEntidadFilter($mq, $entidadId);
+            $this->applyFiltroTenant($mq, $tenantId);
             $montos[] = (float) ($mq->sum('detalle_oportunidad.vr_total') ?: 0);
         }
 
@@ -390,7 +408,7 @@ class GetDashboardUseCase
     //  Section: actividades recientes
     // -----------------------------------------------------------------------
 
-    private function getActividadesRecientes(?int $comercialId = null, ?int $entidadId = null): array
+    private function getActividadesRecientes(?int $comercialId = null, ?int $entidadId = null, ?int $tenantId = null): array
     {
         $query = Seguimiento::with(['oportunidad', 'autor']);
 
@@ -404,6 +422,10 @@ class GetDashboardUseCase
 
         if ($entidadId !== null) {
             $query->where('entidad_id', $entidadId);
+        }
+
+        if ($tenantId !== null) {
+            $this->applyFiltroTenant($query, $tenantId, 'seguimiento.entidad_id');
         }
 
         return $query->orderBy('created_at', 'desc')
@@ -452,6 +474,21 @@ class GetDashboardUseCase
         $query->where($columna, $entidadId);
     }
 
+    /**
+     * Apply the TENANT filter to a query.
+     *
+     * A tenant is a brand (the entity that has the apps marked), and its
+     * filter limits the screen to the CLIENTS of that brand. It is not
+     * the same as the entity filter: one company is not a brand.
+     */
+    private function applyFiltroTenant($query, ?int $tenantId, string $columna = 'oportunidad.entidad_id'): void
+    {
+        if ($tenantId === null) {
+            return;
+        }
+
+        $this->tenants->aplicarEntidades($query, $tenantId, $columna);
+    }
     /**
      * Apply the commercial filter (entidad_usuario) to a query.
      * Adds: WHERE entidad_id IN (SELECT entidad_id FROM entidad_usuario WHERE usuario_id = ?)
