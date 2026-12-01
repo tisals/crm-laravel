@@ -8,22 +8,28 @@ use Illuminate\Support\Facades\Auth;
 /**
  * The scope of the user who is logged in.
  *
- * A commercial works a BRAND: the tenant has its own commercial, the one
- * that has the row of `entidad_usuario` pointing at the entity of the
- * tenant, with a role assigned. His screen is the screen of the brand:
- * the clients of the brand and the opportunities of its line.
+ * The system is MULTITENANT: every user works one tenant (the brand).
+ * The tenant has its users: the ones that have the row of
+ * `entidad_usuario` pointing at the entity of the tenant, with a role
+ * assigned. It applies to EVERY role: the commercial of the house, the
+ * one of operations, the one of finances.
  *
- * A user with no brand works his PORTFOLIO: the companies assigned to
- * him (entidad_usuario).
+ * The scope of that user is the brand: its clients and the opportunities
+ * of its line.
  *
- * Both are PERMISSIONS, not convenience filters: they cannot depend on
- * whether the request happened to carry another filter. They used to live
- * inside applyFilters(), which the repositories only called when there
- * was some filter: opening a screen without filtering showed the WHOLE
- * directory to a commercial with two companies.
+ * A user without a brand (no link, or a link to more than one: the
+ * ambiguity is reported in the log and is not guessed) works his
+ * PORTFOLIO: the companies assigned to him.
  *
- * The super administrator is not limited: the filter by brand (the
- * tenant) is what narrows his screen.
+ * A brand in the REQUEST (the filter of the header) is an explicit
+ * choice and it wins: that is how the super administrator looks at one
+ * brand at a time.
+ *
+ * All of them are PERMISSIONS, not convenience filters: they cannot
+ * depend on whether the request happened to carry another filter. They
+ * used to live inside applyFilters(), which the repositories only called
+ * when there was some filter: opening a screen without filtering showed
+ * the WHOLE directory to a commercial with two companies.
  */
 trait ScopeCarteraComercial
 {
@@ -41,16 +47,38 @@ trait ScopeCarteraComercial
     }
 
     /**
+     * Whether the request chose a brand (the filter of the header).
+     *
+     * It reads the SAME array of filters that the tenant filter reads:
+     * if the two disagree, the scope and the filter would contradict
+     * each other (the scope would stand aside and no filter would run).
+     */
+    protected function marcaElegidaEnLaPeticion(array $filters = []): bool
+    {
+        if (! empty($filters['tenant_id'])) {
+            return true;
+        }
+
+        return request()->filled('tenant_id');
+    }
+
+    /**
      * Limits the query to the companies the user can see.
      *
      * The column is the one that holds the company (entidad.id,
      * oportunidad.entidad_id, contacto.entidad_id, seguimiento.entidad_id).
      */
-    protected function scopeCarteraDelComercial($query, string $columna = 'entidad_id'): void
+    protected function scopeCarteraDelComercial($query, string $columna = 'entidad_id', array $filters = []): void
     {
-        $user = Auth::user();
+        if ($this->marcaElegidaEnLaPeticion($filters)) {
+            // The brand of the request is the scope: it is applied by the
+            // filter of the tenant.
+            return;
+        }
 
-        if (! $user || $user->rol?->nombre !== 'Comercial') {
+        $usuario = Auth::user();
+
+        if (! $usuario) {
             return;
         }
 
@@ -63,11 +91,15 @@ trait ScopeCarteraComercial
             return;
         }
 
+        if ($usuario->rol?->nombre !== 'Comercial') {
+            return;
+        }
+
         // No brand: the companies assigned to him.
-        $query->whereIn($columna, function ($q) use ($user) {
+        $query->whereIn($columna, function ($q) use ($usuario) {
             $q->select('entidad_id')
                 ->from('entidad_usuario')
-                ->where('usuario_id', $user->id);
+                ->where('usuario_id', $usuario->id);
         });
     }
 
@@ -77,11 +109,15 @@ trait ScopeCarteraComercial
      * The line of the brand, when he works one: an opportunity belongs to
      * the brand of its line. Otherwise, the portfolio of the commercial.
      */
-    protected function scopeOportunidadesDelComercial($query, string $columnaEntidad = 'entidad_id'): void
+    protected function scopeOportunidadesDelComercial($query, string $columnaEntidad = 'entidad_id', array $filters = []): void
     {
-        $user = Auth::user();
+        if ($this->marcaElegidaEnLaPeticion($filters)) {
+            return;
+        }
 
-        if (! $user || $user->rol?->nombre !== 'Comercial') {
+        $usuario = Auth::user();
+
+        if (! $usuario) {
             return;
         }
 
@@ -93,10 +129,14 @@ trait ScopeCarteraComercial
             return;
         }
 
-        $query->whereIn($columnaEntidad, function ($q) use ($user) {
+        if ($usuario->rol?->nombre !== 'Comercial') {
+            return;
+        }
+
+        $query->whereIn($columnaEntidad, function ($q) use ($usuario) {
             $q->select('entidad_id')
                 ->from('entidad_usuario')
-                ->where('usuario_id', $user->id);
+                ->where('usuario_id', $usuario->id);
         });
     }
 }

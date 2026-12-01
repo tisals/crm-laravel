@@ -270,6 +270,60 @@ class AlcanceDeMarcaTest extends TestCase
     }
 
     #[Test]
+    public function el_alcance_de_marca_aplica_a_cualquier_rol(): void
+    {
+        $tis = $this->tenant(self::TIS, 'Tecnoinnsoft SAS BIC');
+
+        // El sistema es multitenant: tambien el de operaciones, el
+        // financiero y el administrativo trabajan una marca.
+        $operaciones = $this->usuario('Operaciones', 'operaciones@tecnoinnsoft.dev');
+        $this->asignar($operaciones, $tis);
+
+        $this->cliente('Empresa TIS', 'Tecnoinnsoft');
+        $this->cliente('Empresa Seguridad', 'Deseguridad');
+
+        $token = $operaciones->createToken('test-token')->plainTextToken;
+
+        $nombres = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/v1/entidad')
+                ->json('data.data'),
+            'nombre'
+        );
+
+        $this->assertContains('Empresa TIS', $nombres);
+        $this->assertNotContains('Empresa Seguridad', $nombres, 'El alcance de marca no es solo de los comerciales.');
+    }
+
+    #[Test]
+    public function una_marca_elegida_en_la_peticion_manda_sobre_la_del_usuario(): void
+    {
+        $tis = $this->tenant(self::TIS, 'Tecnoinnsoft SAS BIC');
+        $seguridad = $this->tenant(self::SEGURIDAD, 'Deseguridad.net');
+
+        $comercial = $this->usuario('Comercial', 'comercial@tis.com');
+        $this->asignar($comercial, $tis);
+
+        $this->cliente('Empresa TIS', 'Tecnoinnsoft');
+        $this->cliente('Empresa Seguridad', 'Deseguridad');
+
+        $token = $comercial->createToken('test-token')->plainTextToken;
+
+        // El filtro del header (una eleccion explicita) manda sobre el
+        // vinculo del usuario: asi el super administrador puede mirar
+        // una marca o la otra.
+        $nombres = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/v1/entidad?tenant_id='.$seguridad->id)
+                ->json('data.data'),
+            'nombre'
+        );
+
+        $this->assertContains('Empresa Seguridad', $nombres);
+        $this->assertNotContains('Empresa TIS', $nombres);
+    }
+
+    #[Test]
     public function el_dashboard_del_comercial_es_el_de_su_marca(): void
     {
         $tis = $this->tenant(self::TIS, 'Tecnoinnsoft SAS BIC');

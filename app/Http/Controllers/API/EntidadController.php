@@ -80,7 +80,7 @@ class EntidadController extends Controller
         // `enrichment_status` lets the directory reach the entities that
         // need a human: the homonymy pending a choice and the ones the
         // registry does not have. Without it there is no way to list them.
-        $filters = $request->only(['estado', 'tipo_persona', 'enrichment_status']);
+        $filters = $request->only(['estado', 'tipo_persona', 'enrichment_status', 'tenant_id']);
         $sortBy = $request->input('sort_by', 'created_at');
         $sortOrder = $request->input('sort_order', 'desc');
 

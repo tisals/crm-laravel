@@ -85,7 +85,7 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
 
         // The portfolio of a commercial is a PERMISSION, not a filter: it
         // does not depend on the request carrying some other filter.
-        $this->scopeCarteraDelComercial($query, 'seguimiento.entidad_id');
+        $this->scopeCarteraDelComercial($query, 'seguimiento.entidad_id', $filters);
 
         $query = $this->applyFilters($query, $filters);
 

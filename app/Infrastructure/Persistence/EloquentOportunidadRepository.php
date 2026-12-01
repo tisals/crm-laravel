@@ -43,7 +43,7 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
         // The scope of the commercial is a PERMISSION, not a filter: it
         // does not depend on the request carrying some other filter. For
         // an opportunity it is the LINE of his brand, not the company.
-        $this->scopeOportunidadesDelComercial($query, 'oportunidad.entidad_id');
+        $this->scopeOportunidadesDelComercial($query, 'oportunidad.entidad_id', $filters);
 
         $query = $this->applyFilters($query, $filters);
 

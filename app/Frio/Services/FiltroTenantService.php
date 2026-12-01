@@ -47,12 +47,6 @@ class FiltroTenantService
      */
     private const LINEAS = ['Tecnoinnsoft', 'Deseguridad'];
 
-    /**
-     * The role that works a brand. The super administrator is not one of
-     * them: his screen is narrowed by the filter of the header, and he
-     * can choose the brand.
-     */
-    private const ROL_DE_MARCA = 'Comercial';
 
     /**
      * The line of a tenant, or null when it is not one of ours.
@@ -87,7 +81,10 @@ class FiltroTenantService
      * The tenant a user works for, or null when he does not work for one.
      *
      * The link is the row of `entidad_usuario` that points at the entity
-     * of the tenant, with a role assigned.
+     * of the tenant, with a role assigned. It applies to EVERY role: the
+     * system is multitenant, so every user works one tenant (the
+     * commercial of the house, the one of operations, the one of
+     * finances).
      *
      * A user linked to MORE THAN ONE tenant is ambiguous: the answer is
      * not to guess (the scope of a person is not an inference), so no
@@ -96,10 +93,6 @@ class FiltroTenantService
     public function tenantDeUsuario($usuario): ?int
     {
         if ($usuario === null) {
-            return null;
-        }
-
-        if (($usuario->rol?->nombre ?? null) !== self::ROL_DE_MARCA) {
             return null;
         }
 

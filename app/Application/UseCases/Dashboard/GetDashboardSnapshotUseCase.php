@@ -43,13 +43,14 @@ class GetDashboardSnapshotUseCase
         $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
         $year = $fechaInicio ? (int) date('Y', strtotime($fechaInicio)) : (int) date('Y');
 
-        // A commercial who works a brand sees the dashboard of that
-        // brand, computed live: the snapshot is per scope (global or per
-        // commercial) and it does not know about brands.
+        // A user who works a brand sees the dashboard of that brand,
+        // computed live: the snapshot is per scope (global or per
+        // commercial) and it does not know about brands. A brand in the
+        // request (the header) wins: it is an explicit choice.
         $marcaDelUsuario = $this->tenants->tenantDeUsuario($authUser);
 
         if ($marcaDelUsuario !== null) {
-            $tenantId = $marcaDelUsuario;
+            $tenantId = $tenantId ?? $marcaDelUsuario;
             $effectiveComercialId = null;
         }
 

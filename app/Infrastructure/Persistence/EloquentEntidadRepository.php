@@ -42,7 +42,7 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
         // The column is qualified: inside the subquery an unqualified
         // "id" would bind to the table of the subquery, not to the
         // directory.
-        $this->scopeCarteraDelComercial($query, 'entidad.id');
+        $this->scopeCarteraDelComercial($query, 'entidad.id', $filters);
 
         $query = $this->applyFilters($query, $filters);
 
@@ -101,6 +101,16 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
     protected function applyFilters($query, array $filters): Builder
     {
+        // The filter by TENANT (the brand): the companies that are its
+        // clients. It is the same lens as the one the commercial gets
+        // from his link to the tenant.
+        if (! empty($filters['tenant_id'])) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'entidad.id');
+
+            unset($filters['tenant_id']);
+        }
+
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {
                 continue;
