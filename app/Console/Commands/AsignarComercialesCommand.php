@@ -15,32 +15,30 @@ use Illuminate\Support\Facades\DB;
  * it was arithmetic, not a decision. This command replaces it with the
  * line of business, which is what the companies actually belong to.
  *
+ * IT IS MULTITENANT: a company can be in the portfolio of MORE THAN ONE
+ * commercial, one per brand. The 2.030 companies that worked with
+ * deseguridad are of both brands, and they stay in BOTH portfolios: the
+ * one of tecnoinnsoft and the one of safe-health. The rest are only in
+ * the portfolio of tecnoinnsoft.
+ *
  * WHERE THE LINE COMES FROM: the migration of the tenant put every
  * entity of deseguridad under tecnoinnsoft, and the line of the entity
  * no longer says which one it was. The line of its OPPORTUNITY still
  * does: the CSV of the ERP kept "Linea Negocio" per opportunity, and
  * that is where "Deseguridad" survived.
  *
- * Three criteria are possible, because an entity can have worked with
- * both lines (1.922 of them do):
- *
- *   --criterio=alguna   the company goes to deseguridad if it EVER had
- *                       an opportunity of that line (2.030 companies).
- *   --criterio=ultima   it goes to the line of its LAST opportunity
- *                       (109 companies: the ones that still work with
- *                       deseguridad today).
- *   --criterio=mayor    it goes to the line it worked with MOST
- *                       (327 companies).
+ * The companies of the own house ("Propia") are not a commercial's
+ * portfolio: they are left alone.
  */
 class AsignarComercialesCommand extends Command
 {
     protected $signature = 'crm:asignar-comerciales
         {--tecnoinnsoft=innovacionydesarrollo.tis@gmail.com : The commercial of the Tecnoinnsoft line}
-        {--deseguridad=direccion.tis@gmail.com : The commercial of the Deseguridad line}
+        {--deseguridad=direccion.tis@gmail.com : The commercial of the Deseguridad (safe-health) line}
         {--criterio=alguna : alguna, ultima or mayor}
         {--simular : Report what would change without writing anything}';
 
-    protected $description = 'Asigna las entidades al comercial de su linea de negocio';
+    protected $description = 'Asigna las entidades al comercial de su linea de negocio (multitenant: una entidad puede estar en dos carteras)';
 
     public function handle(): int
     {
@@ -69,28 +67,38 @@ class AsignarComercialesCommand extends Command
 
         $this->info("Asignando por linea de negocio (criterio: {$criterio})...");
 
-        $asignadas = ['Tecnoinnsoft' => 0, 'Deseguridad' => 0, 'sin_linea' => 0];
+        $enTecnologia = 0;
+        $enDeseguridad = 0;
+        $enLasDos = 0;
         $cambios = 0;
 
         foreach ($this->entidades() as $entidad) {
             $linea = $this->lineaDe($entidad, $criterio);
 
-            if ($linea === null) {
-                $asignadas['sin_linea']++;
-                $comercial = $tecnoinnsoft;
+            // Multitenant: the company of tecnoinnsoft is in that
+            // portfolio, and the one that also worked with deseguridad is
+            // in the two.
+            $comerciales = [$tecnoinnsoft->id];
+
+            if ($linea === 'Deseguridad') {
+                $comerciales[] = $deseguridad->id;
+                $enDeseguridad++;
+                $enLasDos++;
             } else {
-                $asignadas[$linea]++;
-                $comercial = $linea === 'Deseguridad' ? $deseguridad : $tecnoinnsoft;
+                $enTecnologia++;
             }
 
             $actual = DB::table('entidad_usuario')
                 ->where('entidad_id', $entidad->id)
                 ->pluck('usuario_id')
+                ->map(fn ($id) => (int) $id)
                 ->all();
 
-            $yaEsta = in_array($comercial->id, $actual, true);
+            sort($actual);
+            $queridas = $comerciales;
+            sort($queridas);
 
-            if ($yaEsta && count($actual) === 1) {
+            if ($actual === $queridas) {
                 continue;
             }
 
@@ -100,22 +108,28 @@ class AsignarComercialesCommand extends Command
                 continue;
             }
 
-            // The company belongs to ONE commercial: the old assignment is
-            // replaced, not added to.
+            // The portfolio of a company is EXACTLY the one of its
+            // brands: the round-robin of the seeder did not mean anything.
             DB::table('entidad_usuario')->where('entidad_id', $entidad->id)->delete();
 
-            DB::table('entidad_usuario')->insert([
-                'entidad_id' => $entidad->id,
-                'usuario_id' => $comercial->id,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            $filas = [];
+
+            foreach ($comerciales as $usuarioId) {
+                $filas[] = [
+                    'entidad_id' => $entidad->id,
+                    'usuario_id' => $usuarioId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ];
+            }
+
+            DB::table('entidad_usuario')->insert($filas);
         }
 
         $this->newLine();
-        $this->info('  Tecnoinnsoft: '.$asignadas['Tecnoinnsoft'].' -> '.$tecnoinnsoft->email);
-        $this->info('  Deseguridad: '.$asignadas['Deseguridad'].' -> '.$deseguridad->email);
-        $this->info('  Sin linea (van a Tecnoinnsoft): '.$asignadas['sin_linea']);
+        $this->info('  Solo Tecnoinnsoft: '.$enTecnologia.' -> '.$tecnoinnsoft->email);
+        $this->info('  En las dos marcas: '.$enLasDos.' -> '.$tecnoinnsoft->email.' y '.$deseguridad->email);
+        $this->info('  Total de la linea Deseguridad: '.$enDeseguridad);
         $this->info('  Asignaciones que cambian: '.$cambios.($simular ? ' (simulacion)' : ''));
 
         return self::SUCCESS;
