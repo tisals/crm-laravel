@@ -102,6 +102,10 @@ class FiltroTenantService
             return;
         }
 
+        // A brand is not its own client: the entity of the tenant is left
+        // out of its own portfolio.
+        $query->where($columna, '!=', $tenantId);
+
         if ($linea === 'Tecnoinnsoft') {
             // TIS is the house brand and it absorbed the portfolio: its
             // clients are the ones that worked with TIS, plus the ones
@@ -136,5 +140,45 @@ class FiltroTenantService
                 ->whereColumn('o_linea.entidad_id', $columna)
                 ->where('o_linea.linea_negocio', $linea);
         });
+    }
+
+    /**
+     * Limits a query of OPPORTUNITIES to the line of the tenant.
+     *
+     * The filter of the company is not enough for an opportunity: a
+     * company that worked with BOTH brands (the portfolio is multitenant)
+     * has opportunities of each one, and listing them all under one brand
+     * mixes the operation of the other brand into the screen. A January
+     * opportunity of deseguridad that shows under tecnoinnsoft is exactly
+     * that mistake.
+     *
+     * So the level of the filter is the level of the thing being counted:
+     * a company is a client of a brand (this method's sibling), and an
+     * opportunity belongs to the brand of its line.
+     *
+     * The column is the one that holds the line (oportunidad.linea_negocio).
+     */
+    public function aplicarOportunidades($query, int $tenantId, string $columna = 'oportunidad.linea_negocio'): void
+    {
+        $linea = $this->lineaDe($tenantId);
+
+        if ($linea === null) {
+            return;
+        }
+
+        if ($linea === 'Tecnoinnsoft') {
+            // TIS is the house brand: an opportunity without a line is
+            // counted as TIS, the same convention the ERP uses when it
+            // assigns a commercial (anything that is not deseguridad is
+            // tecnoinnsoft). Otherwise an opportunity created without the
+            // line would disappear from every brand.
+            $query->where(function ($q) use ($columna, $linea) {
+                $q->where($columna, $linea)->orWhereNull($columna);
+            });
+
+            return;
+        }
+
+        $query->where($columna, $linea);
     }
 }

@@ -2,7 +2,7 @@
 
 namespace App\Application\UseCases\Dashboard;
 
-use App\Models\Usuario;
+use Modules\Shared\Models\Usuario;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 

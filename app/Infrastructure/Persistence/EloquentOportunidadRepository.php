@@ -139,11 +139,13 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             });
         }
 
-        // The filter by TENANT (the brand): it limits the list to the
-        // clients of that tenant, which is not the same as one company.
+        // The filter by TENANT (the brand): an opportunity belongs to the
+        // brand of its LINE. Filtering by the company instead would list
+        // under one brand the opportunities of the other one, because a
+        // company can work with both (the portfolio is multitenant).
         if (! empty($filters['tenant_id'])) {
             app(\App\Frio\Services\FiltroTenantService::class)
-                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'oportunidad.entidad_id');
+                ->aplicarOportunidades($query, (int) $filters['tenant_id']);
         }
 
         foreach ($filters as $field => $value) {
