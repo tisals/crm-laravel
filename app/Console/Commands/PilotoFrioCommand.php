@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioCuentaCorreo;
+use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\CopiaCampanaTis;
@@ -12,6 +13,9 @@ use App\Models\Entidad;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Modules\CRM\Models\Contacto;
+use Modules\CRM\Models\Oportunidad;
+use Modules\CRM\Models\Pipeline;
+use Modules\CRM\Models\PipelineEtapa;
 
 /**
  * The PILOT of the cold campaign: a small audience, its own campaign.
@@ -85,10 +89,15 @@ class PilotoFrioCommand extends Command
         // 3. The audience.
         $suscritos = $this->suscribir($campania, $origen, $limite, $pasos, $simular);
 
+        // 4. The trace: the opportunities of the pilot move to its own
+        // pipeline, on the stage the campaign says.
+        $movidas = $this->moverOportunidades($campania, $origen, $simular);
+
         $this->newLine();
         $this->info("Campaña piloto: {$campania->nombre} ({$campania->codigo})");
         $this->line('  Pasos: '.count($pasos).' ('.($this->option('activar') ? 'aprobados' : 'en borrador hasta que se aprueben').').');
         $this->line("  Suscriptores del piloto: {$suscritos}");
+        $this->line("  Oportunidades en el pipeline del piloto: {$movidas}.");
         $this->line('  En la campaña "'.$origen->codigo.'" esas mismas empresas quedan marcadas:');
         $this->line('  siguen en la audiencia, pero el motor no les escribe mientras el piloto corre.');
 
@@ -130,7 +139,7 @@ class PilotoFrioCommand extends Command
             'nombre' => $origen->nombre.' (piloto)',
             'marca' => $origen->marca,
             'dominio' => $origen->dominio,
-            'pipeline_id' => $origen->pipeline_id,
+            'pipeline_id' => $this->crearPipeline($origen, $simular),
             'cuenta_correo_id' => $cuenta->id,
             'objetivo' => 'Piloto de '.$origen->objetivo,
             'tope_diario' => $origen->tope_diario,
@@ -164,6 +173,111 @@ class PilotoFrioCommand extends Command
         }
 
         return FrioCampania::create($datos + ['codigo' => $codigo]);
+    }
+
+    /**
+     * The pipeline OF THE PILOT.
+     *
+     * The big campaign's pipeline holds the eight thousand opportunities
+     * that have not received anything yet: with all of them in "Listo
+     * para enviar", the board says nothing about the pilot. The pilot
+     * gets its own pipeline, with the same stages, and its fifty
+     * opportunities move to it: the trace of the pilot is readable on
+     * its own.
+     */
+    private function crearPipeline(FrioCampania $origen, bool $simular): ?int
+    {
+        $codigo = ($origen->pipeline?->codigo ?? 'FRIO_TIS').'-PILOTO';
+
+        $pipeline = Pipeline::where('codigo', $codigo)->first();
+
+        if ($pipeline === null) {
+            if ($simular) {
+                return $origen->pipeline_id;
+            }
+
+            $pipeline = Pipeline::create([
+                'nombre' => ($origen->pipeline?->nombre ?? 'Contacto frío').' (piloto)',
+                'codigo' => $codigo,
+                'habilitado' => true,
+            ]);
+
+            $this->line('  Pipeline del piloto creado: '.$pipeline->nombre.' ('.$codigo.').');
+        }
+
+        // The stages: the same ones as the big pipeline.
+        foreach (CopiaCampanaTis::etapas() as $indice => $nombre) {
+            $existente = PipelineEtapa::where('pipeline_id', $pipeline->id)
+                ->where('nombre', $nombre)
+                ->first();
+
+            if ($existente !== null) {
+                continue;
+            }
+
+            if (! $simular) {
+                PipelineEtapa::create([
+                    'pipeline_id' => $pipeline->id,
+                    'nombre' => $nombre,
+                    'orden' => $indice + 1,
+                ]);
+            }
+        }
+
+        return $pipeline->id;
+    }
+
+    /**
+     * Moves the opportunities of the pilot to its own pipeline.
+     *
+     * The stage they land on is the one the campaign says: the ones
+     * that already received an email go to "Enviado".
+     */
+    private function moverOportunidades(FrioCampania $campania, FrioCampania $origen, bool $simular): int
+    {
+        if ($campania->pipeline_id === null || $campania->pipeline_id === $origen->pipeline_id) {
+            return 0;
+        }
+
+        $etapaEnviado = PipelineEtapa::where('pipeline_id', $campania->pipeline_id)
+            ->where('nombre', 'Enviado')
+            ->first();
+
+        $etapaInicial = PipelineEtapa::where('pipeline_id', $campania->pipeline_id)
+            ->orderBy('orden')
+            ->first();
+
+        $enviados = FrioEvento::where('campania_id', $campania->id)
+            ->where('evento', FrioEvento::CORREO_ENVIADO)
+            ->pluck('suscriptor_id')
+            ->all();
+
+        $movidas = 0;
+
+        foreach (FrioSuscriptor::where('campania_id', $campania->id)->get() as $suscriptor) {
+            $oportunidad = Oportunidad::where('entidad_id', $suscriptor->entidad_id)
+                ->where('pipeline_id', $origen->pipeline_id)
+                ->orderByDesc('id')
+                ->first();
+
+            if ($oportunidad === null) {
+                continue;
+            }
+
+            $movidas++;
+
+            if ($simular) {
+                continue;
+            }
+
+            $oportunidad->pipeline_id = $campania->pipeline_id;
+            $oportunidad->pipeline_etapa_id = in_array($suscriptor->id, $enviados, true)
+                ? ($etapaEnviado?->id ?? $etapaInicial?->id)
+                : ($etapaInicial?->id);
+            $oportunidad->save();
+        }
+
+        return $movidas;
     }
 
     /**
