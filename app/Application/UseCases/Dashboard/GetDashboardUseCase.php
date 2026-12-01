@@ -38,8 +38,20 @@ class GetDashboardUseCase
         $fechaInicio = $fechaInicio ?? $now->copy()->startOfYear()->toDateString();
         $fechaFin = $fechaFin ?? $now->toDateString();
 
-        // Ventas role auto-filters to their own entities; super_admin can pass ?comercial_id
-        $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
+        // A commercial who works a BRAND sees the dashboard of that
+        // brand: the same lens as the filter of the header, but without
+        // touching it. The brand scope REPLACES his portfolio (they are
+        // the same scope seen from two ends), so the portfolio filter is
+        // not applied on top of it.
+        $marcaDelUsuario = $this->tenants->tenantDeUsuario($authUser);
+
+        if ($marcaDelUsuario !== null) {
+            $tenantId = $marcaDelUsuario;
+            $effectiveComercialId = null;
+        } else {
+            // Ventas role auto-filters to their own entities; super_admin can pass ?comercial_id
+            $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
+        }
 
         return [
             'prospectos' => $this->getProspectosData($effectiveComercialId, $fechaInicio, $fechaFin, $entidadId, $tenantId),

@@ -43,6 +43,16 @@ class GetDashboardSnapshotUseCase
         $effectiveComercialId = $this->resolveComercialId($comercialId, $authUser);
         $year = $fechaInicio ? (int) date('Y', strtotime($fechaInicio)) : (int) date('Y');
 
+        // A commercial who works a brand sees the dashboard of that
+        // brand, computed live: the snapshot is per scope (global or per
+        // commercial) and it does not know about brands.
+        $marcaDelUsuario = $this->tenants->tenantDeUsuario($authUser);
+
+        if ($marcaDelUsuario !== null) {
+            $tenantId = $marcaDelUsuario;
+            $effectiveComercialId = null;
+        }
+
         // The snapshot is precomputed per scope (global or per commercial):
         // it does NOT know about a tenant or an entity. When the header
         // filters, the numbers have to be computed live, or the screen

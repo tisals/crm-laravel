@@ -40,9 +40,10 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             $query = $this->applySearch($query, $search);
         }
 
-        // The portfolio of a commercial is a PERMISSION, not a filter: it
-        // does not depend on the request carrying some other filter.
-        $this->scopeCarteraDelComercial($query, 'oportunidad.entidad_id');
+        // The scope of the commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter. For
+        // an opportunity it is the LINE of his brand, not the company.
+        $this->scopeOportunidadesDelComercial($query, 'oportunidad.entidad_id');
 
         $query = $this->applyFilters($query, $filters);
 

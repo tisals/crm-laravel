@@ -9,10 +9,9 @@ use Illuminate\Support\Facades\DB;
  * The filter by TENANT.
  *
  * An ENTITY is a company of the directory (eight thousand). A TENANT is
- * the entity that has the apps marked (app_entidad): the brands of the
- * own house, Deseguridad.net and Tecnoinnsoft SAS BIC. The filter of the
- * header is a filter by TENANT: it answers "how is the operation of
- * this brand going", not "what happened to this one company".
+ * the brand: the entity that has the apps marked (app_entidad). The
+ * filter of the header is a filter by TENANT: it answers "how is the
+ * operation of this brand going", not "what happened to this one company".
  *
  * WHICH COMPANIES ARE THE CLIENTS OF A TENANT: the line of business
  * survived only in the OPPORTUNITY (the ERP kept "Linea Negocio" per
@@ -26,6 +25,11 @@ use Illuminate\Support\Facades\DB;
  *   tecnoinnsoft.com -> TIS: everything, because TIS absorbed the
  *                       portfolio (a company can be client of both
  *                       brands: it is multitenant).
+ *
+ * WHO BELONGS TO A TENANT: the users. A tenant has its own commercial,
+ * the one that has the row of `entidad_usuario` pointing at the entity
+ * of the tenant, with a role assigned. That commercial works the brand,
+ * so his screen is the screen of the brand.
  */
 class FiltroTenantService
 {
@@ -42,6 +46,13 @@ class FiltroTenantService
      * with any of these has no history with a brand.
      */
     private const LINEAS = ['Tecnoinnsoft', 'Deseguridad'];
+
+    /**
+     * The role that works a brand. The super administrator is not one of
+     * them: his screen is narrowed by the filter of the header, and he
+     * can choose the brand.
+     */
+    private const ROL_DE_MARCA = 'Comercial';
 
     /**
      * The line of a tenant, or null when it is not one of ours.
@@ -70,6 +81,56 @@ class FiltroTenantService
             ->whereNull('deleted_at')
             ->orderBy('nombre')
             ->get();
+    }
+
+    /**
+     * The tenant a user works for, or null when he does not work for one.
+     *
+     * The link is the row of `entidad_usuario` that points at the entity
+     * of the tenant, with a role assigned.
+     *
+     * A user linked to MORE THAN ONE tenant is ambiguous: the answer is
+     * not to guess (the scope of a person is not an inference), so no
+     * brand scope is applied and the ambiguity is reported in the log.
+     */
+    public function tenantDeUsuario($usuario): ?int
+    {
+        if ($usuario === null) {
+            return null;
+        }
+
+        if (($usuario->rol?->nombre ?? null) !== self::ROL_DE_MARCA) {
+            return null;
+        }
+
+        $idsTenants = $this->tenants()->pluck('id')->all();
+
+        if ($idsTenants === []) {
+            return null;
+        }
+
+        $vinculos = DB::table('entidad_usuario')
+            ->where('usuario_id', $usuario->id)
+            ->whereIn('entidad_id', $idsTenants)
+            ->pluck('entidad_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        if ($vinculos->isEmpty()) {
+            return null;
+        }
+
+        if ($vinculos->count() > 1) {
+            \Illuminate\Support\Facades\Log::warning('frio.tenant.ambiguo', [
+                'usuario_id' => $usuario->id,
+                'tenants' => $vinculos->all(),
+            ]);
+
+            return null;
+        }
+
+        return (int) $vinculos->first();
     }
 
     /**

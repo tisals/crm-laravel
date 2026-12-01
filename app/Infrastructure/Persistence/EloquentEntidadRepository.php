@@ -37,7 +37,12 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
             $query = $this->applySearch($query, $search);
         }
 
-        $this->scopeCarteraDelComercial($query, 'id');
+        // The scope of the commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter.
+        // The column is qualified: inside the subquery an unqualified
+        // "id" would bind to the table of the subquery, not to the
+        // directory.
+        $this->scopeCarteraDelComercial($query, 'entidad.id');
 
         $query = $this->applyFilters($query, $filters);
 
