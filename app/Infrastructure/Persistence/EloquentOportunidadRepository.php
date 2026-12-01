@@ -4,15 +4,17 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Oportunidad as OportunidadEntity;
 use App\Domain\Repositories\OportunidadRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Oportunidad as EloquentOportunidad;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class EloquentOportunidadRepository extends BaseRepository implements OportunidadRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     protected function getModelClass(): string
     {
         return EloquentOportunidad::class;
@@ -38,9 +40,11 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             $query = $this->applySearch($query, $search);
         }
 
-        if (! empty($filters)) {
-            $query = $this->applyFilters($query, $filters);
-        }
+        // The portfolio of a commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter.
+        $this->scopeCarteraDelComercial($query, 'oportunidad.entidad_id');
+
+        $query = $this->applyFilters($query, $filters);
 
         $sortBy = $sortBy ?? 'created_at';
         $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
@@ -129,16 +133,6 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('entidad_id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
-        }
-
         // The filter by TENANT (the brand): an opportunity belongs to the
         // brand of its LINE. Filtering by the company instead would list
         // under one brand the opportunities of the other one, because a

@@ -4,17 +4,47 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Entidad as EntidadEntity;
 use App\Domain\Repositories\EntidadRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Entidad as EloquentEntidad;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
 class EloquentEntidadRepository extends BaseRepository implements EntidadRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     protected function getModelClass(): string
     {
         return EloquentEntidad::class;
+    }
+
+    /**
+     * The directory of entities, with the portfolio of the commercial.
+     *
+     * The base implementation only calls applyFilters() when the request
+     * carries some filter, and the portfolio of a commercial used to live
+     * inside applyFilters(): opening the directory without filtering
+     * showed EVERY company to a commercial with two. The portfolio is a
+     * permission, so it is applied here, always.
+     */
+    public function paginate(int $perPage = 15, ?string $search = null, array $filters = [], ?string $sortBy = null, ?string $sortOrder = 'desc'): LengthAwarePaginator
+    {
+        $query = $this->newQuery();
+
+        if ($search) {
+            $query = $this->applySearch($query, $search);
+        }
+
+        $this->scopeCarteraDelComercial($query, 'id');
+
+        $query = $this->applyFilters($query, $filters);
+
+        $sortBy = $sortBy ?? 'created_at';
+        $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
+
+        return $query->orderBy($sortBy, $sortOrder)->paginate($perPage);
     }
 
     /**
@@ -66,16 +96,6 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
-        }
-
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {
                 continue;

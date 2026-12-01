@@ -4,14 +4,16 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Contacto as ContactoEntity;
 use App\Domain\Repositories\ContactoRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Contacto as EloquentContacto;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\Auth;
 
 class EloquentContactoRepository extends BaseRepository implements ContactoRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     /**
      * Contactos list is read-heavy and is hit on every dashboard page load.
      * Route reads to the replica.
@@ -65,9 +67,11 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
             $query = $this->applySearch($query, $search);
         }
 
-        if (! empty($filters)) {
-            $query = $this->applyFilters($query, $filters);
-        }
+        // The portfolio of a commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter.
+        $this->scopeCarteraDelComercial($query, 'contacto.entidad_id');
+
+        $query = $this->applyFilters($query, $filters);
 
         $sortBy = $sortBy ?? 'contacto.created_at';
         $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
@@ -77,16 +81,6 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('contacto.entidad_id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
-        }
-
         // The filter by TENANT (the brand): it limits the list to the
         // clients of that tenant, which is not the same as one company.
         if (! empty($filters['tenant_id'])) {
