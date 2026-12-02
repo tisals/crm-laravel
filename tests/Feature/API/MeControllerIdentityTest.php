@@ -23,7 +23,7 @@ use Tests\TestCase;
  * Covers:
  *   - Returns bundle with user + apps + permisos + scope_label
  *   - Cache hit second call (no DB re-read)
- *   - Stale snapshot triggers recompute (is_stale=1 â†’ fresh payload)
+ *   - Stale snapshot triggers recompute (is_stale=1 → fresh payload)
  *   - scope_label is always 'v2' (forward-compat contract): the
  *     entities of the bundle ARE the tenants of the user and each one
  *     carries its apps (the slugs), which is what the SSO broker of
@@ -170,7 +170,7 @@ class MeControllerIdentityTest extends TestCase
 
         // The snapshot is recreated by the recompute path ONLY when the
         // cache missed. If the cache returned the payload, the snapshot
-        // is still absent â€” which proves the cache served the call.
+        // is still absent — which proves the cache served the call.
         $this->assertDatabaseMissing('user_identity_snapshot', [
             'user_id' => $user->id,
         ]);
@@ -235,7 +235,7 @@ class MeControllerIdentityTest extends TestCase
         $this->assertContains('contacto.index', $permisos);
         $this->assertContains('brp.admin', $permisos);
 
-        // Deduped â€” assert no duplicate entries
+        // Deduped — assert no duplicate entries
         $this->assertSame(count($permisos), count(array_unique($permisos)));
     }
 
