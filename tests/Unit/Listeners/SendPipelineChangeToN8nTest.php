@@ -52,6 +52,7 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->shouldReceive('find')
             ->andReturn((object) [
                 'codigo' => 'OP-001',
+                'pipeline_id' => 1,
                 'pipeline' => (object) ['nombre' => 'Cotización', 'codigo' => 'COTIZACION'],
                 'pipelineEtapa' => (object) ['nombre' => 'Borrador'],
                 'contacto' => (object) ['nombres' => 'María', 'apellidos' => 'García', 'email_contacto' => 'maria@test.com'],
@@ -251,6 +252,7 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->shouldReceive('find')
             ->andReturn((object) [
                 'codigo' => 'OP-055',
+                'pipeline_id' => 2,
                 'pipeline' => (object) ['nombre' => 'Recuperación', 'codigo' => 'RECUPERACION'],
                 'pipelineEtapa' => (object) ['nombre' => 'Rescate_Inicial'],
                 'contacto' => (object) ['nombres' => 'Ana', 'apellidos' => 'López', 'email_contacto' => 'ana@test.com'],

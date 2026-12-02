@@ -6,6 +6,7 @@ use App\Events\PipelineEtapaChanged;
 use App\Infrastructure\Webhook\CrmWebhookSender;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Modules\CRM\Models\Oportunidad;
+use Modules\CRM\Models\Pipeline;
 
 class SendPipelineChangeToN8n implements ShouldQueue
 {
@@ -19,12 +20,31 @@ class SendPipelineChangeToN8n implements ShouldQueue
             return;
         }
 
-        // Eager load relationships for enriched payload
-        $oportunidad = Oportunidad::with(['contacto', 'entidad.usuarios', 'pipeline', 'pipelineEtapa'])
+        // Eager load relationships for enriched payload. The model is
+        // resolved THROUGH THE CONTAINER (not with a static call): the
+        // static call bypasses the container and the model of the test
+        // (and any other binding) is never used.
+        $oportunidad = app(Oportunidad::class)
+            ->with(['contacto', 'entidad.usuarios', 'pipelineEtapa'])
             ->find($event->oportunidadId);
 
         // Comercial asignado comes from entidad_usuario pivot
         $comercial = $oportunidad?->entidad?->usuarios?->first();
+
+        // The pipeline, read BY ITS KEY when the attribute is not the
+        // model: the `oportunidad` table has a legacy column named
+        // `pipeline` (the name of the pipeline, from the old CSV import)
+        // and that column SHADOWS the relation, so
+        // `$oportunidad->pipeline` returns a STRING and reading
+        // `->nombre` on it kills the job. Every stage change of a
+        // campaign died here.
+        $pipeline = $oportunidad?->pipeline;
+
+        if (! $pipeline instanceof Pipeline) {
+            $pipeline = $oportunidad?->pipeline_id !== null
+                ? Pipeline::find($oportunidad->pipeline_id)
+                : null;
+        }
 
         $payload = [
             'dedup_key' => 'pipeline-change-'.$event->oportunidadId.'-'.$event->timestamp,
@@ -33,8 +53,8 @@ class SendPipelineChangeToN8n implements ShouldQueue
             'previous_etapa_id' => $event->previousEtapaId,
             'new_etapa_id' => $event->newEtapaId,
             'pipeline_id' => $event->pipelineId,
-            'pipeline_nombre' => $oportunidad?->pipeline?->nombre,
-            'pipeline_codigo' => $oportunidad?->pipeline?->codigo,
+            'pipeline_nombre' => $pipeline?->nombre,
+            'pipeline_codigo' => $pipeline?->codigo,
             'etapa_nombre' => $oportunidad?->pipelineEtapa?->nombre,
             'contacto_nombre' => $oportunidad?->contacto
                 ? trim($oportunidad->contacto->nombres.' '.$oportunidad->contacto->apellidos)
