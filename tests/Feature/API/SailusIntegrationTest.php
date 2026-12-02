@@ -7,6 +7,7 @@ use App\Models\Producto;
 use App\Models\Usuario;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -98,6 +99,73 @@ class SailusIntegrationTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonPath('data.nombre', 'Test Corp');
+    }
+
+    /**
+     * The tenant of the entity: Mercury derives the tenant of its
+     * snapshots (entities and people) from THIS field and fails closed
+     * when it is missing.
+     */
+    #[Test]
+    public function sailus_entidad_devuelve_el_tenant_de_la_empresa()
+    {
+        $tenant = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'nombre' => 'Tecnoinnsoft SAS BIC',
+            'dominio' => 'tecnoinnsoft.com',
+            'estado' => 'Propia',
+        ]);
+
+        $appId = (int) DB::table('apps')->insertGetId([
+            'slug' => 'minerva-'.uniqid(),
+            'nombre' => 'Minerva CRM',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $appId,
+            'entidad_id' => $tenant->id,
+            'estado' => 'Activo',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // A company of the directory: its tenant is the brand of its last
+        // opportunity.
+        $empresa = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '999999999-9',
+            'nombre' => 'Empresa del directorio',
+            'estado' => 'Cliente',
+        ]);
+
+        foreach ([['2026-01-05', 'Deseguridad'], ['2026-06-05', 'Tecnoinnsoft']] as [$fecha, $linea]) {
+            DB::table('oportunidad')->insert([
+                'codigo' => 'OP-'.uniqid(),
+                'entidad_id' => $empresa->id,
+                'fecha' => $fecha,
+                'linea_negocio' => $linea,
+                'estado' => 'Activa',
+                'is_latest' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $this->withToken($this->token)
+            ->getJson("/api/v1/sailus/entidad/{$tenant->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.tenant_id', $tenant->id);
+
+        $this->withToken($this->token)
+            ->getJson("/api/v1/sailus/entidad/{$empresa->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.tenant_id', $tenant->id);
     }
 
     #[Test]

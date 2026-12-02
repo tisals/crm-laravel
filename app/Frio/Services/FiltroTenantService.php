@@ -143,6 +143,54 @@ class FiltroTenantService
     }
 
     /**
+     * The tenant of a company.
+     *
+     * An entity that has the apps marked IS a tenant: the answer is
+     * itself.
+     *
+     * A company of the directory belongs to the brand of its LAST
+     * opportunity: that is the brand that is working it now. A company
+     * can work with both brands (the portfolio is multitenant) and the
+     * snapshot of Mercury has ONE tenant, so the most recent business is
+     * the one that answers.
+     *
+     * A company with no opportunity has no tenant: the answer is null
+     * and the consumer that fails closed fails closed (it is better to
+     * say "I do not know" than to guess a brand).
+     */
+    public function tenantDeEntidad(int $entidadId): ?int
+    {
+        $esTenant = DB::table('app_entidad')
+            ->where('entidad_id', $entidadId)
+            ->where('estado', 'Activo')
+            ->exists();
+
+        if ($esTenant) {
+            return $entidadId;
+        }
+
+        $linea = DB::table('oportunidad')
+            ->where('entidad_id', $entidadId)
+            ->whereIn('linea_negocio', self::LINEAS)
+            ->orderByDesc('fecha')
+            ->orderByDesc('id')
+            ->value('linea_negocio');
+
+        if ($linea === null) {
+            return null;
+        }
+
+        $dominio = $linea === 'Deseguridad' ? 'deseguridad.net' : 'tecnoinnsoft.com';
+
+        $tenantId = DB::table('entidad')
+            ->where('dominio', $dominio)
+            ->whereNull('deleted_at')
+            ->value('id');
+
+        return $tenantId !== null ? (int) $tenantId : null;
+    }
+
+    /**
      * Limits a query to the clients of a tenant.
      *
      * The column is the one that holds the entity (oportunidad.entidad_id,
