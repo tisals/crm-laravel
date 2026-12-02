@@ -9,6 +9,7 @@ use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\CopiaCampanaTis;
 use App\Frio\Services\CrearOportunidadFrioService;
+use App\Frio\Services\ReboteService;
 use App\Models\Entidad;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -482,6 +483,12 @@ class PilotoFrioCommand extends Command
 
                 if (! $yaTiene) {
                     $this->creadorOportunidad->crear($entidad, $contacto, $campania);
+                }
+
+                // The mailbox does not exist (a bounce said so): it does
+                // not enter the audience.
+                if (app(ReboteService::class)->esRebotado((string) $contacto->email_contacto)) {
+                    continue;
                 }
 
                 FrioSuscriptor::create([

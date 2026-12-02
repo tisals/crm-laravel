@@ -204,6 +204,15 @@ class PlanificadorEnviosService
                     ->where('evento', 'correo_enviado')
                     ->where('ts', '>=', $hoy);
             })
+            // The mailboxes that do not exist (the bounce said so): writing
+            // to them again is not persistence, it is another bounce.
+            ->whereNotIn('contacto_id', function ($query) {
+                $query->select('id')
+                    ->from('contacto')
+                    ->whereIn(DB::raw('LOWER(email_contacto)'), function ($sub) {
+                        $sub->select('email')->from('email_rebote');
+                    });
+            })
             ->inRandomOrder()
             ->limit(max(0, $limite))
             ->get();

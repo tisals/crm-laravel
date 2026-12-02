@@ -7,6 +7,7 @@ use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\PlanificadorEnviosService;
+use App\Frio\Services\ReboteService;
 use App\Frio\Services\ResolverPlantillasService;
 use App\Mail\ComunicadoFrioMail;
 use App\Models\Seguimiento;
@@ -180,6 +181,20 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         $destinatario = (string) ($suscriptor->contacto?->email_contacto ?? '');
 
         if ($destinatario === '') {
+            return false;
+        }
+
+        // The mailbox does not exist (a bounce said so): the job does not
+        // even try, and the subscriber stops here. The engine already
+        // leaves these out; this is the last line of defence for the job
+        // that was queued before the bounce was recorded.
+        if (app(ReboteService::class)->esRebotado($destinatario)) {
+            $suscriptor->update([
+                'excluido' => true,
+                'excluido_motivo' => 'El buzon no existe (rebote)',
+                'updated_at' => now(),
+            ]);
+
             return false;
         }
 
