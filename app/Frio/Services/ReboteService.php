@@ -67,11 +67,54 @@ class ReboteService
             'updated_at' => now(),
         ]);
 
+        // The campaign's own log knows it too: the event says "sent", and
+        // the truth is "sent and it bounced". Without this, the metrics of
+        // the campaign count a delivery that never arrived.
+        $this->registrarEvento($email, $codigo, $motivo);
+
         return [
             'rebote' => true,
             'suscriptores' => (int) $suscriptores,
             'contactos' => (int) DB::table('contacto')->whereRaw('LOWER(email_contacto) = ?', [$email])->count(),
         ];
+    }
+
+    /**
+     * Leaves the bounce in the log of every campaign the mailbox was in.
+     */
+    private function registrarEvento(string $email, ?string $codigo, ?string $motivo): void
+    {
+        $suscriptores = DB::table('frio_suscriptor as s')
+            ->join('contacto as c', 'c.id', '=', 's.contacto_id')
+            ->whereRaw('LOWER(c.email_contacto) = ?', [$email])
+            ->get(['s.id', 's.campania_id', 's.entidad_id', 's.paso_actual_id']);
+
+        foreach ($suscriptores as $suscriptor) {
+            $existe = DB::table('frio_evento')
+                ->where('suscriptor_id', $suscriptor->id)
+                ->where('evento', 'rebote')
+                ->exists();
+
+            if ($existe) {
+                continue;
+            }
+
+            DB::table('frio_evento')->insert([
+                'campania_id' => $suscriptor->campania_id,
+                'suscriptor_id' => $suscriptor->id,
+                'entidad_id' => $suscriptor->entidad_id,
+                'paso_id' => $suscriptor->paso_actual_id,
+                'evento' => 'rebote',
+                'ts' => now(),
+                'meta' => json_encode([
+                    'email' => $email,
+                    'codigo' => $codigo,
+                    'motivo' => $motivo,
+                ]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
     }
 
     /**
