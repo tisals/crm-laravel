@@ -44,6 +44,11 @@ param(
     # No manda correo: solo dice que pasaria (para probar).
     [switch]$Simular,
 
+    # Manda un correo DE VERDAD pero marcado como PRUEBA, para saber que el
+    # camino del correo funciona. Sin esto, una prueba se confunde con una
+    # alerta real (ya paso: parecio que el backend estaba caido).
+    [switch]$Prueba,
+
     # El contenedor que se chequea. Se puede cambiar para probar la
     # deteccion sin tocar el contenedor real (con un nombre que no exista).
     [string]$Contenedor = 'minerva-backend'
@@ -181,7 +186,12 @@ function Save-Estado($Problema) {
 
 function Send-Alerta([string]$Problema) {
     $cred = Import-Clixml $CredencialesArchivo
+
+    $prueba = $Prueba.IsPresent
+    $marca = if ($prueba) { '[PRUEBA - NO ES UNA ALERTA REAL] ' } else { '' }
+
     $cuerpo = @"
+$marca
 El watchdog de las campanas en frio detecto un problema.
 
   Problema : $Problema
@@ -215,7 +225,7 @@ La ventana de envio es de 8:00 a 16:00 (hora de Bogota).
         -UseSsl `
         -From $cred.Desde `
         -To $cred.Para `
-        -Subject "[Minerva] La campana en frio NO va a salir: $Problema" `
+        -Subject "$marca[Minerva] La campana en frio NO va a salir: $Problema" `
         -Body $cuerpo `
         -Encoding UTF8
 }
