@@ -67,6 +67,8 @@ class BoletinFrioTest extends TestCase
             'activa' => true,
             'cuenta_correo_id' => $this->cuenta->id,
             'diagnostico_url' => $diagnostico,
+            // Donde aterriza la persona que se apunta al boletin.
+            'boletin_url' => 'https://tecnoinnsoft.com/blog/',
         ]);
 
         FrioPaso::create([
@@ -124,7 +126,7 @@ class BoletinFrioTest extends TestCase
         $token = app(TokenTrackingService::class)
             ->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, 'tecnoinnsoft.com');
 
-        $this->assertStringContainsString('/t/', $token);
+        $this->assertStringContainsString('/api/v1/frio/tracking/', $token);
 
         $r = $this->getJson('/api/v1/frio/tracking/'.basename($token));
 
@@ -281,6 +283,6 @@ class BoletinFrioTest extends TestCase
         $contenido = app(ResolverPlantillasService::class)->resolver($paso, $suscriptor, $fria);
 
         $this->assertStringNotContainsString('{{BOLETIN_LINK}}', $contenido['cuerpo']);
-        $this->assertStringContainsString('/t/', $contenido['cuerpo']);
+        $this->assertStringContainsString('/api/v1/frio/tracking/', $contenido['cuerpo']);
     }
 }

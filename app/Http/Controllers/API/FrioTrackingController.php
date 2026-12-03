@@ -114,7 +114,7 @@ class FrioTrackingController extends Controller
                 'ok' => true,
                 'destino' => $campania?->boletin_url,
                 'mensaje' => 'Quedo apuntado al boletin.',
-            ], confirmacion: 'Quedo apuntado al boletin. Gracias.');
+            ], destino: $campania?->boletin_url, confirmacion: 'Quedo apuntado al boletin. Gracias.');
         }
 
         return $this->responder($request, 200, [
