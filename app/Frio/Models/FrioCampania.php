@@ -29,6 +29,7 @@ class FrioCampania extends Model
         'criterios',
         'diagnostico_url',
         'agenda_url',
+        'boletin_url',
         'activa',
         'created_by',
         'updated_by',

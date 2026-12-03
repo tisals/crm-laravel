@@ -26,8 +26,11 @@ namespace App\Frio\Services;
  *      own length is a series nobody waits for.
  *   3. Every message delivers ONE idea and hands the reader over to the
  *      next one.
- *   4. The last message does not promise another email: it closes and
- *      leaves the door open.
+ *   4. The last message closes the SERIES, not the door: it says plainly
+ *      that it is the last one (the previous message promised it) and
+ *      then offers the bulletin, where the person decides whether to keep
+ *      receiving what we publish. Nobody is put on a list without
+ *      clicking: the click is the authorization the footer talks about.
  */
 class CopiaCampanaTis
 {
@@ -199,7 +202,7 @@ Un cordial saludo,
 
 {{SENDER_NAME}}
 
-PS. Le queda un correo, y es el último. Le sirve para saber cuándo dejo de escribirle: si hoy no es el momento, no insisto más.
+PS. Le queda un correo y es el último de esta serie. Pero cerrar la serie no es cerrar la puerta: al final le cuento cómo seguimos en contacto sin molestarle.
 
 --
 Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}} | Remitente: {{remitente_email}}
@@ -213,19 +216,23 @@ TXT,
                 'tipo' => 'comercial',
                 'espera_dias' => 9,
                 'condicion' => [],
-                'asunto' => 'Cierro el tema: si no es ahora, no insisto más',
-                'asunto_b' => 'Último mensaje mío (y con la opción de que no le escriba más)',
-                'preheader' => 'Último correo de esta serie. Con la opción de dejar de recibirlos.',
+                'asunto' => 'Se acaba la serie, no la puerta',
+                'asunto_b' => 'Esto no es una despedida: el diagnóstico sigue disponible',
+                'preheader' => 'El último correo de esta serie. Con el boletín para seguir en contacto y el diagnóstico siempre disponible.',
                 'cuerpo' => <<<'TXT'
 Cordial saludo, {{nombre}}:
 
-Este es el último correo de esta serie y quiero que sea claro por qué.
+Este es el último correo de esta serie, como le prometí en el anterior, así que cumplo. Pero cerrar esta serie no es cerrar la puerta.
 
 Le escribí {{envios_texto}} por una razón: el caso de la empresa de herrajes no es raro. La mayoría de las empresas que pierden una oportunidad grande no la pierden por lo que hacen, sino por no poder demostrarlo cuando se lo piden. Y eso se resuelve antes de que la oportunidad llegue, no después.
 
-El diagnóstico es su herramienta para decidir si le sirve hoy. Hacer el diagnóstico y ver el resultado.
+El diagnóstico sigue disponible y sigue siendo gratis: {{DIAGNOSTICO_LINK}}
 
-Si hoy no es el momento, está perfecto. El diagnóstico sigue disponible y es gratis: {{DIAGNOSTICO_LINK}}
+No tiene fecha de vencimiento. Si hoy no es el momento, está bien: el mapa de su gestión se lo podemos preparar el día en que el negocio lo pida. Y si le surge una duda, escríbame a {{remitente_email}} y le respondemos.
+
+Hay además un canal que no es esta serie de correos: publicamos en el blog de Tecnoinnsoft lo que vamos encontrando en las empresas que hacen su autoevaluación de estándares mínimos. Si quiere que le enviemos esas publicaciones, un clic y queda apuntado al boletín:
+
+QUIERO RECIBIR EL BOLETÍN: {{BOLETIN_LINK}}
 
 Y si prefiere que no le escriba nunca más, un clic y se acaba: {{UNSUBSCRIBE_LINK}}
 
@@ -234,10 +241,10 @@ Un cordial saludo,
 {{SENDER_NAME}}
 
 --
-Este mensaje se envía a {{nombre}} ({{email}}). Puede pedir la supresión de sus datos con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
+Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo. {{empresa}} trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
-                'cta_etiqueta' => 'Ver el diagnostico',
-                'cta_url' => '{{DIAGNOSTICO_LINK}}',
+                'cta_etiqueta' => 'Ver lo que publicamos',
+                'cta_url' => '{{BOLETIN_LINK}}',
                 'etapa_destino' => 'Enviado',
             ],
         ];

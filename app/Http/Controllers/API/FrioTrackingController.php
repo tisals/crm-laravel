@@ -10,6 +10,8 @@ use App\Frio\Services\ResolverPlantillasService;
 use App\Frio\Services\TokenTrackingService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 /**
@@ -35,23 +37,30 @@ class FrioTrackingController extends Controller
     public function __construct(
         private readonly TokenTrackingService $tokens,
         private readonly ResolverPlantillasService $resolver,
+        private readonly \App\Frio\Services\BoletinService $boletin,
     ) {}
 
     /**
      * The click.
+     *
+     * Two kinds of caller: the SITE (which reports the click) and a PERSON
+     * who clicks the link of the email. The first one wants JSON; the
+     * second one wants to land on the page the link promises. A JSON in the
+     * face of a person who just clicked "dejar de recibir estos mensajes" is
+     * a broken promise of another kind.
      */
-    public function clic(string $token): JsonResponse
+    public function clic(Request $request, string $token): JsonResponse|RedirectResponse
     {
         $datos = $this->tokens->verificar($token);
 
         if ($datos === null) {
-            return response()->json(['ok' => false, 'error' => 'Token invalido'], 404);
+            return $this->responder($request, 404, ['ok' => false, 'error' => 'Token invalido'], null);
         }
 
         $suscriptor = FrioSuscriptor::with(['entidad', 'contacto'])->find($datos['suscriptor_id']);
 
         if ($suscriptor === null) {
-            return response()->json(['ok' => false, 'error' => 'Suscriptor no encontrado'], 404);
+            return $this->responder($request, 404, ['ok' => false, 'error' => 'Suscriptor no encontrado'], null);
         }
 
         $campania = FrioCampania::find($suscriptor->campania_id);
@@ -70,11 +79,11 @@ class FrioTrackingController extends Controller
                 $suscriptor->contacto->save();
             }
 
-            return response()->json([
+            return $this->responder($request, 200, [
                 'ok' => true,
                 'destino' => null,
                 'mensaje' => 'Quedo registrado. No le escribimos mas.',
-            ]);
+            ], 'Listo. No le escribimos mas.');
         }
 
         // The permission: the commercial sequence may start.
@@ -83,10 +92,63 @@ class FrioTrackingController extends Controller
             $suscriptor->save();
         }
 
-        return response()->json([
+        // The bulletin: the click IS the consent to keep writing. The
+        // footer of every message says that further communications need
+        // it, so the person is authorized AND added to the bulletin
+        // campaign (the list is its subscribers).
+        if ($tipo === TokenTrackingService::TIPO_BOLETIN) {
+            $suscriptor->autorizacion_estado = FrioSuscriptor::AUTORIZACION_AUTORIZADO;
+            $suscriptor->save();
+
+            $apuntado = $this->boletin->suscribir($suscriptor);
+
+            if ($apuntado === null) {
+                return $this->responder($request, 200, [
+                    'ok' => true,
+                    'destino' => null,
+                    'mensaje' => 'Quedo registrado. El boletin todavia no esta disponible.',
+                ], 'Quedo registrado. El boletin todavia no esta disponible.');
+            }
+
+            return $this->responder($request, 200, [
+                'ok' => true,
+                'destino' => $campania?->boletin_url,
+                'mensaje' => 'Quedo apuntado al boletin.',
+            ], 'Quedo apuntado al boletin. Gracias.');
+        }
+
+        return $this->responder($request, 200, [
             'ok' => true,
             'destino' => $this->destino($suscriptor, $campania, $datos),
-        ]);
+        ], null);
+    }
+
+    /**
+     * Answers the SITE with JSON and a PERSON with the page.
+     *
+     * @param  array<string, mixed>  $datos
+     */
+    private function responder(Request $request, int $estado, array $datos, ?string $destino, ?string $confirmacion = null): JsonResponse|RedirectResponse
+    {
+        if (! $this->esNavegador($request)) {
+            return response()->json($datos, $estado);
+        }
+
+        if ($destino !== null && $destino !== '') {
+            return redirect()->away($destino);
+        }
+
+        return response()->view('frio.tracking', [
+            'confirmacion' => $confirmacion ?? 'Listo.',
+        ], $estado);
+    }
+
+    /**
+     * Whether the caller is a person browsing (and not the site).
+     */
+    private function esNavegador(Request $request): bool
+    {
+        return str_contains(strtolower((string) $request->header('Accept')), 'text/html');
     }
 
     /**

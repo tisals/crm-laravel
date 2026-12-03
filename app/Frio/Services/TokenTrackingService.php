@@ -32,6 +32,16 @@ class TokenTrackingService
     public const TIPO_BAJA = 'baja';
 
     /**
+     * The bulletin: the click on the link of the last cold email.
+     *
+     * It is the CONSENT to receive the bulletin. The footer of every
+     * message says it: "...y, si usted lo autoriza, comunicaciones sobre
+     * el diagnostico digital". Nobody is added to the list without having
+     * clicked.
+     */
+    public const TIPO_BOLETIN = 'boletin';
+
+    /**
      * The token of a subscriber and a kind of link.
      *
      * It is created once and reused: the same message rendered twice (the
@@ -79,12 +89,44 @@ class TokenTrackingService
      */
     public function url(FrioSuscriptor $suscriptor, string $tipo, string $dominio): string
     {
-        $base = 'https://'.trim($dominio, '/');
+        $base = $this->basePublica($dominio);
 
-        if ($tipo === self::TIPO_APERTURA) {
-            return $base.'/o/'.$this->generar($suscriptor, $tipo).'.gif';
+        if ($base === null) {
+            // Sin URL publica configurada: la ruta vieja, la del sitio de
+            // la marca. Es la que el sitio no tiene, asi que estos links
+            // dan 404 y no se registra ni una apertura ni una baja.
+            $base = 'https://'.trim($dominio, '/');
+
+            if ($tipo === self::TIPO_APERTURA) {
+                return $base.'/o/'.$this->generar($suscriptor, $tipo).'.gif';
+            }
+
+            return $base.'/t/'.$this->generar($suscriptor, $tipo);
         }
 
-        return $base.'/t/'.$this->generar($suscriptor, $tipo);
+        if ($tipo === self::TIPO_APERTURA) {
+            return $base.'/'.$this->generar($suscriptor, $tipo).'.gif';
+        }
+
+        return $base.'/'.$this->generar($suscriptor, $tipo);
+    }
+
+    /**
+     * The public URL of the tracking endpoint, or null when there is none.
+     *
+     * The links of the emails have to point to an endpoint that is REALLY
+     * reachable from the internet: the site of the brand does not have the
+     * tracking route, so those links answered 404 and the campaign measured
+     * nothing.
+     */
+    private function basePublica(string $dominio): ?string
+    {
+        $configurada = trim((string) (config('frio.tracking_base') ?: ''));
+
+        if ($configurada === '') {
+            return null;
+        }
+
+        return rtrim($configurada, '/');
     }
 }
