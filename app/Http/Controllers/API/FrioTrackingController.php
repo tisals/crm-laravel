@@ -49,7 +49,7 @@ class FrioTrackingController extends Controller
      * face of a person who just clicked "dejar de recibir estos mensajes" is
      * a broken promise of another kind.
      */
-    public function clic(Request $request, string $token): JsonResponse|RedirectResponse
+    public function clic(Request $request, string $token): JsonResponse|RedirectResponse|Response
     {
         $datos = $this->tokens->verificar($token);
 
@@ -83,7 +83,7 @@ class FrioTrackingController extends Controller
                 'ok' => true,
                 'destino' => null,
                 'mensaje' => 'Quedo registrado. No le escribimos mas.',
-            ], 'Listo. No le escribimos mas.');
+            ], confirmacion: 'Listo. No le escribimos mas.');
         }
 
         // The permission: the commercial sequence may start.
@@ -107,14 +107,14 @@ class FrioTrackingController extends Controller
                     'ok' => true,
                     'destino' => null,
                     'mensaje' => 'Quedo registrado. El boletin todavia no esta disponible.',
-                ], 'Quedo registrado. El boletin todavia no esta disponible.');
+                ], confirmacion: 'Quedo registrado. El boletin todavia no esta disponible.');
             }
 
             return $this->responder($request, 200, [
                 'ok' => true,
                 'destino' => $campania?->boletin_url,
                 'mensaje' => 'Quedo apuntado al boletin.',
-            ], 'Quedo apuntado al boletin. Gracias.');
+            ], confirmacion: 'Quedo apuntado al boletin. Gracias.');
         }
 
         return $this->responder($request, 200, [
@@ -128,7 +128,7 @@ class FrioTrackingController extends Controller
      *
      * @param  array<string, mixed>  $datos
      */
-    private function responder(Request $request, int $estado, array $datos, ?string $destino, ?string $confirmacion = null): JsonResponse|RedirectResponse
+    private function responder(Request $request, int $estado, array $datos, ?string $destino = null, ?string $confirmacion = null): JsonResponse|RedirectResponse|Response
     {
         if (! $this->esNavegador($request)) {
             return response()->json($datos, $estado);
