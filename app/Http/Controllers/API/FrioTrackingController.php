@@ -201,12 +201,18 @@ class FrioTrackingController extends Controller
         $paso = FrioPaso::find($datos['paso_id']);
 
         if ($paso !== null && filled($paso->cta_url)) {
-            $contenido = $this->resolver->resolver($paso, $suscriptor, $campania);
+            $dominio = (string) ($campania->dominio ?: 'tecnoinnsoft.com');
 
+            // The CTA of a step can be one of the tracked links (the
+            // permission, the bulletin). They are resolved to their TRACKING
+            // url: the click has to be recorded before the person lands
+            // anywhere. Leaving the placeholder literal sent the person to
+            // a url that does not exist.
             return strtr($paso->cta_url, [
                 '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
                 '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
-                '{{AUTORIZAR_LINK}}' => $contenido['cuerpo'] !== '' ? $contenido['cuerpo'] : '',
+                '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
+                '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
             ]);
         }
 

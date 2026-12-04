@@ -269,6 +269,36 @@ class BoletinFrioTest extends TestCase
     }
 
     #[Test]
+    public function el_cta_de_un_paso_resuelve_el_link_del_boletin_y_no_el_placeholder(): void
+    {
+        // El CTA del ultimo paso es el enlace del boletin. Si el destino
+        // no lo resuelve, la persona aterriza en un "{{BOLETIN_LINK}}"
+        // literal (una url que no existe).
+        config(['frio.tracking_base' => 'https://mercury.tecnoinnsoft.com/api/v1/frio/tracking']);
+
+        $this->artisan('crm:boletin-seed')->assertSuccessful();
+
+        $fria = $this->campana('TIS-PILOTO');
+        $suscriptor = $this->suscriptor($fria, 'interesada@empresa.com');
+
+        $paso = FrioPaso::where('campania_id', $fria->id)->first();
+        $paso->cta_url = '{{BOLETIN_LINK}}';
+        $paso->save();
+
+        $token = app(TokenTrackingService::class)
+            ->url($suscriptor, TokenTrackingService::TIPO_CLIC, 'tecnoinnsoft.com');
+
+        $r = $this->getJson('/api/v1/frio/tracking/'.basename($token));
+
+        $r->assertOk();
+
+        $destino = (string) $r->json('destino');
+
+        $this->assertStringNotContainsString('{{', $destino, 'El destino no puede ser un placeholder.');
+        $this->assertStringContainsString('/api/v1/frio/tracking/', $destino);
+    }
+
+    #[Test]
     public function la_copia_del_ultimo_correo_puede_ofrecer_el_boletin(): void
     {
         $this->artisan('crm:boletin-seed')->assertSuccessful();
