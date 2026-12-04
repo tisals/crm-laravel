@@ -54,13 +54,15 @@ class FrioTrackingController extends Controller
         $datos = $this->tokens->verificar($token);
 
         if ($datos === null) {
-            return $this->responder($request, 404, ['ok' => false, 'error' => 'Token invalido'], null);
+            // Un enlace que no sirve no se puede confirmar con un "Listo.":
+            // se dice que el enlace no vale (y el sitio recibe el JSON).
+            return response()->json(['ok' => false, 'error' => 'Token invalido'], 404);
         }
 
         $suscriptor = FrioSuscriptor::with(['entidad', 'contacto'])->find($datos['suscriptor_id']);
 
         if ($suscriptor === null) {
-            return $this->responder($request, 404, ['ok' => false, 'error' => 'Suscriptor no encontrado'], null);
+            return response()->json(['ok' => false, 'error' => 'Suscriptor no encontrado'], 404);
         }
 
         $campania = FrioCampania::find($suscriptor->campania_id);
