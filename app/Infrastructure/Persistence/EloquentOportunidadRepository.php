@@ -138,9 +138,13 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
         // brand of its LINE. Filtering by the company instead would list
         // under one brand the opportunities of the other one, because a
         // company can work with both (the portfolio is multitenant).
-        if (! empty($filters['tenant_id'])) {
+        // The brand of the request, when the user may choose it (the
+        // filter of the header is the super administrator's tool).
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
+
+        if ($marcaPedida !== null) {
             app(\App\Frio\Services\FiltroTenantService::class)
-                ->aplicarOportunidades($query, (int) $filters['tenant_id']);
+                ->aplicarOportunidades($query, $marcaPedida);
         }
 
         foreach ($filters as $field => $value) {

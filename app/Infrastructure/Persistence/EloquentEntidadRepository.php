@@ -104,12 +104,18 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
         // The filter by TENANT (the brand): the companies that are its
         // clients. It is the same lens as the one the commercial gets
         // from his link to the tenant.
-        if (! empty($filters['tenant_id'])) {
-            app(\App\Frio\Services\FiltroTenantService::class)
-                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'entidad.id');
+        // The brand of the request, when the user may choose it: the
+        // filter of the header is the super administrator's tool. A
+        // brand the user may not look at is not applied: the scope of
+        // the user stays in force.
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
 
-            unset($filters['tenant_id']);
+        if ($marcaPedida !== null) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, $marcaPedida, 'entidad.id');
         }
+
+        unset($filters['tenant_id']);
 
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {

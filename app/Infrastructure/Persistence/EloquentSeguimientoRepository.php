@@ -50,9 +50,13 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
     {
         // The filter by TENANT (the brand): it limits the list to the
         // clients of that tenant, which is not the same as one company.
-        if (! empty($filters['tenant_id'])) {
+        // The brand of the request, when the user may choose it (the
+        // filter of the header is the super administrator's tool).
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
+
+        if ($marcaPedida !== null) {
             app(\App\Frio\Services\FiltroTenantService::class)
-                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'seguimiento.entidad_id');
+                ->aplicarEntidades($query, $marcaPedida, 'seguimiento.entidad_id');
         }
 
         foreach ($filters as $field => $value) {
