@@ -281,9 +281,15 @@ class BoletinFrioTest extends TestCase
         $fria = $this->campana('TIS-PILOTO');
         $suscriptor = $this->suscriptor($fria, 'interesada@empresa.com');
 
-        $paso = FrioPaso::where('campania_id', $fria->id)->first();
+        $paso = FrioPaso::where('campania_id', $fria->id)->orderBy('orden')->first();
         $paso->cta_url = '{{BOLETIN_LINK}}';
         $paso->save();
+
+        // El token del clic lleva el paso que el motor le mando al
+        // suscriptor (`proximo_paso_id`): sin el, el clic no sabe que CTA
+        // resolver y cae al diagnostico de la campana.
+        $suscriptor->proximo_paso_id = $paso->id;
+        $suscriptor->save();
 
         $token = app(TokenTrackingService::class)
             ->url($suscriptor, TokenTrackingService::TIPO_CLIC, 'tecnoinnsoft.com');
