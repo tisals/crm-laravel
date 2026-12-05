@@ -47,6 +47,34 @@ class McpEmpresaClientHttpTest extends TestCase
     // ── buscarPorDominio ─────────────────────────────────────────────────
 
     #[Test]
+    public function a_null_result_is_an_empty_list_and_not_the_wrapper(): void
+    {
+        // The registry did not have the company: the MCP answers null.
+        // The wrapper must NOT be handed over as if it were the record
+        // (it used to reach the decoder and fail with a confusing
+        // "fuente_origen must be one of [...]").
+        Http::fake([
+            '*buscar_por_dominio*' => Http::response(['result' => null], 200),
+        ]);
+
+        $client = $this->makeClient();
+
+        $this->assertSame([], $client->buscarPorDominio('acmein.com'));
+    }
+
+    #[Test]
+    public function a_null_consulta_is_an_empty_payload(): void
+    {
+        Http::fake([
+            '*consultar_empresa*' => Http::response(['result' => null], 200),
+        ]);
+
+        $client = $this->makeClient();
+
+        $this->assertSame([], $client->consultarEnriquecida('ACME S.A.S.'));
+    }
+
+    #[Test]
     public function buscar_por_dominio_posts_to_tools_endpoint_and_parses_array(): void
     {
         Http::fake([
@@ -66,7 +94,22 @@ class McpEmpresaClientHttpTest extends TestCase
         Http::assertSent(function (Request $req) {
             return $req->url() === 'http://mcp.local:8000/tools/buscar_por_dominio'
                 && $req->method() === 'POST'
-                && $req->data() === ['dominio' => 'acmein.com'];
+                && $req->data() === ['dominio' => 'acmein.com', 'nombre' => ''];
+        });
+    }
+
+    #[Test]
+    public function buscar_por_dominio_sends_the_legal_name_when_given(): void
+    {
+        Http::fake([
+            '*buscar_por_dominio*' => Http::response([], 200),
+        ]);
+
+        $client = $this->makeClient();
+        $client->buscarPorDominio('acmein.com', 'ACME S.A.S.');
+
+        Http::assertSent(function (Request $req) {
+            return $req->data() === ['dominio' => 'acmein.com', 'nombre' => 'ACME S.A.S.'];
         });
     }
 

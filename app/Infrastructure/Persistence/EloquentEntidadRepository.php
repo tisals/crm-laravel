@@ -4,17 +4,52 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Entidad as EntidadEntity;
 use App\Domain\Repositories\EntidadRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Entidad as EloquentEntidad;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
 class EloquentEntidadRepository extends BaseRepository implements EntidadRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     protected function getModelClass(): string
     {
         return EloquentEntidad::class;
+    }
+
+    /**
+     * The directory of entities, with the portfolio of the commercial.
+     *
+     * The base implementation only calls applyFilters() when the request
+     * carries some filter, and the portfolio of a commercial used to live
+     * inside applyFilters(): opening the directory without filtering
+     * showed EVERY company to a commercial with two. The portfolio is a
+     * permission, so it is applied here, always.
+     */
+    public function paginate(int $perPage = 15, ?string $search = null, array $filters = [], ?string $sortBy = null, ?string $sortOrder = 'desc'): LengthAwarePaginator
+    {
+        $query = $this->newQuery();
+
+        if ($search) {
+            $query = $this->applySearch($query, $search);
+        }
+
+        // The scope of the commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter.
+        // The column is qualified: inside the subquery an unqualified
+        // "id" would bind to the table of the subquery, not to the
+        // directory.
+        $this->scopeCarteraDelComercial($query, 'entidad.id', $filters);
+
+        $query = $this->applyFilters($query, $filters);
+
+        $sortBy = $sortBy ?? 'created_at';
+        $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
+
+        return $query->orderBy($sortBy, $sortOrder)->paginate($perPage);
     }
 
     /**
@@ -26,12 +61,22 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
     protected function newQuery()
     {
-        $model = $this->readConnection
+        // Same rule as the base class (and as the contact repository): the
+        // read replica is only used when it really points to another host.
+        // Otherwise the reads go to the master connection, which is what
+        // makes the RefreshDatabase tests see the rows they just created
+        // (a separate PDO session cannot see an open transaction).
+        $useReplica = $this->readConnection
+            && $this->isReadReplicaConfigured($this->readConnection);
+
+        $model = $useReplica
             ? (new EloquentEntidad)->setConnection($this->readConnection)
             : new EloquentEntidad;
 
         return $model->newQuery()
             ->withCount(['contactos', 'oportunidades'])
+            // `enrichment_status` is a column of `entidad` (the annex table
+            // is gone), so there is nothing to eager-load for it.
             ->with(['usuarios', 'ciudad']);
     }
 
@@ -56,15 +101,21 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
+        // The filter by TENANT (the brand): the companies that are its
+        // clients. It is the same lens as the one the commercial gets
+        // from his link to the tenant.
+        // The brand of the request, when the user may choose it: the
+        // filter of the header is the super administrator's tool. A
+        // brand the user may not look at is not applied: the scope of
+        // the user stays in force.
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
+
+        if ($marcaPedida !== null) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, $marcaPedida, 'entidad.id');
         }
+
+        unset($filters['tenant_id']);
 
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {

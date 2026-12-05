@@ -5,7 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Modules\CRM\Models\Oportunidad;
 
@@ -14,6 +14,15 @@ class Entidad extends Model
     use HasFactory, SoftDeletes;
 
     protected $table = 'entidad';
+
+    /**
+     * The enrichment lifecycle, as the column default.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'enrichment_status' => 'pending',
+    ];
 
     protected $fillable = [
         'tipo_persona',
@@ -28,6 +37,7 @@ class Entidad extends Model
         'email',
         'telefono',
         'cantidad_empleados',
+        'area_tic',
         'rut',
         'logo',
         'estado',
@@ -41,6 +51,11 @@ class Entidad extends Model
 
     protected $casts = [
         'webhook_enabled' => 'boolean',
+        // Enrichment (PR1 of `complementar-entidad`).
+        'ciiu_codigos' => 'array',
+        'candidatos_json' => 'array',
+        'clase_riesgo_ul_num' => 'integer',
+        'enriquecido_at' => 'datetime',
     ];
 
     /**
@@ -107,6 +122,15 @@ class Entidad extends Model
         return $this->hasMany(Contacto::class, 'entidad_id');
     }
 
+    /**
+     * The contact channels of the entity (phone, email, web, social
+     * networks, address) — the full list, typed.
+     */
+    public function canales(): HasMany
+    {
+        return $this->hasMany(EntidadCanal::class, 'entidad_id');
+    }
+
     public function oportunidades()
     {
         return $this->hasMany(Oportunidad::class, 'entidad_id');
@@ -120,36 +144,18 @@ class Entidad extends Model
     // ── PR1 of `complementar-entidad` ───────────────────────────────────
 
     /**
-     * 1:1 annex that holds enrichment data from the Python FastMCP
-     * server (PR2) and the Decreto 768/2022 lookup (PR1). One row
-     * per `entidad` — see `entidad_enriquecimiento` table.
-     */
-    public function enriquecimiento(): HasOne
-    {
-        return $this->hasOne(EntidadEnriquecimiento::class, 'entidad_id');
-    }
-
-    /**
-     * Derive the enrichment lifecycle for `EntidadResource` (PR5).
+     * The enrichment lives in the entity's own columns: the tax id of the
+     * registry (`nit`), the economic activities (`ciiu_codigo`,
+     * `ciiu_codigos`), the Decreto 768/2022 risk class
+     * (`clase_riesgo_ul_num` / `_desc`), the economic sector
+     * (`sector_economico`) and the lifecycle (`enrichment_status`).
      *
-     *   - 'pending'           — no annex row yet (default before first job runs)
-     *   - 'enriched'          — annex row carries a non-null `enriquecido_at`
-     *   - 'failed'            — annex row exists with `enrichment_status='failed'`
-     *   - 'skipped'           — Habeas Data exclude mode returned null
-     *   - 'needs_selection'   — homonimia, awaiting user pick
+     * `enrichment_status`:
+     *
+     *   - 'pending'         — nothing resolved yet (the column default)
+     *   - 'enriched'        — the pipeline resolved the company
+     *   - 'needs_selection' — homonymia, awaiting the user's pick
+     *   - 'failed'          — the pipeline exhausted its retries
+     *   - 'skipped'         — Habeas Data exclude mode returned null
      */
-    public function getEnrichmentStatusAttribute(): string
-    {
-        $annex = $this->enriquecimiento;
-
-        if ($annex === null) {
-            return 'pending';
-        }
-
-        if ($annex->enriquecido_at !== null) {
-            return 'enriched';
-        }
-
-        return $annex->enrichment_status ?: 'pending';
-    }
 }

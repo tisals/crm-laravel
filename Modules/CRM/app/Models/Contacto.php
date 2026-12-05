@@ -3,6 +3,7 @@
 namespace Modules\CRM\Models;
 
 use App\Models\Entidad;
+use App\Models\Persona;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -15,6 +16,7 @@ class Contacto extends Model
 
     protected $fillable = [
         'entidad_id',
+        'persona_id',
         'nombres',
         'apellidos',
         'area',
@@ -43,5 +45,13 @@ class Contacto extends Model
     public function entidad()
     {
         return $this->belongsTo(Entidad::class, 'entidad_id');
+    }
+
+    /**
+     * The person behind the contact (the person registry).
+     */
+    public function persona()
+    {
+        return $this->belongsTo(Persona::class, 'persona_id');
     }
 }

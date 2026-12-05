@@ -12,9 +12,17 @@ use App\Http\Controllers\API\CuentaController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\DetalleOportunidadController;
 use App\Http\Controllers\API\DetalleServicioController;
+use App\Empresas\Http\Controllers\EmpresasEnrichmentController;
+use App\Http\Controllers\API\EntidadCanalController;
 use App\Http\Controllers\API\EntidadController;
+use App\Http\Controllers\API\TenantController;
 use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
+use App\Http\Controllers\API\FrioCampaniaController;
+use App\Http\Controllers\API\FrioCuentaCorreoController;
+use App\Http\Controllers\API\FrioFunnelWebhookController;
+use App\Http\Controllers\API\FrioPasoController;
+use App\Http\Controllers\API\FrioTrackingController;
 use App\Http\Controllers\API\LugarEntidadController;
 use App\Http\Controllers\API\MaestroController;
 use App\Http\Controllers\API\MovimientoController;
@@ -38,6 +46,30 @@ Route::prefix('v1')->group(function () {
     // Public endpoints
     Route::get('/health', fn () => response()->json(['status' => 'ok']));
     Route::get('/plans', [PlanController::class, 'index']);
+
+    // The tracking of the cold campaigns. The links live on the BRAND's
+    // domain and the site calls these endpoints to report the click and the
+    // open. The token is signed with the APP_KEY: it identifies the contact
+    // and the step, and it cannot be forged.
+    //
+    // THE PIXEL COMES FIRST ON PURPOSE: the token of the click matches any
+    // character, so with the click route registered first it swallowed the
+    // ".gif" of the pixel (the token never verified and the open was never
+    // counted). The order of these two lines is what makes the opens work.
+    Route::get('/frio/tracking/{token}.gif', [FrioTrackingController::class, 'apertura'])
+        ->name('frio.tracking.apertura');
+    Route::get('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
+        ->name('frio.tracking.clic');
+
+    // The events of the TIS funnel (the digital diagnostic).
+    // The plugin sends the payload signed with HMAC-SHA256 and the CRM
+    // verifies it: without the signature nobody can make the CRM believe
+    // that a company registered for the diagnostic.
+    // This is also where the CONSENT is recorded: whoever registers for
+    // the diagnostic accepted to be contacted, and the tax id says which
+    // company it was.
+    Route::post('/frio/funnel', FrioFunnelWebhookController::class)
+        ->name('frio.funnel');
     // Moved to Modules/CRM:
     // Route::post('/webhook/registration', [SailusWebhookController::class, 'registration'])
     //     ->middleware('auth:sanctum')
@@ -177,11 +209,32 @@ Route::prefix('v1')->group(function () {
 
         // Entidad (Directorio Empresarial)
         Route::middleware('rbac')->group(function () {
+            // Los tenants (las entidades con apps marcadas): el filtro del
+            // header trabaja con estos, no con las ocho mil empresas.
+            Route::get('/tenants', [TenantController::class, 'index'])->name('tenants.index');
+
             Route::get('/entidad', [EntidadController::class, 'index'])->name('entidad.index');
             Route::post('/entidad', [EntidadController::class, 'store'])->name('entidad.store');
             Route::get('/entidad/{id}', [EntidadController::class, 'show'])->name('entidad.show');
             Route::put('/entidad/{id}', [EntidadController::class, 'update'])->name('entidad.update');
             Route::delete('/entidad/{id}', [EntidadController::class, 'destroy'])->name('entidad.destroy');
+        });
+
+        // Enriquecimiento de entidades (complemento de datos de prospectos)
+        Route::middleware('rbac')->group(function () {
+            Route::post('/entidad/{id}/enriquecer', [EmpresasEnrichmentController::class, 'enriquecer'])
+                ->name('entidad.enriquecer');
+            Route::get('/entidad/{id}/enriquecimiento/candidatos', [EmpresasEnrichmentController::class, 'candidatos'])
+                ->name('entidad.enriquecimiento.candidatos');
+            // Manual search of the homonymia screen (directory level: the
+            // search does not need an entity, the pick does).
+            Route::get('/entidad/enriquecimiento/buscar', [EmpresasEnrichmentController::class, 'buscar'])
+                ->name('entidad.enriquecimiento.buscar');
+            // Bulk trigger: one or many entities of the directory.
+            Route::post('/entidad/enriquecer', [EmpresasEnrichmentController::class, 'enriquecerVarias'])
+                ->name('entidad.enriquecer.varias');
+            Route::post('/entidad/{id}/enriquecer/seleccionar', [EmpresasEnrichmentController::class, 'seleccionar'])
+                ->name('entidad.enriquecer.seleccionar');
         });
 
         // Contacto (Moved to Modules/CRM)
@@ -193,6 +246,11 @@ Route::prefix('v1')->group(function () {
         //     Route::delete('/contacto/{id}', [ContactoController::class, 'destroy'])->name('contacto.destroy');
         //     Route::post('/contacto/{contactoId}/acciones', [ContactoAccionController::class, 'acciones'])->name('contacto.acciones');
         // });
+
+        // Canales de contacto de la entidad (tel, movil, email, web, redes)
+        Route::middleware('rbac')->group(function () {
+            Route::get('/entidad/{entidadId}/canales', [EntidadCanalController::class, 'index'])->name('entidad.canales.index');
+        });
 
         // Lugares Entidad (nested under entidad)
         Route::middleware('rbac')->group(function () {
@@ -344,6 +402,30 @@ Route::prefix('v1')->group(function () {
             Route::get('/entidad/{id}/usuarios', [EntidadUsuarioController::class, 'index'])->name('entidad.usuarios.index');
             Route::post('/entidad-usuario', [EntidadUsuarioController::class, 'store'])->name('entidad-usuario.store');
             Route::delete('/entidad-usuario', [EntidadUsuarioController::class, 'destroy'])->name('entidad-usuario.destroy');
+        });
+
+        // Campañas de contacto frío: la pantalla de revisión (copia, pasos,
+        // aprobación) y las cuentas SMTP (la clave va cifrada en la base).
+        Route::middleware('rbac')->group(function () {
+            Route::get('/frio/campanias', [FrioCampaniaController::class, 'index'])->name('frio.campanias.index');
+            Route::post('/frio/campanias', [FrioCampaniaController::class, 'store'])->name('frio.campanias.store');
+            Route::get('/frio/campanias/{campania}', [FrioCampaniaController::class, 'show'])->name('frio.campanias.show');
+            Route::put('/frio/campanias/{campania}', [FrioCampaniaController::class, 'update'])->name('frio.campanias.update');
+            Route::post('/frio/campanias/{campania}/activar', [FrioCampaniaController::class, 'activar'])->name('frio.campanias.activar');
+            Route::post('/frio/campanias/{campania}/desactivar', [FrioCampaniaController::class, 'desactivar'])->name('frio.campanias.desactivar');
+            Route::get('/frio/campanias/{campania}/suscriptores', [FrioCampaniaController::class, 'suscriptores'])->name('frio.campanias.suscriptores');
+
+            Route::get('/frio/campanias/{campania}/pasos', [FrioPasoController::class, 'index'])->name('frio.pasos.index');
+            Route::get('/frio/pasos/{paso}', [FrioPasoController::class, 'show'])->name('frio.pasos.show');
+            Route::put('/frio/pasos/{paso}', [FrioPasoController::class, 'update'])->name('frio.pasos.update');
+            Route::post('/frio/pasos/{paso}/aprobar', [FrioPasoController::class, 'aprobar'])->name('frio.pasos.aprobar');
+            Route::post('/frio/pasos/{paso}/rechazar', [FrioPasoController::class, 'rechazar'])->name('frio.pasos.rechazar');
+            Route::post('/frio/pasos/{paso}/preview', [FrioPasoController::class, 'preview'])->name('frio.pasos.preview');
+
+            Route::get('/frio/cuentas-correo', [FrioCuentaCorreoController::class, 'index'])->name('frio.cuentas-correo.index');
+            Route::post('/frio/cuentas-correo', [FrioCuentaCorreoController::class, 'store'])->name('frio.cuentas-correo.store');
+            Route::put('/frio/cuentas-correo/{cuenta}', [FrioCuentaCorreoController::class, 'update'])->name('frio.cuentas-correo.update');
+            Route::post('/frio/cuentas-correo/{cuenta}/probar', [FrioCuentaCorreoController::class, 'probar'])->name('frio.cuentas-correo.probar');
         });
     });
 });

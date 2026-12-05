@@ -176,15 +176,44 @@ class EloquentOportunidadRepositoryGetNextCodigoTest extends TestCase
         });
     }
 
-    // --- Overflow guard ---
+    // --- The counter past 999 ---
 
     #[Test]
-    public function it_throws_when_counter_exceeds_999(): void
+    public function it_expands_the_counter_past_999(): void
     {
-        $this->seedCodigo('GC-01-2026-999', '2026-06-15');
+        // The cold campaign (7.000 companies) needs more than 999 codes in
+        // a year, so the format grows a digit instead of overflowing.
+        $this->seedCodigo('GC-02-2026-999', '2026-06-15');
+
+        $this->assertSame('GC-02-2026-1000', $this->repository()->getNextCodigo(2026, 2));
+    }
+
+    #[Test]
+    public function it_reads_the_max_across_codes_of_different_widths(): void
+    {
+        // The MAX has to be numeric: with the old "last 3 characters" read,
+        // "1000" looked like "000" and the counter restarted.
+        $this->seedCodigo('GC-02-2026-999', '2026-06-15');
+        $this->seedCodigo('GC-02-2026-1000', '2026-06-16');
+
+        $this->assertSame('GC-02-2026-1001', $this->repository()->getNextCodigo(2026, 2));
+    }
+
+    #[Test]
+    public function it_keeps_the_three_digit_format_below_1000(): void
+    {
+        $this->seedCodigo('GC-01-2026-042', '2026-06-15');
+
+        $this->assertSame('GC-01-2026-043', $this->repository()->getNextCodigo(2026, 1));
+    }
+
+    #[Test]
+    public function it_throws_when_the_counter_exceeds_the_sane_limit(): void
+    {
+        $this->seedCodigo('GC-01-2026-999999', '2026-06-15');
 
         $this->expectException(\OverflowException::class);
-        $this->expectExceptionMessage('Opportunity code counter exceeded 999 for year 2026');
+        $this->expectExceptionMessage('Opportunity code counter exceeded 999999 for year 2026');
 
         $this->repository()->getNextCodigo(2026, 1);
     }

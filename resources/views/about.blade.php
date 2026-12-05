@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Acerca de — {{ config('app.name', 'Tecnoinnsoft CRM') }}</title>
+    <link rel="icon" href="/minerva-logo.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet" />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -24,7 +25,7 @@
     {{-- Header --}}
     <header class="w-full px-6 py-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
         <a href="{{ url('/') }}" class="flex items-center gap-3 hover:opacity-80 transition-opacity">
-            <img src="/Logo.png" alt="Tecnoinnsoft" class="h-10 w-auto" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
+            <img src="/minerva-logo.svg" alt="Minerva" class="h-10 w-10" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
             <div class="hidden items-center justify-center h-10 w-10 rounded-lg bg-teal-600 dark:bg-teal-500 text-white font-bold text-lg">
                 T
             </div>

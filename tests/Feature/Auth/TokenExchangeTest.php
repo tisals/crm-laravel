@@ -2,15 +2,91 @@
 
 namespace Tests\Feature\API\Auth;
 
+use App\Models\Entidad;
 use App\Models\Rol;
 use App\Models\Usuario;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class TokenExchangeTest extends TestCase
 {
     use RefreshDatabase;
+
+    /**
+     * The answer of the login carries the apps and the tenants of the
+     * user: that is what Mercury reads (its JWT has the `tenants` claim
+     * and its membership check reads `tenants[].apps`, the SLUGS).
+     */
+    #[Test]
+    public function la_respuesta_del_login_trae_las_apps_y_los_tenants_del_usuario(): void
+    {
+        $rol = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+        $usuario = Usuario::create([
+            'nombre' => 'Comercial de prueba',
+            'email' => 'comercial@tecnoinnsoft.dev',
+            'password_hash' => bcrypt('correct-horse-battery-staple'),
+            'rol_id' => $rol->id,
+            'estado' => 'Activo',
+        ]);
+
+        // The tenant: the entity that has the apps marked.
+        $tenant = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'nombre' => 'Tecnoinnsoft SAS BIC',
+            'dominio' => 'tecnoinnsoft.com',
+            'estado' => 'Propia',
+        ]);
+
+        $appId = (int) DB::table('apps')->insertGetId([
+            'slug' => 'minerva',
+            'nombre' => 'Minerva CRM',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $appId,
+            'entidad_id' => $tenant->id,
+            'estado' => 'Activo',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuario->id,
+            'entidad_id' => $tenant->id,
+        ]);
+
+        $response = $this->postJson('/api/v1/auth/token-exchange', [
+            'email' => 'comercial@tecnoinnsoft.dev',
+            'password' => 'correct-horse-battery-staple',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJsonStructure([
+                'data' => [
+                    'apps',
+                    'tenants' => [['id', 'nombre', 'dominio', 'linea', 'apps']],
+                    'entidades',
+                ],
+            ]);
+
+        $tenants = $response->json('data.tenants');
+
+        $this->assertCount(1, $tenants, 'El usuario trabaja un tenant.');
+        $this->assertSame($tenant->id, $tenants[0]['id']);
+        $this->assertSame('Tecnoinnsoft', $tenants[0]['linea']);
+        $this->assertSame(['minerva'], $tenants[0]['apps'], 'El tenant lleva las apps (los slugs): la membresia del SSO los lee.');
+
+        $slugs = array_column($response->json('data.apps'), 'slug');
+
+        $this->assertContains('minerva', $slugs, 'El usuario alcanza la app de su tenant.');
+    }
 
     #[Test]
     public function it_exchanges_credentials_for_token(): void

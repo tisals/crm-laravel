@@ -13,7 +13,6 @@ use App\Empresas\Infrastructure\Decreto\Decreto768Lookup;
 use App\Empresas\Infrastructure\Mcp\McpEmpresaClientRestFake;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -70,6 +69,242 @@ class EnriquecerEmpresaServiceTest extends TestCase
         ]);
     }
 
+    // ── el atajo por NIT ─────────────────────────────────────────────────
+
+    #[Test]
+    public function it_resolves_by_the_crm_tax_id_when_the_registry_knows_it(): void
+    {
+        // The CRM's `identificacion` IS the registry's tax id for many
+        // legal entities, and that lookup is exact and indexed.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('900123456', $row->nit);
+        $this->assertSame('6202', $row->ciiu_codigo);
+    }
+
+    #[Test]
+    public function it_rejects_a_tax_id_that_belongs_to_another_company(): void
+    {
+        // The CRM's identification may be stale or mistyped: enriching an
+        // entity with another company's data is worse than not enriching
+        // it at all, so the legal name has to look alike.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ADELA ADRIANA SIERRA CHILLON',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'estado_matricula' => 'ACTIVA',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        // The entity is the brand "ADEL": not the same company.
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900123456-7',
+            'nombre' => 'ADEL',
+            'dominio' => 'adel.com.co',
+        ]);
+
+        $result = $this->service->execute($entidad->id, 'adel.com.co');
+
+        // The tax-id match was NOT accepted: the entity is left pending a
+        // human's confirmation, with the registry's candidate on the table.
+        $this->assertSame(ServiceResultStatus::NeedsSelection, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertNull($row->nit);
+        $this->assertSame('needs_selection', $row->enrichment_status);
+    }
+
+    #[Test]
+    public function it_enriches_a_cancelled_company_even_when_the_name_is_a_brand(): void
+    {
+        // The company is GONE (cancelled). That is the whole point of
+        // looking it up: the CRM has to know so it can deactivate it
+        // instead of losing effort on it. The registry is the authority on
+        // the current name, so a brand is not a reason to refuse.
+        $this->fakeClient->setEnriquecida('830037248', [
+            'razon_social' => 'CODENSA S A ESP',
+            'nit' => '830037248',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '3514',
+            'ciiu_codigos' => ['3514'],
+            'ciiu_descripcion' => 'Suministro de energia',
+            'clase_riesgo_num' => 5,
+            'clase_riesgo_desc' => 'V',
+            'sector_economico' => 'Secundario',
+            'camara_comercio' => 'BOGOTA',
+            'matricula' => '830039',
+            'estado_matricula' => 'CANCELADA',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '8300372480',
+            'nombre' => 'Enel codensa',
+            'dominio' => 'enel.com.co',
+        ]);
+
+        $result = $this->service->execute($entidad->id, 'enel.com.co');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('830037248', $row->nit);
+        $this->assertSame('3514', $row->ciiu_codigo);
+        $this->assertSame('CANCELADA', $row->estado_registro);
+    }
+
+    #[Test]
+    public function it_does_not_use_the_tax_id_of_a_natural_person(): void
+    {
+        // A natural person's identification is a document id, not a tax id.
+        $this->fakeClient->setEnriquecida('900123456', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202'],
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-11-25T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad('Natural');
+        $entidad->forceFill(['nombre' => 'MARIA PEREZ'])->save();
+
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        // The tax-id shortcut did not fire for a natural person, so the
+        // entity was NOT enriched with the fixture that sits under the
+        // CRM's identification.
+        $this->assertSame(ServiceResultStatus::Failed, $result->status);
+        $this->assertNull(Entidad::find($entidad->id)->nit);
+    }
+
+    #[Test]
+    public function an_unreachable_mcp_server_is_retried_instead_of_swallowed(): void
+    {
+        // A crash of the MCP container used to return 'Failed': the job was
+        // CONSUMED, the entity stayed pending and the lookup was lost for
+        // good. An infrastructure failure must reach the queue, which
+        // retries it.
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setException(
+            new \App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable('MCP caído'),
+        );
+
+        $entidad = $this->makeEntidad();
+
+        $this->expectException(\App\Empresas\Infrastructure\Mcp\Exceptions\McpServerUnavailable::class);
+
+        $this->service->execute($entidad->id, 'acmein.com');
+    }
+
+    #[Test]
+    public function it_looks_the_company_up_by_its_legal_name(): void
+    {
+        // The registry matches companies by name and publishes no domain:
+        // the legal name is the term, the domain is only a hint.
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME S.A.S.',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame('ACME S.A.S.', $this->fakeClient->lastSearchName);
+    }
+
+    #[Test]
+    public function it_enriches_an_entity_without_a_domain(): void
+    {
+        // Only 69% of the entities carry a domain; the rest must still be
+        // enrichable, because the legal name is what finds the company.
+        config()->set('empresas.enable_emission', true);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900123456-8',
+            'nombre' => 'ACME S.A.S.',
+        ]);
+
+        $this->fakeClient->setCandidatos('', [
+            [
+                'razon_social' => 'ACME S.A.S.',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME S.A.S.', [
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Terciario',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $result = $this->service->execute($entidad->id, '');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('900', $row->nit);
+    }
+
     // ── kill-switch ────────────────────────────────────────────────────
 
     #[Test]
@@ -82,7 +317,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertInstanceOf(ServiceResult::class, $result);
         $this->assertSame(ServiceResultStatus::SkippedKillSwitch, $result->status);
-        $this->assertNull(EntidadEnriquecimiento::find($entidad->id)); // no annex row
+        // The kill switch leaves the entity untouched.
+        $this->assertSame('pending', Entidad::find($entidad->id)->enrichment_status);
     }
 
     // ── cache hit ──────────────────────────────────────────────────────
@@ -106,7 +342,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'enriquecido_at' => '2026-10-03T12:00:00Z',
             'enriquecimiento_hash' => str_repeat('c', 64),
         ];
-        Cache::put(CacheKeyDeriver::derive('acmein.com'), $payload, 300);
+        Cache::put(CacheKeyDeriver::derive('ACME S.A.S.'), $payload, 300);
 
         $entidad = $this->makeEntidad();
         $result = $this->service->execute($entidad->id, 'acmein.com');
@@ -153,10 +389,12 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
         $this->assertSame(1, $this->fakeClient->buscarCalls);
-        $this->assertSame(1, $this->fakeClient->consultarCalls);
+        // Two: the tax-id shortcut asks first (and finds nothing in the
+        // fake), then the record lookup for the candidate.
+        $this->assertSame(2, $this->fakeClient->consultarCalls);
 
         // Annex row exists.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
         $this->assertSame('6202', $row->ciiu_codigo);
@@ -198,9 +436,11 @@ class EnriquecerEmpresaServiceTest extends TestCase
         // PR4 extension: a placeholder annex row IS persisted (status='needs_selection')
         // so the GET /api/v1/entidad/{id}/enriquecimiento/candidatos endpoint can
         // serve the candidates list back without re-running MCP.
-        $this->assertSame(0, $this->fakeClient->consultarCalls);
+        // One: the tax-id shortcut asks first (the fake has no fixture for
+        // the NIT); the candidates never get a second-step lookup.
+        $this->assertSame(1, $this->fakeClient->consultarCalls);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('needs_selection', $row->enrichment_status);
 
@@ -244,7 +484,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::SkippedHabeas, $result->status);
-        $this->assertNull(EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first());
+        // Nothing was written: the entity stays pending.
+        $this->assertSame('pending', Entidad::find($entidad->id)->enrichment_status);
     }
 
     // ── Decreto matrix enriches the persisted payload ──────────────────
@@ -253,14 +494,6 @@ class EnriquecerEmpresaServiceTest extends TestCase
     public function decreto_lookup_runs_and_persists_class_riesgo(): void
     {
         config()->set('empresas.enable_emission', true);
-        config()->set('decreto_768.entries', [
-            '6202' => [
-                'clase_riesgo_ul_num' => 3,
-                'clase_riesgo_ul_desc' => 'Medio',
-                'sector_economico' => 'Servicios',
-                'fuente' => 'decreto_768/2022',
-            ],
-        ]);
 
         $this->fakeClient->setCandidatos('acmein.com', [
             [
@@ -275,10 +508,11 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'razon_social' => 'ACME',
             'nit' => '900',
             'numero_empleados' => 5,
+            // CIIU 6202 (software) carries class I in the Decreto table.
             'ciiu_codigo' => '6202',
             'ciiu_descripcion' => 'X',
-            'clase_riesgo_num' => 1, // overridden by Decreto if exact match
-            'clase_riesgo_desc' => 'Tercero',
+            'clase_riesgo_num' => 3, // overridden by Decreto
+            'clase_riesgo_desc' => 'MCP',
             'sector_economico' => 'Servicios',
             'fuente_origen' => 'socrata',
             'enriquecido_at' => '2026-10-03T12:00:00Z',
@@ -290,11 +524,11 @@ class EnriquecerEmpresaServiceTest extends TestCase
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         // Decreto overrode the MCP class_riesgo value:
-        $this->assertSame(3, (int) $row->clase_riesgo_ul_num);
-        $this->assertSame('Medio', $row->clase_riesgo_ul_desc);
+        $this->assertSame(1, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('I', $row->clase_riesgo_ul_desc);
     }
 
     // ── PR4: cache stampede + inflight flag ───────────────────────────────
@@ -330,8 +564,8 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad = $this->makeEntidad();
         $this->service->execute($entidad->id, 'acmein.com');
 
-        // Cache key derived from dominio.
-        $key = \App\Empresas\Application\Support\CacheKeyDeriver::derive('acmein.com');
+        // Cache key derived from the lookup term (the legal name).
+        $key = \App\Empresas\Application\Support\CacheKeyDeriver::derive('ACME S.A.S.');
         $cached = Cache::get($key);
 
         $this->assertIsArray($cached);
@@ -370,7 +604,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad = $this->makeEntidad();
         $this->service->execute($entidad->id, 'acmein.com');
 
-        $inflightKey = \App\Empresas\Application\Support\CacheKeyDeriver::derive('acmein.com') . '.inflight';
+        $inflightKey = \App\Empresas\Application\Support\CacheKeyDeriver::derive('ACME S.A.S.') . '.inflight';
         $this->assertFalse(Cache::has($inflightKey), 'inflight flag must be cleared after a successful run');
     }
 
@@ -382,7 +616,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         // Pre-populate cache with an OLD payload that would otherwise
         // short-circuit the lookup.
         Cache::put(
-            CacheKeyDeriver::derive('acmein.com'),
+            CacheKeyDeriver::derive('ACME S.A.S.'),
             [
                 'razon_social' => 'STALE',
                 'nit' => 'OLD',
@@ -430,7 +664,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame(1, $this->fakeClient->buscarCalls);
 
         // Annex row carries the FRESH values, not the cached STALE ones.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('NEW', $row->nit);
     }
@@ -467,7 +701,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $entidad->update(['dominio' => 'locked.com']);
 
         // Hold the lock externally to verify the service DOES use Cache::lock.
-        $lockKey = CacheKeyDeriver::derive('locked.com') . '.lock';
+        $lockKey = CacheKeyDeriver::derive('ACME S.A.S.') . '.lock';
         $lock = Cache::lock($lockKey, 10);
         $this->assertTrue($lock->get());
 
@@ -522,25 +756,17 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
     }
 
-    // ── PR4: Decree inference fallback when no exact match ───────────────
+    // ── PR6: the Decreto matrix overrides the MCP class ────────────────────
 
     #[Test]
-    public function decreto_inference_fallback_applies_when_no_exact_match(): void
+    public function decreto_matrix_overrides_the_mcp_risk_class(): void
     {
         config()->set('empresas.enable_emission', true);
-        config()->set('decreto_768.entries', [
-            '9999' => [
-                'clase_riesgo_ul_num' => 3,
-                'clase_riesgo_ul_desc' => 'Primario',
-                'sector_economico' => 'Primario',
-                'fuente' => 'decreto_768/2022',
-            ],
-        ]);
 
         $this->fakeClient->setCandidatos('acmein.com', [
             [
@@ -555,8 +781,93 @@ class EnriquecerEmpresaServiceTest extends TestCase
             'razon_social' => 'ACME',
             'nit' => '900',
             'numero_empleados' => 0,
-            // CIIU 8500 starts with 8 → inference → Terciario / I (1).
-            'ciiu_codigo' => '8500',
+            // CIIU 0111 (cultivo de cereales) carries class II in the
+            // Decreto 768/2022 table — the matrix wins over the MCP value.
+            'ciiu_codigo' => '0111',
+            'ciiu_descripcion' => 'Cultivo de cereales (excepto arroz)',
+            'clase_riesgo_num' => 5,
+            'clase_riesgo_desc' => 'MCP',
+            'sector_economico' => 'MCP',
+            'fuente_origen' => 'socrata',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = Entidad::find($entidad->id);
+        $this->assertNotNull($row);
+        $this->assertSame(2, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('II', $row->clase_riesgo_ul_desc);
+    }
+
+    #[Test]
+    public function the_highest_risk_among_the_registered_activities_wins(): void
+    {
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'rues',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME', [
+            'razon_social' => 'ACME',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            // The main activity is software (class I), but the company also
+            // has warehousing registered (class IV): the highest risk wins.
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202', '5310'],
+            'ciiu_descripcion' => 'Desarrollo de sistemas informaticos',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'MCP',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $entidad = $this->makeEntidad();
+        $result = $this->service->execute($entidad->id, 'acmein.com');
+
+        $this->assertSame(ServiceResultStatus::Enriched, $result->status);
+        $row = Entidad::find($entidad->id);
+        $this->assertNotNull($row);
+        $this->assertSame(4, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('IV', $row->clase_riesgo_ul_desc);
+        // Every registered activity is persisted.
+        $this->assertSame(['6202', '5310'], $row->ciiu_codigos);
+        // The sector still follows the MAIN activity.
+        $this->assertSame('Terciario', $row->sector_economico);
+    }
+
+    #[Test]
+    public function mcp_risk_class_stands_when_the_decreto_matrix_does_not_know_the_ciiu(): void
+    {
+        config()->set('empresas.enable_emission', true);
+
+        $this->fakeClient->setCandidatos('acmein.com', [
+            [
+                'razon_social' => 'ACME',
+                'nit' => '900',
+                'camara_comercio' => 'X',
+                'ciudad' => 'Y',
+                'fuente_origen' => 'socrata',
+            ],
+        ]);
+        $this->fakeClient->setEnriquecida('ACME', [
+            'razon_social' => 'ACME',
+            'nit' => '900',
+            'numero_empleados' => 0,
+            // CIIU 1234 is not in the Decreto table → no class, no inference.
+            'ciiu_codigo' => '1234',
             'ciiu_descripcion' => 'X',
             'clase_riesgo_num' => 5,
             'clase_riesgo_desc' => 'MCP',
@@ -570,11 +881,11 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $result = $this->service->execute($entidad->id, 'acmein.com');
 
         $this->assertSame(ServiceResultStatus::Enriched, $result->status);
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
-        // Inference rule for first digit '8' → Terciario / ARL class 1.
-        $this->assertSame(1, (int) $row->clase_riesgo_ul_num);
-        $this->assertSame('Terciario', $row->clase_riesgo_ul_desc);
+        // The Decreto does not list that CIIU: the MCP value stands untouched.
+        $this->assertSame(5, (int) $row->clase_riesgo_ul_num);
+        $this->assertSame('MCP', $row->clase_riesgo_ul_desc);
     }
 
     // ── PR4: homonimia persists candidates_json via repository ───────────
@@ -615,7 +926,7 @@ class EnriquecerEmpresaServiceTest extends TestCase
         $this->assertSame('222', $candidates[1]['nit']);
 
         // enrichment_status='needs_selection' is stamped on the annex row.
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('needs_selection', $row->enrichment_status);
     }

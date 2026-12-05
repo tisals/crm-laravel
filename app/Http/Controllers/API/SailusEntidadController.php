@@ -24,6 +24,12 @@ class SailusEntidadController extends Controller
             'nombre' => $entidad->nombre,
             'plan_type' => null, // No hay mapeo plan→entidad aún
             'status' => $entidad->estado,
+            // The tenant of the entity. Mercury derives the tenant of its
+            // snapshots (entities and people) from THIS field and fails
+            // closed when it is missing: without it the sync of the
+            // entities and the people cannot land in any brand.
+            'tenant_id' => app(\App\Frio\Services\FiltroTenantService::class)
+                ->tenantDeEntidad($entidad->id),
         ]);
     }
 }

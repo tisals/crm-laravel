@@ -1,0 +1,180 @@
+<?php
+
+namespace Tests\Feature\Frio;
+
+use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioEvento;
+use App\Frio\Models\FrioSuscriptor;
+use App\Models\Entidad;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\CRM\Models\Contacto;
+use Modules\CRM\Models\Oportunidad;
+use Modules\CRM\Models\Pipeline;
+use Modules\CRM\Models\PipelineEtapa;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\TestCase;
+
+/**
+ * The events of the TIS funnel (the digital diagnostic).
+ *
+ * The plugin signs the payload with an HMAC-SHA256 and the CRM verifies it:
+ * without the signature nobody can make the CRM believe that a company
+ * registered for the diagnostic (and, with it, that it authorized the
+ * contact).
+ *
+ * The registration IS the consent: the event is what records the
+ * permission and moves the company along the pipeline.
+ */
+class FrioFunnelWebhookTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const SECRETO = 'el-secreto-compartido-con-el-plugin';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.tis.webhook_secret' => self::SECRETO]);
+    }
+
+    /**
+     * Signs the payload the way the plugin does: the HMAC of the payload
+     * without the signature, and the signature itself.
+     */
+    private function payload(array $datos): array
+    {
+        $payload = [
+            'event_id' => 'uuid-de-prueba',
+            'evento' => 'funnel.test_completado',
+            'version' => '1.0',
+            'occurred_at' => gmdate('c'),
+            'site_id' => 'tecnoinnsoft.com',
+            'tenant' => 'tecnoinnsoft',
+            'datos' => $datos,
+        ];
+
+        $payload['firma'] = hash_hmac('sha256', (string) json_encode($payload), self::SECRETO);
+
+        return $payload;
+    }
+
+    private function escenario(): array
+    {
+        $pipeline = Pipeline::create([
+            'nombre' => 'Contacto frío TIS',
+            'codigo' => 'FRIO_TIS',
+            'activo' => true,
+        ]);
+
+        PipelineEtapa::create([
+            'pipeline_id' => $pipeline->id,
+            'nombre' => 'Se registro al diagnostico',
+            'orden' => 1,
+        ]);
+
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS - Diagnostico digital SG-SST',
+            'codigo' => 'TIS',
+            'marca' => 'Tecnoinnsoft',
+            'dominio' => 'tecnoinnsoft.com',
+            'pipeline_id' => $pipeline->id,
+            'tope_diario' => 900,
+            'activa' => true,
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900999888-1',
+            'nit' => '900999888',
+            'nombre' => 'INDUSTRIAS DEL NORTE S.A.S.',
+            'estado' => 'Prospecto',
+            'linea_negocio' => 'Tecnoinnsoft',
+        ]);
+
+        $contacto = Contacto::create([
+            'entidad_id' => $entidad->id,
+            'nombres' => 'Carlos',
+            'apellidos' => 'Mendoza',
+            'email_contacto' => 'sst@industriasnorte.com',
+        ]);
+
+        $suscriptor = FrioSuscriptor::create([
+            'campania_id' => $campania->id,
+            'entidad_id' => $entidad->id,
+            'contacto_id' => $contacto->id,
+            'tipo_destinatario' => 'persona_natural',
+            'base_legal' => 'persona_natural_registro_publico',
+            'autorizacion_estado' => FrioSuscriptor::AUTORIZACION_PENDIENTE,
+            'motivo_clasificacion' => 'Clasificado antes de escribirle.',
+            'estado' => FrioSuscriptor::ESTADO_ACTIVO,
+        ]);
+
+        return [$campania, $entidad, $contacto, $suscriptor, $pipeline->id];
+    }
+
+    #[Test]
+    public function un_evento_sin_firma_es_rechazado(): void
+    {
+        $this->escenario();
+
+        $this->postJson('/api/v1/frio/funnel', [
+            'evento' => 'funnel.test_completado',
+            'datos' => ['lead' => ['nit' => '900999888', 'email' => 'sst@industriasnorte.com']],
+        ])->assertStatus(401);
+    }
+
+    #[Test]
+    public function un_evento_con_firma_invalida_es_rechazado(): void
+    {
+        $this->escenario();
+
+        $this->postJson('/api/v1/frio/funnel', [
+            'evento' => 'funnel.test_completado',
+            'datos' => ['lead' => ['nit' => '900999888']],
+            'firma' => 'firma-falsa',
+        ])->assertStatus(401);
+    }
+
+    #[Test]
+    public function el_registro_en_el_diagnostico_es_el_consentimiento(): void
+    {
+        [$campania, $entidad, $contacto, $suscriptor, $pipelineId] = $this->escenario();
+
+        $response = $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => [
+                'nombre' => 'Carlos Mendoza',
+                'empresa' => 'INDUSTRIAS DEL NORTE S.A.S.',
+                'email' => 'sst@industriasnorte.com',
+                'nit' => '900999888',
+            ],
+            'datos' => ['score' => 47],
+        ]));
+
+        $response->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.procesado', true)
+            ->assertJsonPath('data.entidad_id', $entidad->id);
+
+        // The permission is recorded.
+        $suscriptor->refresh();
+        $this->assertSame(FrioSuscriptor::AUTORIZACION_AUTORIZADO, $suscriptor->autorizacion_estado);
+
+        // The event is logged.
+        $this->assertSame(1, FrioEvento::where('suscriptor_id', $suscriptor->id)
+            ->where('evento', FrioEvento::DIAGNOSTICO)->count());
+    }
+
+    #[Test]
+    public function sin_secreto_configurado_el_endpoint_rechaza_todo(): void
+    {
+        config(['services.tis.webhook_secret' => '']);
+
+        $this->escenario();
+
+        $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => ['nit' => '900999888'],
+        ]))->assertStatus(401);
+    }
+}

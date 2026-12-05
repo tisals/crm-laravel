@@ -4,15 +4,17 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Oportunidad as OportunidadEntity;
 use App\Domain\Repositories\OportunidadRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Oportunidad as EloquentOportunidad;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class EloquentOportunidadRepository extends BaseRepository implements OportunidadRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     protected function getModelClass(): string
     {
         return EloquentOportunidad::class;
@@ -38,9 +40,12 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             $query = $this->applySearch($query, $search);
         }
 
-        if (! empty($filters)) {
-            $query = $this->applyFilters($query, $filters);
-        }
+        // The scope of the commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter. For
+        // an opportunity it is the LINE of his brand, not the company.
+        $this->scopeOportunidadesDelComercial($query, 'oportunidad.entidad_id', $filters);
+
+        $query = $this->applyFilters($query, $filters);
 
         $sortBy = $sortBy ?? 'created_at';
         $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
@@ -94,12 +99,12 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
         // Trailing `%` is REQUIRED because codigos end in `-NNN`, not `-`.
         $yearPrefix = "GC-%-{$year}-%";
 
-        // Substring the last 3 chars and cast to unsigned integer so the
-        // MAX is a numeric comparison, not a lexicographic one (which would
-        // rank "999" below "1000" if the format ever expanded).
+        // The counter is read from the LAST segment of the code, whatever
+        // its width: with a fixed 3-character read, "1000" looked like
+        // "000" and the counter restarted from 1.
         $query = DB::table('oportunidad')
             ->where('codigo', 'like', $yearPrefix)
-            ->selectRaw('MAX(CAST(SUBSTRING(codigo, -3) AS UNSIGNED)) as max_n');
+            ->selectRaw("MAX(CAST(SUBSTRING_INDEX(codigo, '-', -1) AS UNSIGNED)) as max_n");
 
         // lockForUpdate() requires a transaction — caller responsibility.
         // (StoreOportunidadUseCase::execute() wraps this call in DB::transaction.)
@@ -111,30 +116,35 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
 
         $next = (int) ($maxN ?? 0) + 1;
 
-        // Explicit overflow guard — fail loud, NOT a silent sprintf wrap to 1000.
-        // Migration path documented in design.md (Decision 1): switch to a counters
-        // table or expand the format to 4+ digits.
-        if ($next > 999) {
+        // Explicit overflow guard — fail loud, NOT a silent sprintf wrap.
+        // The format grows a digit past 999 (a campaign of 7.000 companies
+        // needs more codes in a year than a 3-digit counter can hold), and
+        // the guard only fires when even that is not enough.
+        if ($next > 999999) {
             throw new \OverflowException(
-                "Opportunity code counter exceeded 999 for year {$year}. ".
-                'Migrate to a counters table or expand the format.'
+                "Opportunity code counter exceeded 999999 for year {$year}. ".
+                'Migrate to a counters table.'
             );
         }
 
-        // Return the canonical code: 2-digit semester (zero-padded) + year + counter.
+        // Return the canonical code: 2-digit semester (zero-padded) + year +
+        // counter (3 digits, growing to 4 and more when the year needs it).
         return sprintf('GC-%02d-%d-%03d', $semester, $year, $next);
     }
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('entidad_id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
+        // The filter by TENANT (the brand): an opportunity belongs to the
+        // brand of its LINE. Filtering by the company instead would list
+        // under one brand the opportunities of the other one, because a
+        // company can work with both (the portfolio is multitenant).
+        // The brand of the request, when the user may choose it (the
+        // filter of the header is the super administrator's tool).
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
+
+        if ($marcaPedida !== null) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarOportunidades($query, $marcaPedida);
         }
 
         foreach ($filters as $field => $value) {
@@ -145,7 +155,7 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
             // is_latest is handled separately at the top of paginate() via the
             // $onlyLatest flag. Skip it here so the default case doesn't add
             // a contradictory WHERE is_latest = false when the caller wants all versions.
-            if ($field === 'is_latest') {
+            if ($field === 'is_latest' || $field === 'tenant_id') {
                 continue;
             }
 

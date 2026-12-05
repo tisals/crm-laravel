@@ -56,7 +56,7 @@ async def test_socrata_query_module_importable(socrata_module) -> None:
 @pytest.mark.asyncio
 async def test_socrata_query_returns_empty_on_5xx(socrata_module, mock_transport) -> None:
     """5xx server errors MUST be swallowed → empty list (graceful)."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(503, text="Service Unavailable"))
 
@@ -69,7 +69,7 @@ async def test_socrata_query_returns_empty_on_4xx_non_429(
     socrata_module, mock_transport
 ) -> None:
     """4xx (non-429) MUST be swallowed → empty list."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(400, text="Bad Request"))
 
@@ -82,7 +82,7 @@ async def test_socrata_query_raises_rate_limit_on_429(
     socrata_module, mock_transport
 ) -> None:
     """HTTP 429 MUST raise SocrataRateLimitError."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(429, text="Too Many Requests"))
 
@@ -95,7 +95,7 @@ async def test_socrata_query_includes_app_token_header_when_provided(
     socrata_module, mock_transport
 ) -> None:
     """When app_token is provided, the X-App-Token header MUST be set."""
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -113,7 +113,7 @@ async def test_socrata_query_omits_app_token_header_when_not_provided(
     socrata_module, mock_transport
 ) -> None:
     """When app_token is None, X-App-Token MUST be absent."""
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -131,7 +131,7 @@ async def test_socrata_query_builds_url_with_where_clause(
     """The request URL MUST include a ``$where`` clause with the search term."""
     from urllib.parse import unquote
 
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -155,18 +155,22 @@ async def test_socrata_query_builds_url_with_where_clause(
 
 
 @pytest.mark.asyncio
-async def test_socrata_query_uses_post_method(
+async def test_socrata_query_uses_get_method(
     socrata_module, mock_transport
 ) -> None:
-    """Socrata queries MUST use POST (avoid URL-length issues with SoQL)."""
-    route = mock_transport.post(
+    """Socrata queries MUST use GET.
+
+    Socrata answers POST on a dataset endpoint with "authentication_required"
+    (it demands an X-App-Token), while the public GET works without one.
+    """
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
     await socrata_module.socrata_query_by_name("foo")
 
     assert route.called
-    assert route.calls[0].request.method == "POST"
+    assert route.calls[0].request.method == "GET"
 
 
 @pytest.mark.asyncio
@@ -186,14 +190,16 @@ async def test_socrata_query_returns_parsed_records(
             "municipio": "Medellin",
         },
     ]
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=fixture))
 
     result = await socrata_module.socrata_query_by_name("tecnoinnsoft")
-    assert result == fixture
     assert len(result) == 2
     assert result[0]["nit"] == "900123456-7"
+    # Every record carries the provenance the CRM expects.
+    assert result[0]["camara_comercio"] == "Cámara de Comercio de Pereira"
+    assert result[0]["fuente"] == "socrata"
 
 
 @pytest.mark.asyncio
@@ -210,7 +216,7 @@ async def test_socrata_query_handles_special_chars_in_razon_social(
     """
     from urllib.parse import unquote
 
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -236,7 +242,7 @@ async def test_socrata_query_respects_limit(
     """The query MUST include ``$limit`` with the requested value."""
     from urllib.parse import unquote
 
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -253,7 +259,7 @@ async def test_socrata_query_includes_accept_json_header(
     socrata_module, mock_transport
 ) -> None:
     """The request MUST advertise JSON acceptance."""
-    route = mock_transport.post(
+    route = mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json=[]))
 
@@ -269,7 +275,7 @@ async def test_socrata_query_returns_empty_when_body_invalid_json(
     socrata_module, mock_transport
 ) -> None:
     """Invalid JSON body MUST NOT crash the client; return []."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, text="not-json"))
 
@@ -282,7 +288,7 @@ async def test_socrata_query_returns_empty_when_body_not_a_list(
     socrata_module, mock_transport
 ) -> None:
     """Socrata MUST return a list; if it returns an object, treat as empty."""
-    mock_transport.post(
+    mock_transport.get(
         "https://www.datos.gov.co/resource/jdru-qe2j.json"
     ).mock(return_value=httpx.Response(200, json={"error": "wrong shape"}))
 

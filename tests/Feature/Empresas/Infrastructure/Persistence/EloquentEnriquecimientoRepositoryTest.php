@@ -5,8 +5,9 @@ namespace Tests\Feature\Empresas\Infrastructure\Persistence;
 use App\Empresas\Domain\Entities\EmpresaEnriquecida;
 use App\Empresas\Domain\Ports\EnriquecimientoRepository;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
+use App\Models\Contacto;
 use App\Models\Entidad;
-use App\Models\EntidadEnriquecimiento;
+use App\Models\Persona;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -15,8 +16,8 @@ use Tests\TestCase;
  * PR3 of `complementar-entidad` — work-unit 3.9 (RED).
  *
  * Verifies the Eloquent adapter fulfils the repository port:
- *   - upsert: idempotent insert-or-update keyed by entidad_id
- *   - findByEntidadId: returns the row or null
+ *   - upsert: completes the entity's own columns
+ *   - findByEntidadId: returns the entity or null
  *   - candidatos: returns the stored candidate list
  *   - needsSelection: reads the enrichment_status column
  */
@@ -42,10 +43,13 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
             'nit' => '900123456-7',
             'numero_empleados' => 25,
             'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202', '5310'],
             'ciiu_descripcion' => 'Desarrollo de sistemas',
             'clase_riesgo_num' => 1,
             'clase_riesgo_desc' => 'Terciario',
             'sector_economico' => 'Servicios',
+            'camara_comercio' => 'BOGOTA',
+            'matricula' => '1234567',
             'fuente_origen' => 'socrata',
             'enriquecido_at' => '2026-10-03T12:00:00Z',
             'enriquecimiento_hash' => str_repeat('a', 64),
@@ -58,22 +62,27 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function upsert_inserts_a_new_annex_row(): void
+    public function upsert_completes_the_entity_columns(): void
     {
         $entidad = $this->makeEntidad();
         $payload = $this->makePayload();
 
         $this->repo()->upsert($entidad->id, $payload);
 
-        $row = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->first();
+        $row = Entidad::find($entidad->id);
         $this->assertNotNull($row);
         $this->assertSame('900123456-7', $row->nit);
         $this->assertSame('6202', $row->ciiu_codigo);
+        $this->assertSame(['6202', '5310'], $row->ciiu_codigos);
+        $this->assertSame('BOGOTA', $row->camara_comercio);
+        $this->assertSame('1234567', $row->matricula);
         $this->assertSame('enriched', $row->enrichment_status);
+        // The headcount the source resolved fills the entity's own column.
+        $this->assertSame(25, $row->cantidad_empleados);
     }
 
     #[Test]
-    public function upsert_overwrites_existing_row_in_place(): void
+    public function upsert_overwrites_the_entity_in_place(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
@@ -94,39 +103,186 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
 
         $this->repo()->upsert($entidad->id, $payload2);
 
-        $rows = EntidadEnriquecimiento::where('entidad_id', $entidad->id)->get();
-        $this->assertCount(1, $rows, '1:1 contract MUST keep one row per entidad.');
-        $this->assertSame('999', $rows->first()->nit);
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('999', $row->nit);
+        $this->assertSame('6203', $row->ciiu_codigo);
     }
 
     #[Test]
-    public function find_by_entidad_id_returns_null_when_no_row(): void
+    public function upsert_keeps_the_headcount_when_the_source_does_not_know_it(): void
     {
         $entidad = $this->makeEntidad();
-        $this->assertNull($this->repo()->findByEntidadId($entidad->id));
+        $entidad->forceFill(['cantidad_empleados' => 12])->save();
+
+        $payload = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'socrata',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->repo()->upsert($entidad->id, $payload);
+
+        $this->assertSame(12, Entidad::find($entidad->id)->cantidad_empleados);
     }
 
     #[Test]
-    public function find_by_entidad_id_returns_the_eloquent_model(): void
+    public function it_records_the_legal_representative_as_a_person_and_a_contact(): void
+    {
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'tipo_sociedad' => 'SOCIEDAD COMERCIAL',
+            'organizacion_juridica' => 'SOCIEDADES POR ACCIONES SIMPLIFICADAS SAS',
+            'sigla' => 'ACME',
+            'representante_legal' => 'AADIL HMAMOUCH',
+            'representante_legal_id' => 'NNCPH1656',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        // The company keeps its legal form.
+        $row = Entidad::find($entidad->id);
+        $this->assertSame('SOCIEDAD COMERCIAL', $row->tipo_sociedad);
+        $this->assertSame('ACME', $row->sigla);
+
+        // The representative becomes a person...
+        $persona = Persona::where('nombres', 'AADIL HMAMOUCH')->first();
+        $this->assertNotNull($persona);
+        $this->assertSame('NNCPH1656', $persona->identificacion_numero);
+
+        // ...and a contact of the entity.
+        $contacto = Contacto::where('entidad_id', $entidad->id)
+            ->where('cargo', 'Representante Legal')
+            ->first();
+        $this->assertNotNull($contacto);
+        $this->assertSame($persona->id, (int) $contacto->persona_id);
+        $this->assertSame('rues', $contacto->fuente);
+    }
+
+    #[Test]
+    public function it_does_not_record_a_representative_that_is_a_company(): void
+    {
+        // 20,6% of the representatives the registry publishes are another
+        // COMPANY (they carry a legal form or a tax id), not a person.
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => '1717 FREEMASON COFFEE COMPANY S.A.S.',
+            'representante_legal_id' => '900836120',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        $this->assertSame(0, Persona::count());
+        $this->assertSame(0, Contacto::where('cargo', 'Representante Legal')->count());
+    }
+
+    #[Test]
+    public function it_does_not_record_a_representative_that_is_junk(): void
+    {
+        // 4,6% of the field is "-" or ".  .".
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => '-',
+            'representante_legal_id' => '0000000000000',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]));
+
+        $this->assertSame(0, Persona::count());
+        $this->assertSame(0, Contacto::where('cargo', 'Representante Legal')->count());
+    }
+
+    #[Test]
+    public function it_does_not_duplicate_the_representative_on_a_second_run(): void
+    {
+        $entidad = $this->makeEntidad();
+        $payload = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '900123456-7',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo de sistemas',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'representante_legal' => 'AADIL HMAMOUCH',
+            'representante_legal_id' => 'NNCPH1656',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->repo()->upsert($entidad->id, $payload);
+        $this->repo()->upsert($entidad->id, $payload);
+
+        $this->assertSame(1, Persona::count());
+        $this->assertSame(1, Contacto::where('entidad_id', $entidad->id)->count());
+    }
+
+    #[Test]
+    public function find_by_entidad_id_returns_null_when_the_entity_does_not_exist(): void
+    {
+        $this->assertNull($this->repo()->findByEntidadId(999999));
+    }
+
+    #[Test]
+    public function find_by_entidad_id_returns_the_entity(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
 
         $row = $this->repo()->findByEntidadId($entidad->id);
 
-        $this->assertInstanceOf(EntidadEnriquecimiento::class, $row);
-        $this->assertSame($entidad->id, $row->entidad_id);
+        $this->assertInstanceOf(Entidad::class, $row);
+        $this->assertSame($entidad->id, $row->id);
     }
 
     #[Test]
-    public function candidatos_returns_empty_when_no_annex_row(): void
+    public function candidatos_returns_empty_when_the_entity_has_none(): void
     {
         $entidad = $this->makeEntidad();
         $this->assertSame([], $this->repo()->candidatos($entidad->id));
     }
 
     #[Test]
-    public function candidatos_returns_empty_when_annex_has_no_candidates(): void
+    public function candidatos_returns_empty_after_the_enrichment_finished(): void
     {
         $entidad = $this->makeEntidad();
         $this->repo()->upsert($entidad->id, $this->makePayload());
@@ -146,34 +302,93 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
             ['razon_social' => 'B', 'nit' => '222', 'fuente_origen' => 'socrata'],
         ];
 
-        // recordNeedsSelection is a PR3-only helper on the Eloquent impl.
-        if (method_exists($repo, 'recordNeedsSelection')) {
-            $repo->recordNeedsSelection($entidad->id, $candidates);
-        }
+        $repo->recordNeedsSelection($entidad->id, $candidates);
 
         $this->assertSame($candidates, $repo->candidatos($entidad->id));
     }
 
     #[Test]
-    public function needs_selection_returns_false_when_no_annex(): void
+    public function needs_selection_returns_false_when_nothing_is_pending(): void
     {
         $entidad = $this->makeEntidad();
         $this->assertFalse($this->repo()->needsSelection($entidad->id));
     }
 
     #[Test]
-    public function needs_selection_returns_true_when_annex_status_is_needs_selection(): void
+    public function needs_selection_returns_true_when_the_status_is_needs_selection(): void
     {
         $entidad = $this->makeEntidad();
         /** @var EloquentEnriquecimientoRepository $repo */
         $repo = $this->app->make(EnriquecimientoRepository::class);
 
-        if (method_exists($repo, 'recordNeedsSelection')) {
-            $repo->recordNeedsSelection($entidad->id, [
-                ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
-            ]);
-        }
+        $repo->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
 
         $this->assertTrue($repo->needsSelection($entidad->id));
+    }
+
+    // ── markFailed ───────────────────────────────────────────────────────
+
+    #[Test]
+    public function mark_failed_marks_a_pending_entity_as_failed(): void
+    {
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->markFailed($entidad->id);
+
+        $this->assertSame('failed', Entidad::find($entidad->id)->enrichment_status);
+    }
+
+    #[Test]
+    public function mark_failed_does_not_downgrade_an_already_enriched_entity(): void
+    {
+        $entidad = $this->makeEntidad();
+        $this->repo()->upsert($entidad->id, $this->makePayload());
+
+        // A re-run that transiently finds nothing must not hide the data
+        // the entity already has.
+        $this->repo()->markFailed($entidad->id);
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('enriched', $row->enrichment_status);
+        $this->assertSame('900123456-7', $row->nit);
+        $this->assertSame('6202', $row->ciiu_codigo);
+    }
+
+    #[Test]
+    public function mark_failed_does_not_drop_a_pending_homonymy(): void
+    {
+        $entidad = $this->makeEntidad();
+        /** @var EloquentEnriquecimientoRepository $repo */
+        $repo = $this->app->make(EnriquecimientoRepository::class);
+
+        $repo->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
+
+        $repo->markFailed($entidad->id);
+
+        $this->assertSame('needs_selection', Entidad::find($entidad->id)->enrichment_status);
+        $this->assertCount(1, $repo->candidatos($entidad->id));
+    }
+
+    #[Test]
+    public function record_needs_selection_does_not_downgrade_an_already_enriched_entity(): void
+    {
+        $entidad = $this->makeEntidad();
+        $this->repo()->upsert($entidad->id, $this->makePayload());
+
+        // A re-run that finds an ambiguous name must not replace the data
+        // the entity already has with a question.
+        $this->repo()->recordNeedsSelection($entidad->id, [
+            ['razon_social' => 'A', 'nit' => '1', 'fuente_origen' => 'socrata'],
+        ]);
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('enriched', $row->enrichment_status);
+        $this->assertSame('900123456-7', $row->nit);
     }
 }
