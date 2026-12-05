@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Frio\Jobs\EnviarComunicadoFrioJob;
 use App\Frio\Models\FrioCampania;
+use App\Frio\Services\LatidoMotorFrio;
 use App\Frio\Services\PlanificadorEnviosService;
 use Illuminate\Console\Command;
 
@@ -32,11 +33,30 @@ class EnviarComunicadosFrioCommand extends Command
 
     public function __construct(
         private readonly PlanificadorEnviosService $planificador,
+        private readonly LatidoMotorFrio $latido,
     ) {
         parent::__construct();
     }
 
     public function handle(): int
+    {
+        $codigo = $this->enviar();
+
+        // The mark of this round: the ONLY honest proof that the engine is
+        // alive (the pre-flight reads it). It is left at the END of a round
+        // that finished well, so a round that fails does not renew it: a
+        // broken engine stops giving signs of life and the gate notices.
+        //
+        // A simulation is not a round of the engine: it must not pass for
+        // one.
+        if (! $this->option('simular')) {
+            $this->latido->registrar();
+        }
+
+        return $codigo;
+    }
+
+    private function enviar(): int
     {
         $consulta = FrioCampania::query()->where('activa', true);
 

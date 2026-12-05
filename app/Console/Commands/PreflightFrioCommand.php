@@ -7,6 +7,8 @@ use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Services\LatidoMotorFrio;
+use App\Frio\Services\PlanificadorEnviosService;
 use App\Frio\Services\ResolverPlantillasService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
@@ -33,7 +35,9 @@ use Illuminate\Support\Facades\Log;
  *   5. Is the AUDIENCE sound (valid emails, no dead mailboxes, no
  *      duplicated address)?
  *   6. Is the COPY complete (no empty placeholder, no broken link)?
- *   7. Is the ENGINE alive (it sent something recently)?
+ *   7. Is the ENGINE alive (it leaves a heartbeat on every round)?
+ *   8. Is the engine SENDING what it should be sending right now (only
+ *      when the campaign is inside its window and has somebody to send to)?
  *
  * The command exits with an error when something is not right: a campaign
  * that goes out without a working instrument is a campaign whose results
@@ -44,6 +48,30 @@ class PreflightFrioCommand extends Command
     protected $signature = 'crm:frio-preflight
         {--campana= : The code of the campaign to check (the active ones by default)}
         {--omitir-publico : Do not check the internet round-trips (offline runs)}';
+
+    /**
+     * How many minutes without a sign of life are too many.
+     *
+     * The engine runs every minute, so five minutes is five missed rounds:
+     * enough margin for a slow round, short enough to notice a dead one.
+     */
+    private const MINUTOS_LATIDO = 5;
+
+    /**
+     * How many minutes a send can be old while the engine is still
+     * considered to be sending.
+     *
+     * The sends leave one every ~32 seconds inside the window, so fifteen
+     * minutes is a very generous margin.
+     */
+    private const MINUTOS_ENVIO = 15;
+
+    public function __construct(
+        private readonly LatidoMotorFrio $latido,
+        private readonly PlanificadorEnviosService $planificador,
+    ) {
+        parent::__construct();
+    }
 
     protected $description = 'Comprueba que TODO este listo antes de una campana de contacto frio: medicion, funnel, correo, campana, audiencia, copy y motor';
 
@@ -119,6 +147,7 @@ class PreflightFrioCommand extends Command
         $comprobaciones[] = $this->audiencia($campania);
         $comprobaciones[] = $this->copy($campania, $resolver);
         $comprobaciones[] = $this->motor();
+        $comprobaciones[] = $this->enviosRecientes($campania);
 
         return $comprobaciones;
     }
@@ -391,23 +420,103 @@ class PreflightFrioCommand extends Command
 
     /**
      * The engine is alive.
+     *
+     * The proof is the HEARTBEAT the engine leaves on every round (it runs
+     * every minute), NOT the age of the last email: that one proves that a
+     * MAIL went out, not that the engine is running. A campaign that has
+     * not started yet has no recent email and the engine can be perfectly
+     * alive, and the gate said "the engine is not running" with the engine
+     * running: that blocked the send of Monday.
      */
     private function motor(): array
     {
+        $minutos = $this->latido->minutosSinLatido();
+
+        if ($minutos === null) {
+            return ['ok' => false, 'texto' => 'El motor no ha dado ninguna señal de vida: el planificador no lo esta corriendo.'];
+        }
+
+        if ($minutos > self::MINUTOS_LATIDO) {
+            return ['ok' => false, 'texto' => 'El motor no da señales de vida desde hace '.$minutos.' minutos: el planificador no lo esta corriendo.'];
+        }
+
+        return ['ok' => true, 'texto' => 'El motor esta vivo (ultimo latido hace '.$minutos.' min).'];
+    }
+
+    /**
+     * The engine is sending what it should be sending.
+     *
+     * This one only applies when the campaign SHOULD be sending right now:
+     * inside the window, on a business day, with the turn of its account
+     * and somebody to send to. Outside of that there is nothing to send,
+     * and the age of the last email says nothing about the engine.
+     */
+    private function enviosRecientes(FrioCampania $campania): array
+    {
+        $cuenta = $campania->cuentaCorreo;
+
+        if ($cuenta === null) {
+            return ['ok' => true, 'texto' => 'La campana no tiene cuenta de correo: no hay envios que medir.'];
+        }
+
+        if (! $this->deberiaEnviarAhora($campania, $cuenta)) {
+            return ['ok' => true, 'texto' => 'Ahora no hay nada que enviar: no se exige ningun envio reciente.'];
+        }
+
         $ultimo = FrioEvento::where('evento', FrioEvento::CORREO_ENVIADO)
+            ->where('campania_id', $campania->id)
             ->orderByDesc('ts')
             ->first();
 
         if ($ultimo === null) {
-            return ['ok' => true, 'texto' => 'El motor no ha enviado nada todavia (no hay referencia): se asume vivo.'];
+            return ['ok' => false, 'texto' => 'La campana deberia estar enviando ahora y no ha enviado ni un correo: el motor no esta sacando trabajo.'];
         }
 
-        $minutos = $ultimo->ts->diffInMinutes(now());
+        $minutos = (int) floor(abs($ultimo->ts->diffInMinutes(now())));
 
-        if ($minutos > 240) {
-            return ['ok' => false, 'texto' => 'El motor no envia desde hace '.round($minutos).' minutos: no esta corriendo.'];
+        if ($minutos > self::MINUTOS_ENVIO) {
+            return ['ok' => false, 'texto' => 'La campana deberia estar enviando ahora y el ultimo envio fue hace '.$minutos.' minutos.'];
         }
 
-        return ['ok' => true, 'texto' => 'El motor esta vivo (ultimo envio hace '.round($minutos).' min).'];
+        return ['ok' => true, 'texto' => 'La campana esta enviando (ultimo envio hace '.$minutos.' min).'];
+    }
+
+    /**
+     * Whether the campaign has to be sending at this very moment.
+     *
+     * It reuses the rules of the engine (the same service that picks the
+     * emails), so the gate cannot disagree with the engine about what
+     * "now" means.
+     */
+    private function deberiaEnviarAhora(FrioCampania $campania, FrioCuentaCorreo $cuenta): bool
+    {
+        // The rotation: with more than one account each one sends on its
+        // own days, and today may not be the turn of this one.
+        $totalCuentas = FrioCampania::where('activa', true)
+            ->with('cuentaCorreo')
+            ->get()
+            ->pluck('cuentaCorreo')
+            ->filter()
+            ->unique('id')
+            ->count();
+
+        if (! $this->planificador->laCuentaMandaHoy($cuenta, $totalCuentas)) {
+            return false;
+        }
+
+        // The window: outside it (and on Saturdays, Sundays and holidays)
+        // nothing goes out.
+        if (! $this->planificador->dentroDeLaJornada($cuenta)) {
+            return false;
+        }
+
+        // The rate: at the beginning of the window there is no allowance
+        // yet, so nothing has to go out.
+        if ($this->planificador->permitidosAhora($cuenta) - $this->planificador->cuotaUsada($cuenta) <= 0) {
+            return false;
+        }
+
+        // Somebody to send to.
+        return $this->planificador->elegibles($campania, 1)->isNotEmpty();
     }
 }
