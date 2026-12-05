@@ -136,10 +136,15 @@ class SailusIntegrationTest extends TestCase
 
         // A company of the directory: its tenant is the brand of its last
         // opportunity.
+        //
+        // Its NIT is NOT the one of the bot of setUp(): the index of
+        // `entidad.identificacion` is unique, and the seeder of setUp()
+        // COMMITS (it leaves the transaction open for nothing), so the bot
+        // is already in the table when this test runs.
         $empresa = Entidad::create([
             'tipo_persona' => 'Juridica',
             'tipo_id' => 'NIT',
-            'identificacion' => '999999999-9',
+            'identificacion' => '999999999-8',
             'nombre' => 'Empresa del directorio',
             'estado' => 'Cliente',
         ]);
