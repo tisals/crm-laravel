@@ -109,6 +109,19 @@ class SailusIntegrationTest extends TestCase
     #[Test]
     public function sailus_entidad_devuelve_el_tenant_de_la_empresa()
     {
+        // The seed brings the real tenant of the house. This test creates
+        // its own tenant of the same brand, and the tenant of a company is
+        // resolved BY DOMAIN (tenantDeEntidad): with two entities sharing
+        // 'tecnoinnsoft.com' the answer is the seeded one and not this
+        // test's. The test owns the domain it uses.
+        $tenantsSembrados = DB::table('entidad')
+            ->where('dominio', 'tecnoinnsoft.com')
+            ->pluck('id');
+
+        DB::table('entidad_usuario')->whereIn('entidad_id', $tenantsSembrados)->delete();
+        DB::table('app_entidad')->whereIn('entidad_id', $tenantsSembrados)->delete();
+        DB::table('entidad')->whereIn('id', $tenantsSembrados)->delete();
+
         $tenant = Entidad::create([
             'tipo_persona' => 'Juridica',
             'nombre' => 'Tecnoinnsoft SAS BIC',
