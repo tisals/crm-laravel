@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\API;
 
+use App\Models\Ciudad;
 use App\Models\Entidad;
 use App\Models\Producto;
+use App\Models\Rol;
 use App\Models\Usuario;
-use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Modules\CRM\Models\Pipeline;
+use Modules\CRM\Models\PipelineEtapa;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -22,7 +25,39 @@ class SailusIntegrationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->seed(DatabaseSeeder::class);
+
+        // The seed of the whole CRM is NOT used here, and it CANNOT be
+        // used: the maestro seeder truncates tables, and in MySQL a
+        // TRUNCATE is DDL, which COMMITS implicitly. That kills the
+        // transaction of the test, and the savepoints of the application
+        // break with it ("SAVEPOINT trans3 does not exist"): the webhook
+        // works inside a transaction, so it died with it. It also made this
+        // class take 35 minutes.
+        //
+        // What this class really needs is here, and it is small: a role
+        // (the user points to it), the pipeline of the quotation and its
+        // first stage (the ingestion of a lead creates an opportunity
+        // there). The pipeline and the stage come from the migrations, so
+        // they are only ENSURED here: the ingestion needs them to exist.
+        $rol = Rol::create(['nombre' => 'Super Admin', 'estado' => 'Activo']);
+
+        $pipeline = Pipeline::firstOrCreate(
+            ['codigo' => 'COTIZACION'],
+            ['nombre' => 'Cotizacion', 'habilitado' => true],
+        );
+
+        PipelineEtapa::firstOrCreate(
+            ['pipeline_id' => $pipeline->id, 'nombre' => 'Borrador'],
+            ['orden' => 0, 'habilitado' => true],
+        );
+
+        // The ingestion defaults the city of a new entity to Medellin
+        // (ResolveOrCreateEntidad: 'ciudad_cod' => $data['ciudad_cod'] ?? '05001'),
+        // so Medellin has to exist or the foreign key of the entity rejects it.
+        Ciudad::firstOrCreate(
+            ['cod_municipio' => '05001'],
+            ['nombre' => 'Medellin', 'departamento' => 'Antioquia'],
+        );
 
         Entidad::create([
             'tipo_persona' => 'Juridica',
@@ -37,7 +72,7 @@ class SailusIntegrationTest extends TestCase
             'nombre' => 'Test',
             'email' => 'test@sailus.dev',
             'password_hash' => bcrypt('password'),
-            'rol_id' => 1,
+            'rol_id' => $rol->id,
             'estado' => 'Activo',
         ]);
         $this->token = $user->createToken('test')->plainTextToken;
@@ -109,19 +144,10 @@ class SailusIntegrationTest extends TestCase
     #[Test]
     public function sailus_entidad_devuelve_el_tenant_de_la_empresa()
     {
-        // The seed brings the real tenant of the house. This test creates
-        // its own tenant of the same brand, and the tenant of a company is
-        // resolved BY DOMAIN (tenantDeEntidad): with two entities sharing
-        // 'tecnoinnsoft.com' the answer is the seeded one and not this
-        // test's. The test owns the domain it uses.
-        $tenantsSembrados = DB::table('entidad')
-            ->where('dominio', 'tecnoinnsoft.com')
-            ->pluck('id');
-
-        DB::table('entidad_usuario')->whereIn('entidad_id', $tenantsSembrados)->delete();
-        DB::table('app_entidad')->whereIn('entidad_id', $tenantsSembrados)->delete();
-        DB::table('entidad')->whereIn('id', $tenantsSembrados)->delete();
-
+        // The tenant of the house is NOT seeded here (see setUp): this
+        // test creates its own tenant of the brand, and the tenant of a
+        // company is resolved BY DOMAIN (tenantDeEntidad), so the domain
+        // it uses has to be its own.
         $tenant = Entidad::create([
             'tipo_persona' => 'Juridica',
             'nombre' => 'Tecnoinnsoft SAS BIC',
