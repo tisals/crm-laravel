@@ -30,6 +30,16 @@ $testEnv = [
 ];
 
 foreach ($testEnv as $key => $value) {
+    // Un valor que YA viene en el entorno gana. En la CI el job corre en la
+    // VM del runner (no dentro de un contenedor), asi que el service
+    // container de MariaDB se alcanza por 127.0.0.1: forzar 'mariadb' hacia
+    // que el DNS no resuelva y TODOS los tests mueran con
+    // 'getaddrinfo for mariadb failed'. En local el valor ya es 'mariadb'
+    // (el alias de la red de Docker), asi que nada cambia.
+    if ($key === 'DB_HOST' && ($prev = getenv($key)) !== false && $prev !== '') {
+        continue;
+    }
+
     $_ENV[$key] = $value;
     $_SERVER[$key] = $value;
     putenv("{$key}={$value}");
