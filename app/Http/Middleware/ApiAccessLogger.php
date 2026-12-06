@@ -73,18 +73,30 @@ class ApiAccessLogger
 
     private function logAccess(array $context): void
     {
-        // Separar logs por nivel de severidad
-        $statusCode = $context['status_code'];
+        // Un log que no se puede escribir NUNCA puede tumbar la peticion: la
+        // API respondio bien y el problema esta en el archivo de log. Sin
+        // esto, el archivo diario del canal 'api' del dia (lo crea el
+        // primero que escribe, y los loops del contenedor corren como root)
+        // quedaba del root, PHP-FPM (www-data) no lo podia escribir, cada
+        // peticion lanzaba una excepcion y la pagina de error se colgaba
+        // hasta que nginx la cortaba a los 60 s: 504 en toda la API con la
+        // aplicacion perfectamente sana.
+        try {
+            $statusCode = $context['status_code'];
 
-        if ($statusCode >= 500) {
-            // Error del servidor
-            Log::error('API Error', $context);
-        } elseif ($statusCode >= 400) {
-            // Error del cliente (4xx)
-            Log::warning('API Client Error', $context);
-        } else {
-            // Éxito (2xx, 3xx)
-            Log::channel('api')->info('API Access', $context);
+            if ($statusCode >= 500) {
+                // Error del servidor
+                Log::error('API Error', $context);
+            } elseif ($statusCode >= 400) {
+                // Error del cliente (4xx)
+                Log::warning('API Client Error', $context);
+            } else {
+                // Éxito (2xx, 3xx)
+                Log::channel('api')->info('API Access', $context);
+            }
+        } catch (\Throwable $e) {
+            // El log se perdio, la peticion no.
+            error_log('api access log could not be written: '.$e->getMessage());
         }
     }
 }
