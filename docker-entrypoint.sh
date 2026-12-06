@@ -4,7 +4,7 @@ set -e
 cd /var/www/html
 
 # Asegurar permisos de logs (PHP-FPM corre como www-data)
-chown -R www-data:www-data storage/logs storage/framework bootstrap/cache 2>/dev/null || true
+chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 
 # Limpiar flag stale: si existe .migrated pero la DB no tiene tablas, resetear
 if [ -f storage/framework/.migrated ]; then
@@ -119,8 +119,14 @@ php-fpm -D
 #
 # `schedule:run` ejecuta lo que toque y sale; el loop lo llama cada
 # minuto, que es lo que hace el cron de Laravel en cualquier lado.
+#
+# Los loops corren como www-data (como PHP-FPM). Si corrieran como root,
+# el archivo diario de access que crea el canal 'api' naceria del root y
+# PHP-FPM no lo podria escribir: cada peticion de la API lanzaba una
+# excepcion y la pagina de error se colgaba hasta que nginx la cortaba a
+# los 60 s, o sea 504 en toda la API con la app perfectamente sana.
 while true; do
-    php artisan schedule:run 2>&1 || true
+    su www-data -s /bin/sh -c "php artisan schedule:run" 2>&1 || true
     sleep 60
 done &
 

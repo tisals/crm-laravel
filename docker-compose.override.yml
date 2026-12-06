@@ -9,7 +9,7 @@ services:
       - /bin/sh
       - -c
       - |
-        chown -R www-data:www-data storage/logs storage/framework bootstrap/cache 2>/dev/null || true
+        chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
         # Migración idempotente (skip si .migrated flag existe y tablas están pobladas)
         if [ -f storage/framework/.migrated ]; then
                     TABLE_COUNT=$$(php -r "try { echo @(new PDO('mysql:host='.getenv('DB_HOST').';port='.getenv('DB_PORT').';dbname='.getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD')))->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn(); } catch (Exception) { echo '0'; }" 2>/dev/null)
@@ -30,8 +30,12 @@ services:
         NGINX_PID=$$!
         # Loop ProcessWebhookOutbox cada 30s (en background)
         # Skippea eventos sin consumer (app.upserted) — ver ProcessWebhookOutbox
+        #
+        # Los loops corren como www-data (como PHP-FPM): si corrieran como
+        # root, el archivo diario de access que crea el canal 'api' naceria
+        # del root y PHP-FPM no lo podria escribir -> 504 en toda la API.
         while true; do
-          php artisan app:process-webhook-outbox 2>&1 || true
+          su www-data -s /bin/sh -c "php artisan app:process-webhook-outbox" 2>&1 || true
           sleep 30
         done &
         # Loop del scheduler de Laravel (cada 60s).
@@ -40,7 +44,7 @@ services:
         # planificador de grupos (crm:frio-planificar, cada hora) ni los
         # snapshots del dashboard (crm:refresh-dashboard-snapshot).
         while true; do
-          php artisan schedule:run 2>&1 || true
+          su www-data -s /bin/sh -c "php artisan schedule:run" 2>&1 || true
           sleep 60
         done &
         # Esperar nginx (mantiene el container vivo)
