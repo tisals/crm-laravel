@@ -57,6 +57,26 @@ jobs:
     - name: Generate app key
       run: php artisan key:generate --ansi
 
+    # --------------------------------------------------
+    # MariaDB del servicio: el healthcheck del contenedor dice que esta
+    # vivo, pero el DNS interno del runner todavia no resuelve 'mariadb'
+    # y la migracion falla con 'getaddrinfo for mariadb failed'. Sin esta
+    # espera la CI muere en "Run migrations" y los tests ni corren.
+    # --------------------------------------------------
+    - name: Wait for MariaDB readiness
+      run: |
+        for i in $(seq 1 30); do
+          if docker exec ${{ job.services.mariadb.id }} mariadb-admin ping -uroot -psailus_root_dev --silent; then
+            echo "MariaDB is ready"
+            exit 0
+          fi
+          echo "MariaDB not ready (attempt $i/30)"
+          sleep 2
+        done
+        echo "::error::MariaDB did not become ready within 60s; service logs follow"
+        docker logs ${{ job.services.mariadb.id }} 2>&1 | tail -100
+        exit 1
+
     - name: Run migrations
       env:
         DB_HOST: mariadb
