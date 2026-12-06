@@ -32,7 +32,12 @@
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="DB_CONNECTION" value="mysql" force="true"/>
-        <env name="DB_HOST" value="mariadb" force="true"/>
+        <!-- DB_HOST SIN force: en la CI el job corre en la VM del runner y el
+             service container de MariaDB se alcanza por 127.0.0.1. Con force
+             este valor pisaba al del entorno y los tests morian con
+             'getaddrinfo for mariadb failed'. En local el valor del entorno
+             ya es 'mariadb' (el alias de la red de Docker). -->
+        <env name="DB_HOST" value="mariadb"/>
         <env name="DB_PORT" value="3306" force="true"/>
         <env name="DB_DATABASE" value="crm_testing" force="true"/>
         <env name="DB_USERNAME" value="root" force="true"/>
