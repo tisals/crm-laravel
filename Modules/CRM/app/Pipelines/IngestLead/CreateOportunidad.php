@@ -29,9 +29,15 @@ class CreateOportunidad
                 ->where('nombre', 'Borrador')
                 ->first();
 
-            // Resolve next sequence code GC-...
+            // Resolve next sequence code GC-... The repository needs the
+            // calendar window (year, semester). IngestLeadAction already
+            // wraps this pipeline in a DB::transaction, so the counter's
+            // lockForUpdate() serializes against concurrent inserts.
             $repo = new EloquentOportunidadRepository;
-            $codigo = $repo->getNextCodigo();
+            $codigo = $repo->getNextCodigo(
+                (int) now()->format('Y'),
+                (int) now()->format('n') <= 6 ? 1 : 2,
+            );
 
             $oportunidad = Oportunidad::create([
                 'codigo' => $codigo,
