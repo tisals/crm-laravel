@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [ main, staging ]
+  # Sin filtro de ramas: la cadena de PRs apiladas apunta a la rama del
+  # tramo anterior (no a main/staging), y con el filtro esos PRs no
+  # correrian la CI nunca.
   pull_request:
-    branches: [ main, staging ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,9 +59,30 @@ jobs:
     - name: Generate app key
       run: php artisan key:generate --ansi
 
+    # --------------------------------------------------
+    # MariaDB del servicio: el job corre en la VM del runner (no dentro de
+    # un contenedor), asi que el service container se alcanza por 127.0.0.1
+    # y NO por el hostname 'mariadb'. Con 'mariadb' la migracion moria con
+    # 'getaddrinfo for mariadb failed' y la CI estaba roja desde el 16 de
+    # octubre sin llegar a correr un solo test.
+    # --------------------------------------------------
+    - name: Wait for MariaDB readiness
+      run: |
+        for i in $(seq 1 30); do
+          if docker exec ${{ job.services.mariadb.id }} mariadb-admin ping -uroot -psailus_root_dev --silent; then
+            echo "MariaDB is ready"
+            exit 0
+          fi
+          echo "MariaDB not ready (attempt $i/30)"
+          sleep 2
+        done
+        echo "::error::MariaDB did not become ready within 60s; service logs follow"
+        docker logs ${{ job.services.mariadb.id }} 2>&1 | tail -100
+        exit 1
+
     - name: Run migrations
       env:
-        DB_HOST: mariadb
+        DB_HOST: 127.0.0.1
         DB_PORT: 3306
         DB_DATABASE: crm_testing
         DB_USERNAME: root
@@ -68,7 +91,7 @@ jobs:
 
     - name: Run tests
       env:
-        DB_HOST: mariadb
+        DB_HOST: 127.0.0.1
         DB_PORT: 3306
         DB_DATABASE: crm_testing
         DB_USERNAME: root
