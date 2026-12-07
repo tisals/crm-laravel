@@ -3,6 +3,7 @@
 namespace App\Frio\Jobs;
 
 use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
@@ -40,6 +41,11 @@ class EnviarComunicadoFrioJob implements ShouldQueue
     public function __construct(
         public int $suscriptorId,
         public int $pasoId,
+        // The mailbox this email leaves through. The engine spreads the day
+        // among the mailboxes (the provider's limit is per mailbox), so the
+        // job has to know which one it is: without this, every email would
+        // leave through the account of the campaign.
+        public ?int $cuentaId = null,
     ) {}
 
     public function handle(
@@ -91,7 +97,13 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
-        $cuenta = $campania->cuentaCorreo;
+        // The mailbox this email leaves through: the one the engine chose
+        // (the day is spread among them), or the account of the campaign
+        // when the job was queued before (the old jobs, already in the
+        // queue, do not carry it).
+        $cuenta = $this->cuentaId !== null
+            ? FrioCuentaCorreo::find($this->cuentaId)
+            : $campania->cuentaCorreo;
 
         if ($cuenta === null || ! $cuenta->estaConfigurada()) {
             return;
