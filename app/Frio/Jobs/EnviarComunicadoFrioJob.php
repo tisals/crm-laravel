@@ -9,6 +9,7 @@ use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\PlanificadorEnviosService;
 use App\Frio\Services\ReboteService;
 use App\Frio\Services\ResolverPlantillasService;
+use App\Frio\Services\TokenTrackingService;
 use App\Mail\ComunicadoFrioMail;
 use App\Models\Seguimiento;
 use Illuminate\Bus\Queueable;
@@ -198,6 +199,19 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return false;
         }
 
+        // The pixel of the open: the only thing of the message that the
+        // client fetches by itself. Without it the campaign knows that the
+        // mail was sent, but not that it was read.
+        $pixel = null;
+
+        if (filled(config('frio.tracking_base'))) {
+            $pixel = app(TokenTrackingService::class)->url(
+                $suscriptor,
+                TokenTrackingService::TIPO_APERTURA,
+                (string) $campania->dominio,
+            );
+        }
+
         Mail::mailer('frio')
             ->send(new ComunicadoFrioMail(
                 $contenido['asunto'],
@@ -205,6 +219,7 @@ class EnviarComunicadoFrioJob implements ShouldQueue
                 $destinatario,
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: $campania->marca,
+                $pixel,
             ));
 
         return true;
