@@ -96,7 +96,9 @@ Un cordial saludo,
 PS. En el próximo correo le cuento por qué cuatro áreas distintas (SST, calidad, la financiera y las ventas) fallan siempre por la misma causa. Todavía no se la digo.
 
 --
-Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}} | Remitente: {{remitente_email}}
+Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}}
+
+Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo o se registro a alguna de nuestras listas de correo (deseguridad.net o Tecnoinnsoft.com). Tecnoinnsoft trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
                 'cta_etiqueta' => 'Contestar con una palabra',
                 'cta_url' => '{{DIAGNOSTICO_LINK}}',
@@ -133,7 +135,9 @@ Un cordial saludo,
 PS. En dos días le cuento exactamente qué va a ver cuando haga el diagnóstico, paso por paso. Y le aviso: son veinte minutos, no una hora.
 
 --
-Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}} | Remitente: {{remitente_email}}
+Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}}
+
+Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo o se registro a alguna de nuestras listas de correo (deseguridad.net o Tecnoinnsoft.com). Tecnoinnsoft trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
                 'cta_etiqueta' => 'Hacer el diagnostico',
                 'cta_url' => '{{DIAGNOSTICO_LINK}}',
@@ -178,7 +182,9 @@ Un cordial saludo,
 PS. Lo peor que le puede pasar en esta sesión es descubrir que sus procesos ya están optimizados y quedarse con la duda gratis. En dos días le escribo por última vez en esta serie, y le cuento cómo seguimos en contacto sin molestarle.
 
 --
-Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}} | Remitente: {{remitente_email}}
+Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}}
+
+Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo o se registro a alguna de nuestras listas de correo (deseguridad.net o Tecnoinnsoft.com). Tecnoinnsoft trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
                 'cta_etiqueta' => 'Ver lo que va a ver',
                 'cta_url' => '{{DIAGNOSTICO_LINK}}',
@@ -215,7 +221,7 @@ Un cordial saludo,
 {{SENDER_NAME}}
 
 --
-Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo. {{empresa}} trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
+Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo o se registro a alguna de nuestras listas de correo (deseguridad.net o Tecnoinnsoft.com). Tecnoinnsoft trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
                 'cta_etiqueta' => 'Ver lo que publicamos',
                 'cta_url' => '{{BOLETIN_LINK}}',

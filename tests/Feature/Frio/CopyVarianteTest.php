@@ -108,4 +108,53 @@ class CopyVarianteTest extends TestCase
         $this->assertSame($cuerpoAntes, $despues->cuerpo, 'El paso de permiso es el legal: no se toca.');
         $this->assertSame(FrioPaso::ESTADO_APROBADO, $despues->estado);
     }
+
+    /**
+     * EVERY message has to say WHY it is being sent.
+     *
+     * The legal basis (the company appears in the public registry of minimum
+     * standards, and the treatment of its contact's personal data) is the
+     * informed consent: it has to travel with every message, not only with
+     * the one that asks for the permission or with the last one. A campaign
+     * whose middle messages arrive without it sends them without the
+     * recipient knowing why.
+     */
+    #[Test]
+    public function todos_los_pasos_de_las_dos_copias_traen_el_aviso_legal(): void
+    {
+        foreach ([CopiaCampanaTis::class, CopiaCampanaTisVariante::class] as $servicio) {
+            $pasos = $servicio::pasos();
+
+            $this->assertCount(5, $pasos, $servicio.' deberia tener los cinco pasos de la serie.');
+
+            foreach ($pasos as $paso) {
+                $this->assertStringContainsString(
+                    'aparece en el registro público de autoevaluación',
+                    $paso['cuerpo'],
+                    'El paso '.$paso['orden'].' de '.$servicio.' no explica por que recibe este mensaje.'
+                );
+
+                $this->assertStringContainsString(
+                    'trata sus datos personales',
+                    $paso['cuerpo'],
+                    'El paso '.$paso['orden'].' de '.$servicio.' no avisa del tratamiento de sus datos.'
+                );
+
+                // Quien trata los datos personales es el que envia el
+                // mensaje, no la empresa que aparece en el registro.
+                $this->assertStringContainsString(
+                    'Tecnoinnsoft trata sus datos personales',
+                    $paso['cuerpo'],
+                    'El paso '.$paso['orden'].' de '.$servicio.' le endosa el tratamiento de datos a la empresa.'
+                );
+
+                // Y el remitente va UNA vez (se duplico al pegar el aviso).
+                $this->assertSame(
+                    1,
+                    substr_count($paso['cuerpo'], 'Remitente:'),
+                    'El paso '.$paso['orden'].' de '.$servicio.' repite el Remitente.'
+                );
+            }
+        }
+    }
 }
