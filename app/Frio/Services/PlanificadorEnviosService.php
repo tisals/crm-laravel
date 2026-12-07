@@ -281,6 +281,27 @@ class PlanificadorEnviosService
     }
 
     /**
+     * How many emails a SINGLE round may send.
+     *
+     * The accumulated allowance of the day cannot be dumped in one round:
+     * the mail provider has a limit of its own (Hostinger answers 451
+     * "Ratelimit exceeded" past ~100 per hour) and a batch of 187 burned
+     * the account on 2026-12-07, when the engine came back from a window
+     * that had already run for 106 minutes. A round sends what the window
+     * allowed in the minute that went by: one or two.
+     */
+    public function permitidosPorMinuto(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
+    {
+        $momento = $this->calendario->local($momento ?? now());
+
+        $ahora = $this->permitidosAhora($cuenta, $momento);
+        $haceUnMinuto = $this->permitidosAhora($cuenta, $momento->copy()->subMinute());
+
+        // At least one: a round that sends nothing never advances the day.
+        return max(1, $ahora - $haceUnMinuto);
+    }
+
+    /**
      * The rate of the account, in emails per hour.
      *
      * It is the explicit one when it is set, and the derived one

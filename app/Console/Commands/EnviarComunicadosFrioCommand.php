@@ -111,6 +111,15 @@ class EnviarComunicadosFrioCommand extends Command
             $permitidos = $this->planificador->permitidosAhora($cuenta);
             $restante = $permitidos - $usados;
 
+            // The accumulated allowance CANNOT be dumped in one round: the
+            // mail provider has a limit of its own (Hostinger answers 451
+            // "Ratelimit exceeded" past ~100 per hour). On 2026-12-07 the
+            // engine came back from a window that had already run 106
+            // minutes and sent 187 emails at once: the account was rate
+            // limited and the rest of the campaign failed. A round sends
+            // what the window allowed in the minute that went by.
+            $restante = min($restante, $this->planificador->permitidosPorMinuto($cuenta));
+
             if ($restante <= 0) {
                 $this->line("  {$campania->codigo}: la tasa todavía no da más (enviados {$usados}, permitidos {$permitidos}).");
 
