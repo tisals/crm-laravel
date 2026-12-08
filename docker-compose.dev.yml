@@ -47,6 +47,16 @@ services:
       # The phpunit.xml lives in the repo but was baked into the image, so the
       # container ran a stale copy (different env vars, no memory limit).
       - ./phpunit.xml:/var/www/html/phpunit.xml
+      # The entrypoint and the scripts of `docker/` are mounted LIVE (and
+      # not baked in the image): the boot logic is the part that breaks
+      # the app the most (the APP_KEY, the seed, the migrations) and it
+      # has to be editable without rebuilding the image. The first mount
+      # is the one that RUNS (`/usr/local/bin/docker-entrypoint.sh` is the
+      # ENTRYPOINT of the image); the second one is the copy inside the
+      # app, the one the tests read.
+      - ./docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro
+      - ./docker-entrypoint.sh:/var/www/html/docker-entrypoint.sh:ro
+      - ./docker:/var/www/html/docker:ro
       - ./.env:/var/www/html/.env
       - ./vendor:/var/www/html/vendor
       - ./Modules:/var/www/html/Modules

@@ -6,24 +6,6 @@ cd /var/www/html
 # Asegurar permisos de logs (PHP-FPM corre como www-data)
 chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 
-# Cuantas tablas tiene la base. Es lo que decide si esto es una
-# INSTALACION (la base esta vacia: hay que sembrarla) o un REINICIO (los
-# datos ya estan: la siembra NO se vuelve a correr).
-#
-# Se cuenta SIEMPRE, no solo cuando existe el flag: si la base se creo
-# despues (un `docker compose up` con la base nueva), el flag viejo no
-# dice nada del estado real.
-TABLE_COUNT=$(php -r "
-    try {
-        \$pdo = new PDO('mysql:host=${DB_HOST};port=${DB_PORT:-3306};dbname=${DB_DATABASE}', '${DB_USERNAME}', '${DB_PASSWORD}');
-        \$stmt = \$pdo->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"${DB_DATABASE}\"');
-        echo \$stmt->fetchColumn();
-    } catch (Exception \$e) { echo '0'; }
-" 2>/dev/null)
-if [ -z "$TABLE_COUNT" ]; then
-    TABLE_COUNT=0
-fi
-
 # Si no hay .env, crearlo
 if [ ! -f .env ]; then
     cp .env.example .env 2>/dev/null || true
@@ -39,11 +21,22 @@ fi
 #
 # Ademas el .env esta montado desde el host: un reinicio que cambia la
 # clave rompia tambien al worker, que comparte el mismo archivo.
-if sh /var/www/html/docker/ensure-app-key.sh /var/www/html/.env 2>/dev/null; then
+#
+# El script decide: 0 = hay clave utilizable, 1 = no hay ninguna,
+# 2 = no se pudo leer el archivo. En el 2 NO se genera nada (una clave
+# cambiada sin motivo dejaria huerfana toda la base) y el contenedor no
+# arranca: es mejor que quedarse mudo.
+CODIGO_APP_KEY=0
+sh /var/www/html/docker/ensure-app-key.sh /var/www/html/.env || CODIGO_APP_KEY=$?
+
+if [ "$CODIGO_APP_KEY" = "0" ]; then
     echo "-> APP_KEY presente, se conserva" >&2
-else
+elif [ "$CODIGO_APP_KEY" = "1" ]; then
     echo "-> No hay APP_KEY utilizable, se genera uno" >&2
     php artisan key:generate --force 2>&1 || true
+else
+    echo "-> ERROR: no se pudo leer el APP_KEY del .env. NO se genera ninguno (cambiarlo dejaria huerfanas todas las claves cifradas)." >&2
+    exit 1
 fi
 
 # Crear base de datos si no existe (mysql/mariadb)
@@ -100,15 +93,52 @@ PHPEOF
     fi
 fi
 
+# El estado de la base ANTES de migrar: vacia (instalacion nueva) o con
+# el esquema (un reinicio). Lo decide `crm:base-vacia`, que usa las
+# MISMAS credenciales que la aplicacion (las del .env) y devuelve un
+# codigo por caso: 0 = vacia, 1 = con esquema, 2 = no se pudo leer.
+#
+# La base puede no estar lista todavia (es otro contenedor): se reintenta
+# un rato. Un 2 (no se pudo leer) NO es una base vacia: con el error
+# confundido con "vacia", la siembra de 15 minutos corria contra una base
+# VIVA.
+CODIGO_BASE=2
+INTENTO_BASE=1
+while [ "$INTENTO_BASE" -le 6 ]; do
+    CODIGO_BASE=0
+    php artisan crm:base-vacia >/dev/null 2>&1 || CODIGO_BASE=$?
+    if [ "$CODIGO_BASE" != "2" ]; then
+        break
+    fi
+    echo "-> Todavia no se puede leer la base (intento $INTENTO_BASE/6), se reintenta en 10 s" >&2
+    sleep 10
+    INTENTO_BASE=$((INTENTO_BASE + 1))
+done
+
 # Las migraciones se aplican en CADA arranque: son idempotentes (solo
 # corren lo que falta) y un despliegue que trae una migracion nueva tiene
 # que aplicarla sin que nadie se acuerde. Con el flag `.migrated` la
 # migracion nueva se quedaba sin aplicar para siempre.
-if php artisan migrate --force 2>&1; then
-    echo "-> Migrations OK" >&2
-    touch storage/framework/.migrated
-else
+#
+# Si la base todavia no responde, se reintenta. Si al final no se puede,
+# el contenedor NO arranca: es mejor que servir la API con un esquema
+# viejo (y que el reinicio automatico lo vuelva a intentar).
+MIGRADO=0
+INTENTO_MIG=1
+while [ "$INTENTO_MIG" -le 6 ]; do
+    if php artisan migrate --force 2>&1; then
+        echo "-> Migrations OK" >&2
+        MIGRADO=1
+        break
+    fi
+    echo "-> La migracion fallo (intento $INTENTO_MIG/6), se reintenta en 10 s" >&2
+    sleep 10
+    INTENTO_MIG=$((INTENTO_MIG + 1))
+done
+
+if [ "$MIGRADO" -ne 1 ]; then
     echo "-> MIGRATION FAILED (check DB credentials, APP_KEY, and DB server)" >&2
+    exit 1
 fi
 
 # La siembra SOLO en una instalacion nueva (la base estaba vacia).
@@ -120,14 +150,14 @@ fi
 #
 # Para rehacer los datos a proposito esta `crm:reset` (que envuelve
 # migrate:fresh --seed).
-if [ "$TABLE_COUNT" = "0" ]; then
+if [ "$CODIGO_BASE" = "0" ]; then
     if php artisan db:seed --force 2>&1; then
         echo "-> Seeders OK" >&2
-        touch storage/framework/.seeded
     else
         echo "-> Seeder error (non-fatal)" >&2
-        touch storage/framework/.seeded
     fi
+else
+    echo "-> La base ya tiene datos (o no se pudo leer): no se siembra" >&2
 fi
 
 # Descubrir paquetes (reemplaza post-autoload-dump)

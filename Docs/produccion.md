@@ -36,8 +36,10 @@ config (el archivo local `docker/tunnel-ingress.yml` es solo documentacion).
    - descomentar el `curl` del paso "Trigger EasyPanel deploy" de `.github/workflows/ci.yml`.
 3. **Falta un compose de produccion del CRM**: hoy solo hay `docker-compose.dev.yml`. Mercury ya tiene
    `docker-compose.prod.yml` y `docker-compose.staging.yml`, y ese es el modelo a copiar.
-4. El `docker-entrypoint.sh` ya migra y siembra al arrancar (idempotente, con el flag `.migrated`), asi
-   que el deploy no necesita pasos extra de migracion.
+4. El `docker-entrypoint.sh` aplica las **migraciones** en cada arranque (son idempotentes: solo
+   corre lo que falta), asi que el deploy no necesita pasos extra de migracion. La **siembra**
+   (los CSV) solo corre cuando la base esta **vacia** (instalacion nueva): correrla en cada
+   reinicio mutaba datos vivos y tardaba 15 minutos con la API abajo.
 
 ## 3. Los datos: la campana no se copia sola
 

@@ -50,11 +50,13 @@ La seed completa tarda ~2 minutos (la mayor parte en oportunidades).
 ### Reset rápido (sin reseed)
 
 ```bash
-docker exec crm-laravel-dev rm storage/framework/.migrated
 docker restart crm-laravel-dev
 ```
 
-El entrypoint corre `migrate --seed` automático si detecta que no hay migraciones ejecutadas.
+El entrypoint aplica las migraciones en **cada** arranque (son idempotentes: solo corre lo que
+falta), así que un reinicio ya aplica las migraciones nuevas. La siembra **no** se repite: solo
+corre cuando la base está vacía (instalación nueva). Para rehacer los datos a propósito:
+`php artisan crm:reset --force`.
 
 ### Prueba rápida brands endpoint
 
