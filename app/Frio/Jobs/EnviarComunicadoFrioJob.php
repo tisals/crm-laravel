@@ -180,17 +180,10 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         FrioCampania $campania,
     ): bool {
         // The account's own transport: the credentials are decrypted here
-        // and never leave the process.
-        config(['mail.mailers.frio' => [
-            'transport' => 'smtp',
-            'host' => $cuenta->host,
-            'port' => (int) $cuenta->puerto,
-            'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
-            'username' => $cuenta->usuario,
-            'password' => $cuenta->clave(),
-            'timeout' => 30,
-        ]]);
-
+        // and never leave the process. Every account has its OWN mailer
+        // (and its own SMTP session): the worker is a long running
+        // process and a shared mailer would send through the session of
+        // the previous mailbox.
         $destinatario = (string) ($suscriptor->contacto?->email_contacto ?? '');
 
         if ($destinatario === '') {
@@ -224,7 +217,7 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             );
         }
 
-        Mail::mailer('frio')
+        Mail::mailer($cuenta->configurarMailer())
             ->send(new ComunicadoFrioMail(
                 $contenido['asunto'],
                 $contenido['cuerpo'],
@@ -232,6 +225,9 @@ class EnviarComunicadoFrioJob implements ShouldQueue
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: $campania->marca,
                 $pixel,
+                // The answer goes to the mailbox that a person reads, even
+                // though the message leaves through the automatic one.
+                $cuenta->reply_to,
             ));
 
         return true;

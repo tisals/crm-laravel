@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Frio\Models\FrioCuentaCorreo;
+use App\Frio\Services\MensajeDeFalloSmtp;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Mail\ComunicadoFrioMail;
@@ -50,6 +51,7 @@ class FrioCuentaCorreoController extends Controller
             'remitente_email' => ['required', 'email', 'max:191'],
             'remitente_nombre' => ['nullable', 'string', 'max:120'],
             'remitente_titulo' => ['nullable', 'string', 'max:120'],
+            'reply_to' => ['nullable', 'email', 'max:191'],
             'activa' => ['nullable', 'boolean'],
             'jornada_inicio' => ['nullable', 'integer', 'min:0', 'max:23'],
             'jornada_inicio_min' => ['nullable', 'integer', 'min:0', 'max:59'],
@@ -70,6 +72,7 @@ class FrioCuentaCorreoController extends Controller
             'remitente_email' => $datos['remitente_email'],
             'remitente_nombre' => $datos['remitente_nombre'] ?? null,
             'remitente_titulo' => $datos['remitente_titulo'] ?? null,
+            'reply_to' => $datos['reply_to'] ?? null,
             'activa' => $datos['activa'] ?? true,
             'jornada_inicio' => $datos['jornada_inicio'] ?? 7,
             'jornada_inicio_min' => $datos['jornada_inicio_min'] ?? 30,
@@ -104,6 +107,7 @@ class FrioCuentaCorreoController extends Controller
             'remitente_email' => ['sometimes', 'email', 'max:191'],
             'remitente_nombre' => ['nullable', 'string', 'max:120'],
             'remitente_titulo' => ['nullable', 'string', 'max:120'],
+            'reply_to' => ['nullable', 'email', 'max:191'],
             'activa' => ['nullable', 'boolean'],
         ]);
 
@@ -141,17 +145,9 @@ class FrioCuentaCorreoController extends Controller
         }
 
         try {
-            config(['mail.mailers.frio' => [
-                'transport' => 'smtp',
-                'host' => $cuenta->host,
-                'port' => (int) $cuenta->puerto,
-                'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
-                'username' => $cuenta->usuario,
-                'password' => $clave,
-                'timeout' => 30,
-            ]]);
+            $mailer = $cuenta->configurarMailer();
 
-            Mail::mailer('frio')->send(new ComunicadoFrioMail(
+            Mail::mailer($mailer)->send(new ComunicadoFrioMail(
                 'Prueba de envío — '.now()->format('d/m/Y H:i'),
                 'Este es un correo de prueba de la cuenta "'.$cuenta->nombre.'".'
                 ."\n\n"
@@ -159,6 +155,8 @@ class FrioCuentaCorreoController extends Controller
                 $cuenta->remitente_email,
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: 'Minerva',
+                null,
+                $cuenta->reply_to,
             ));
 
             return $this->successResponse([
@@ -166,9 +164,10 @@ class FrioCuentaCorreoController extends Controller
                 'puerto' => $cuenta->puerto,
                 'usuario' => $cuenta->usuario,
                 'remitente' => $cuenta->remitente_email,
+                'responder_a' => $cuenta->reply_to,
             ], 200, 'Conexión correcta: se envió un correo de prueba a '.$cuenta->remitente_email.'.');
         } catch (\Throwable $e) {
-            return $this->errorResponse('No se pudo enviar: '.$e->getMessage(), 422);
+            return $this->errorResponse(app(MensajeDeFalloSmtp::class)->para($cuenta, $e), 422);
         }
     }
 }

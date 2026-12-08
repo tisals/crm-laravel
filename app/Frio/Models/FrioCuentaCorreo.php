@@ -35,6 +35,7 @@ class FrioCuentaCorreo extends Model
         'remitente_email',
         'remitente_nombre',
         'remitente_titulo',
+        'reply_to',
         'activa',
         'created_by',
         'updated_by',
@@ -120,5 +121,48 @@ class FrioCuentaCorreo extends Model
             && filled($this->usuario)
             && filled($this->remitente_email)
             && $this->clave() !== null;
+    }
+
+    /**
+     * The name of the mailer of THIS account.
+     *
+     * Every account gets its OWN mailer (and its own SMTP session): the
+     * transport of Symfony keeps the connection open with the credentials
+     * it authenticated with, so a single shared mailer would make the
+     * second mailbox of the day send through the session of the first
+     * one (the provider refuses it: "553 Sender address rejected: not
+     * owned by user") and every email of the day would leave through the
+     * same mailbox, eating its daily cap.
+     *
+     * The name carries a fingerprint of the CIPHERTEXT of the password: if
+     * the password is changed, the ciphertext changes with it, the name
+     * changes and the transport is rebuilt with the new credentials (the
+     * worker is a long running process and caches the mailer by name).
+     */
+    public function nombreMailer(): string
+    {
+        return 'frio_'.$this->id.'_'.substr(hash('sha256', (string) $this->clave_cifrada), 0, 10);
+    }
+
+    /**
+     * Points a mailer at THIS account and returns its name.
+     *
+     * The credentials are decrypted here and never leave the process.
+     */
+    public function configurarMailer(): string
+    {
+        $nombre = $this->nombreMailer();
+
+        config(['mail.mailers.'.$nombre => [
+            'transport' => 'smtp',
+            'host' => $this->host,
+            'port' => (int) $this->puerto,
+            'encryption' => (int) $this->puerto === 465 ? 'ssl' : 'tls',
+            'username' => $this->usuario,
+            'password' => $this->clave(),
+            'timeout' => 30,
+        ]]);
+
+        return $nombre;
     }
 }

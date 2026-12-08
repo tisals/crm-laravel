@@ -64,8 +64,6 @@ class ProbarSecuenciaCommand extends Command
             return self::FAILURE;
         }
 
-        $this->configurarTransporte($cuenta);
-
         $pasos = FrioPaso::where('campania_id', $campania->id)->orderBy('orden')->get();
 
         if ($pasos->isEmpty()) {
@@ -107,13 +105,16 @@ class ProbarSecuenciaCommand extends Command
                 : null;
 
             try {
-                Mail::mailer('frio')->send(new ComunicadoFrioMail(
+                $mailer = $cuenta->configurarMailer();
+
+                Mail::mailer($mailer)->send(new ComunicadoFrioMail(
                     $contenido['asunto'],
                     $contenido['cuerpo'],
                     $email,
                     $cuenta->remitente_email,
                     $cuenta->remitente_nombre ?: $campania->marca,
                     $pixel,
+                    $cuenta->reply_to,
                 ));
 
                 $this->info(sprintf('  paso %d | enviado | %s', $paso->orden, $contenido['asunto']));
@@ -210,21 +211,5 @@ class ProbarSecuenciaCommand extends Command
         }
 
         return $suscriptor;
-    }
-
-    /**
-     * The account's own transport, exactly as the sending job does it.
-     */
-    private function configurarTransporte(FrioCuentaCorreo $cuenta): void
-    {
-        config(['mail.mailers.frio' => [
-            'transport' => 'smtp',
-            'host' => $cuenta->host,
-            'port' => (int) $cuenta->puerto,
-            'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
-            'username' => $cuenta->usuario,
-            'password' => $cuenta->clave(),
-            'timeout' => 30,
-        ]]);
     }
 }
