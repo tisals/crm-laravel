@@ -6,6 +6,9 @@ use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Services\MensajeDeFalloSmtp;
 use App\Mail\ComunicadoFrioMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Mailer;
+use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Mail;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -64,22 +67,49 @@ class RemitenteYResponderTest extends TestCase
         $this->assertNotSame($uno->nombreMailer(), $dos->nombreMailer());
         $this->assertStringStartsWith('frio_'.$uno->id.'_', $uno->nombreMailer());
         $this->assertStringStartsWith('frio_'.$dos->id.'_', $dos->nombreMailer());
+
+        // And they are two DIFFERENT transports, not only two names.
+        $uno->configurarMailer();
+        $dos->configurarMailer();
+
+        $this->assertNotSame(
+            Mail::mailer($uno->nombreMailer()),
+            Mail::mailer($dos->nombreMailer()),
+            'Los dos buzones no pueden compartir el transport: el SMTP mantiene la sesion abierta.',
+        );
     }
 
     #[Test]
-    public function el_mailer_cambia_cuando_cambia_la_clave(): void
+    public function el_mailer_cambia_cuando_cambia_cualquier_credencial(): void
     {
         $cuenta = $this->buzon('buzon uno', 'contacto1@tecnoinnsoft.com');
 
         $antes = $cuenta->nombreMailer();
 
         // The worker is a long running process and caches the mailer by
-        // name: if the password changes, the name has to change with it or
-        // the transport would keep sending with the old credentials.
+        // name: if any of the credentials changes, the name has to change
+        // with it or the transport would keep sending with the old ones.
         $cuenta->clave = 'otra-clave';
         $cuenta->save();
+        $this->assertNotSame($antes, $cuenta->fresh()->nombreMailer(), 'La clave cambia el nombre.');
 
-        $this->assertNotSame($antes, $cuenta->fresh()->nombreMailer());
+        $cuenta = $cuenta->fresh();
+        $antes = $cuenta->nombreMailer();
+        $cuenta->host = 'smtp.otro-servidor.com';
+        $cuenta->save();
+        $this->assertNotSame($antes, $cuenta->fresh()->nombreMailer(), 'El host cambia el nombre.');
+
+        $cuenta = $cuenta->fresh();
+        $antes = $cuenta->nombreMailer();
+        $cuenta->usuario = 'otro@tecnoinnsoft.com';
+        $cuenta->save();
+        $this->assertNotSame($antes, $cuenta->fresh()->nombreMailer(), 'El usuario cambia el nombre.');
+
+        $cuenta = $cuenta->fresh();
+        $antes = $cuenta->nombreMailer();
+        $cuenta->puerto = 587;
+        $cuenta->save();
+        $this->assertNotSame($antes, $cuenta->fresh()->nombreMailer(), 'El puerto cambia el nombre.');
     }
 
     #[Test]
@@ -100,6 +130,39 @@ class RemitenteYResponderTest extends TestCase
 
         // ...and the answer lands in the manual one.
         $this->assertSame('contacto@tecnoinnsoft.com', $mailable->replyTo[0]['address']);
+    }
+
+    #[Test]
+    public function el_responder_a_llega_en_la_cabecera_del_correo(): void
+    {
+        // The header of the Mailable is not enough: what matters is that
+        // it travels on the wire (the vendor applies it when it builds
+        // the message).
+        $transport = new ArrayTransport();
+        $mailer = new Mailer('array', app('view'), $transport);
+
+        $mailer->send(new ComunicadoFrioMail(
+            'El asunto',
+            'El cuerpo',
+            'sst@acero.com',
+            'contacto1@tecnoinnsoft.com',
+            'Tecnoinnsoft',
+            null,
+            'contacto@tecnoinnsoft.com',
+        ));
+
+        $enviados = $transport->messages();
+
+        $this->assertCount(1, $enviados);
+
+        $cabecera = $enviados->first()->getOriginalMessage()->getHeaders()->get('Reply-To');
+
+        $this->assertNotNull($cabecera, 'El correo tiene que llevar la cabecera Reply-To.');
+
+        $direcciones = $cabecera->getAddresses();
+
+        $this->assertNotEmpty($direcciones);
+        $this->assertSame('contacto@tecnoinnsoft.com', $direcciones[0]->getAddress());
     }
 
     #[Test]
@@ -128,11 +191,28 @@ class RemitenteYResponderTest extends TestCase
     {
         $cuenta = $this->buzon('buzon uno', 'contacto1@tecnoinnsoft.com');
 
+        // The provider writes it in lower case.
         $mensaje = app(MensajeDeFalloSmtp::class)->para(
             $cuenta,
-            new \RuntimeException('535 5.7.8 Authentication credentials invalid'),
+            new \RuntimeException('535 5.7.8 Error: authentication failed'),
         );
 
         $this->assertStringContainsString('app password', $mensaje);
+    }
+
+    #[Test]
+    public function un_error_que_solo_mentiona_el_535_no_se_reporta_como_clave(): void
+    {
+        $cuenta = $this->buzon('buzon uno', 'contacto1@tecnoinnsoft.com');
+
+        // A loose match on "535" reported a wrong cause (a timeout of
+        // 535 ms, a base64): the code has to match WHOLE.
+        $mensaje = app(MensajeDeFalloSmtp::class)->para(
+            $cuenta,
+            new \RuntimeException('Connection timed out after 535 ms'),
+        );
+
+        $this->assertStringNotContainsString('app password', $mensaje);
+        $this->assertStringContainsString('No se pudo conectar', $mensaje);
     }
 }

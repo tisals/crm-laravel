@@ -27,17 +27,30 @@ class MensajeDeFalloSmtp
         $detalle = $e->getMessage();
 
         if (str_contains($detalle, 'Sender address rejected')) {
-            return 'El remitente '.$cuenta->remitente_email.' no pertenece al buzón '.$cuenta->usuario
-                .'. El proveedor sólo permite enviar desde la dirección del buzón (o desde un alias configurado en su panel).'
-                .' Usá '.$cuenta->usuario.' como remitente, y poné '.$cuenta->remitente_email.' en "Responder a" para que las respuestas lleguen al buzón manual.';
+            $mensaje = 'El remitente '.$cuenta->remitente_email.' no pertenece al buzón '.$cuenta->usuario
+                .'. El proveedor sólo permite enviar desde la dirección del buzón (o desde un alias configurado en su panel).';
+
+            // The advice about the Reply-To only makes sense when the
+            // sender IS a different address: when it is the mailbox
+            // itself, the answer already goes there.
+            if ($cuenta->remitente_email !== $cuenta->usuario) {
+                $mensaje .= ' Usá '.$cuenta->usuario.' como remitente, y poné '.$cuenta->remitente_email.' en "Responder a" para que las respuestas lleguen al buzón manual.';
+            }
+
+            return $mensaje;
         }
 
-        if (str_contains($detalle, 'Authentication failed') || str_contains($detalle, '535')) {
+        // The provider writes it in lower case ("535 5.7.8 Error:
+        // authentication failed") and the code comes FIRST. The match has
+        // to be anchored: a loose "535" matched any error that mentioned
+        // the number (a timeout of 535 ms, a base64) and reported a wrong
+        // cause.
+        if (preg_match('/^\s*535\b|5\.7\.8|authentication failed/i', $detalle) === 1) {
             return 'El proveedor rechazó la clave del buzón '.$cuenta->usuario
                 .'. Revisala: en el proveedor la clave del SMTP es una "app password", no la contraseña del webmail.';
         }
 
-        if (str_contains($detalle, 'Connection refused') || str_contains($detalle, 'timed out')) {
+        if (preg_match('/connection refused|timed out|getaddrinfo/i', $detalle) === 1) {
             return 'No se pudo conectar al servidor SMTP '.$cuenta->host.' en el puerto '.$cuenta->puerto
                 .'. Revisá el host, el puerto y que el buzón tenga permitido el envío desde la app.';
         }

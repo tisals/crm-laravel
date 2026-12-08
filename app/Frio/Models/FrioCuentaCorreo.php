@@ -4,7 +4,9 @@ namespace App\Frio\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * A sending account (SMTP).
@@ -134,14 +136,24 @@ class FrioCuentaCorreo extends Model
      * owned by user") and every email of the day would leave through the
      * same mailbox, eating its daily cap.
      *
-     * The name carries a fingerprint of the CIPHERTEXT of the password: if
-     * the password is changed, the ciphertext changes with it, the name
-     * changes and the transport is rebuilt with the new credentials (the
-     * worker is a long running process and caches the mailer by name).
+     * The name carries a fingerprint of EVERYTHING that identifies the
+     * connection (the host, the port, the user and the encrypted
+     * password): if any of them changes, the name changes with it and
+     * the transport is rebuilt with the new credentials (the worker is a
+     * long running process and caches the mailer by name). With only the
+     * password in the fingerprint, changing the host or the user left
+     * the worker sending with the OLD ones.
      */
     public function nombreMailer(): string
     {
-        return 'frio_'.$this->id.'_'.substr(hash('sha256', (string) $this->clave_cifrada), 0, 10);
+        $huella = hash('sha256', implode('|', [
+            (string) $this->host,
+            (string) $this->puerto,
+            (string) $this->usuario,
+            (string) $this->clave_cifrada,
+        ]));
+
+        return 'frio_'.$this->id.'_'.substr($huella, 0, 10);
     }
 
     /**
@@ -162,6 +174,21 @@ class FrioCuentaCorreo extends Model
             'password' => $this->clave(),
             'timeout' => 30,
         ]]);
+
+        // The mailer of the PREVIOUS credentials stays cached in the
+        // worker, with its SMTP session open (and the account of the
+        // provider counting that connection). When the credentials
+        // change, the old one is purged: its name is known because it is
+        // the one this account had the last time it sent.
+        $anterior = Cache::get('frio:mailer:'.$this->id);
+
+        if (is_string($anterior) && $anterior !== $nombre) {
+            Mail::purge($anterior);
+        }
+
+        if ($anterior !== $nombre) {
+            Cache::put('frio:mailer:'.$this->id, $nombre, 3600);
+        }
 
         return $nombre;
     }
