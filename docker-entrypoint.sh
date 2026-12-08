@@ -6,19 +6,22 @@ cd /var/www/html
 # Asegurar permisos de logs (PHP-FPM corre como www-data)
 chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 
-# Limpiar flag stale: si existe .migrated pero la DB no tiene tablas, resetear
-if [ -f storage/framework/.migrated ]; then
-    TABLE_COUNT=$(php -r "
-        try {
-            \$pdo = new PDO('mysql:host=${DB_HOST};port=${DB_PORT:-3306};dbname=${DB_DATABASE}', '${DB_USERNAME}', '${DB_PASSWORD}');
-            \$stmt = \$pdo->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"${DB_DATABASE}\"');
-            echo \$stmt->fetchColumn();
-        } catch (Exception \$e) { echo '0'; }
-    " 2>/dev/null)
-    if [ "$TABLE_COUNT" = "0" ]; then
-        rm -f storage/framework/.migrated storage/framework/.seeded
-        echo "-> Stale flags removed (DB was empty or missing)" >&2
-    fi
+# Cuantas tablas tiene la base. Es lo que decide si esto es una
+# INSTALACION (la base esta vacia: hay que sembrarla) o un REINICIO (los
+# datos ya estan: la siembra NO se vuelve a correr).
+#
+# Se cuenta SIEMPRE, no solo cuando existe el flag: si la base se creo
+# despues (un `docker compose up` con la base nueva), el flag viejo no
+# dice nada del estado real.
+TABLE_COUNT=$(php -r "
+    try {
+        \$pdo = new PDO('mysql:host=${DB_HOST};port=${DB_PORT:-3306};dbname=${DB_DATABASE}', '${DB_USERNAME}', '${DB_PASSWORD}');
+        \$stmt = \$pdo->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"${DB_DATABASE}\"');
+        echo \$stmt->fetchColumn();
+    } catch (Exception \$e) { echo '0'; }
+" 2>/dev/null)
+if [ -z "$TABLE_COUNT" ]; then
+    TABLE_COUNT=0
 fi
 
 # Si no hay .env, crearlo
@@ -97,18 +100,27 @@ PHPEOF
     fi
 fi
 
-# Migrar si no se ha hecho exitosamente
-if [ ! -f storage/framework/.migrated ]; then
-    if php artisan migrate --force 2>&1; then
-        echo "-> Migrations OK" >&2
-        touch storage/framework/.migrated
-    else
-        echo "-> MIGRATION FAILED (check DB credentials, APP_KEY, and DB server)" >&2
-    fi
+# Las migraciones se aplican en CADA arranque: son idempotentes (solo
+# corren lo que falta) y un despliegue que trae una migracion nueva tiene
+# que aplicarla sin que nadie se acuerde. Con el flag `.migrated` la
+# migracion nueva se quedaba sin aplicar para siempre.
+if php artisan migrate --force 2>&1; then
+    echo "-> Migrations OK" >&2
+    touch storage/framework/.migrated
+else
+    echo "-> MIGRATION FAILED (check DB credentials, APP_KEY, and DB server)" >&2
 fi
 
-# Seeders (solo si migramos exitosamente)
-if [ -f storage/framework/.migrated ] && [ ! -f storage/framework/.seeded ]; then
+# La siembra SOLO en una instalacion nueva (la base estaba vacia).
+#
+# La siembra trae los datos de los CSV (1400+ entidades, 2300 contactos) y
+# FUSIONA las entidades duplicadas: correrla en cada reinicio de un
+# entorno vivo muta datos que ya estan, y tarda 15 MINUTOS CON LA API
+# ABAJO (el entrypoint la espera antes de levantar nginx).
+#
+# Para rehacer los datos a proposito esta `crm:reset` (que envuelve
+# migrate:fresh --seed).
+if [ "$TABLE_COUNT" = "0" ]; then
     if php artisan db:seed --force 2>&1; then
         echo "-> Seeders OK" >&2
         touch storage/framework/.seeded

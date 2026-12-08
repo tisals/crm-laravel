@@ -122,6 +122,22 @@ configurado en su panel): pedirle que mande como `contacto@` desde `contacto1@` 
   hacia que el segundo buzon mandara con la sesion del primero (y todo el dia saldria por el mismo
   buzon, comiendose su tope diario).
 
+## 5.4 Lo que hace el arranque del contenedor
+
+El entrypoint hace, en este orden: permisos, **el `APP_KEY` (solo si no hay uno utilizable)**, la
+base de datos (si no existe), **las migraciones**, **la siembra (solo si la base estaba vacia)**,
+php-fpm, el scheduler y nginx.
+
+- **La siembra NO se repite en un reinicio**: trae los CSV (1400+ entidades, 2300 contactos) y
+  **fusiona las entidades duplicadas**, asi que correrla en cada arranque muta datos que ya estan, y
+  tarda 15 minutos **con la API abajo** (el entrypoint la espera antes de levantar nginx). Para
+  rehacer los datos a proposito esta `crm:reset`.
+- **Las migraciones SI se aplican en cada arranque**: son idempotentes y un despliegue que trae una
+  migracion nueva tiene que aplicarla sin que nadie se acuerde (con el flag `.migrated` la migracion
+  nueva se quedaba sin aplicar para siempre).
+- El **scheduler** (`php artisan schedule:run` cada minuto) es lo que mueve el motor de las campanas:
+  sin el, `crm:frio-enviar` no corre y no se manda nada (en silencio).
+
 ## 6. Lo que falta para que exista produccion
 
 - [ ] El VPS (o el servidor donde viva el CRM) y su MariaDB.

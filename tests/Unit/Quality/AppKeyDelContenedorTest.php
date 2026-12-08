@@ -93,4 +93,39 @@ class AppKeyDelContenedorTest extends TestCase
             'El APP_KEY se tiene que generar SOLO cuando el script dice que no hay uno utilizable.',
         );
     }
+
+    #[Test]
+    public function la_siembra_solo_corre_en_una_instalacion_nueva(): void
+    {
+        $entrypoint = file_get_contents(base_path('docker-entrypoint.sh'));
+
+        // The seed brings the CSV data and MERGES the duplicate entities:
+        // running it on every boot of a live environment mutates data that
+        // is already there, and it takes 15 minutes WITH THE API DOWN (the
+        // entrypoint waits for it before nginx starts).
+        $this->assertMatchesRegularExpression(
+            '/if \[ "\$TABLE_COUNT" = "0" \]; then.*?db:seed --force/s',
+            $entrypoint,
+            'La siembra tiene que correr SOLO cuando la base estaba vacia.',
+        );
+    }
+
+    #[Test]
+    public function las_migraciones_se_aplican_en_cada_arranque(): void
+    {
+        $entrypoint = file_get_contents(base_path('docker-entrypoint.sh'));
+
+        // A deployment that brings a new migration has to apply it without
+        // anyone remembering: the `.migrated` flag made the new migration
+        // wait forever.
+        $this->assertDoesNotMatchRegularExpression(
+            '/if \[ ! -f storage\/framework\/\.migrated \]; then.*?migrate --force/s',
+            $entrypoint,
+            'Las migraciones no pueden depender del flag: se aplican siempre.',
+        );
+        $this->assertMatchesRegularExpression(
+            '/if php artisan migrate --force 2>&1; then/s',
+            $entrypoint,
+        );
+    }
 }
