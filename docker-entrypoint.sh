@@ -26,8 +26,22 @@ if [ ! -f .env ]; then
     cp .env.example .env 2>/dev/null || true
 fi
 
-# Generar APP_KEY siempre (fuerza sobre cualquier valor inválido)
-php artisan key:generate --force 2>&1 || true
+# El APP_KEY se genera SOLO si no hay uno utilizable.
+#
+# `key:generate --force` genera uno NUEVO SIEMPRE, sin mirar el que ya
+# esta en el .env: al reiniciar el contenedor se regeneraba y TODAS las
+# claves cifradas de la base de datos quedaban huerfanas (las de los
+# buzones de correo, entre otras). Desde ahi ningun buzon podia enviar y
+# la pantalla de cuentas mostraba "sin clave" en todos.
+#
+# Ademas el .env esta montado desde el host: un reinicio que cambia la
+# clave rompia tambien al worker, que comparte el mismo archivo.
+if sh /var/www/html/docker/ensure-app-key.sh /var/www/html/.env 2>/dev/null; then
+    echo "-> APP_KEY presente, se conserva" >&2
+else
+    echo "-> No hay APP_KEY utilizable, se genera uno" >&2
+    php artisan key:generate --force 2>&1 || true
+fi
 
 # Crear base de datos si no existe (mysql/mariadb)
 # Usa DB_ROOT_USER/DB_ROOT_PASSWORD si están definidas, sino DB_USERNAME/DB_PASSWORD

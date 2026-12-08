@@ -78,6 +78,50 @@ del ultimo correo)** y si toca estar enviando. Si algo falla, **no se manda**.
 
 La seccion 5 es la que se ejecuta los lunes antes del primer envio de la campana grande.
 
+## 5.1 Tres cosas que hay que revisar antes de mandar en prod
+
+- **La tabla `cache` tiene que admitir los locks de Laravel**: la columna `owner` y `value` en
+  nullable. Sin eso, el scheduler se salta **en silencio** todas las tareas con mutex (el motor de las
+  campanas entre ellas) y nada dice por que. La migracion
+  `2026_12_07_100000_add_owner_to_cache_table` lo deja bien; en una base nueva lo hace la migracion
+  de Laravel 12, pero **una base vieja (el esquema de Laravel 5) hay que migrarla**.
+- **El ritmo del CRM tiene que estar por DEBAJO del limite del SMTP**: Hostinger corta con
+  `451 Ratelimit exceeded` al pasar de ~100 correos por hora. La cuenta tiene `envios_por_hora`
+  (explicito) y `tope_diario`: el explicito manda, asi que conviene fijarlo en 70 y no dejar que lo
+  derive el largo de la ventana.
+- **Una ronda no puede volcar el permiso acumulado**: el permiso de la ventana se acumula con los
+  minutos, asi que un motor que vuelve despues de una ventana perdida manda de golpe lo acumulado
+  (el 7 de dic mando 187 correos juntos y quemo la cuenta). `PlanificadorEnviosService::permitidosPorMinuto`
+  lo limita a lo que la ventana permitio en el minuto que paso.
+
+## 5.2 El APP_KEY no puede cambiar en un reinicio
+
+`php artisan key:generate --force` genera una clave **nueva siempre**, sin mirar la que ya esta en el
+`.env`. El entrypoint del contenedor lo ejecutaba en cada arranque, asi que **cada reinicio dejaba
+huerfana toda clave cifrada de la base de datos** (las de los buzones de correo entre ellas): la
+pantalla de cuentas mostraba "sin clave" en todas y ningun buzon podia enviar.
+
+- El entrypoint ahora solo genera la clave cuando `docker/ensure-app-key.sh` dice que no hay una
+  utilizable (`APP_KEY=base64:` con 44 caracteres).
+- **El `.env` tiene que estar montado desde el host y ser el mismo para el backend y el worker**: si
+  cada contenedor tiene el suyo, el del worker queda con otra clave y tampoco puede descifrar.
+- En prod, la clave va en el **secreto del entorno**, no en un archivo que se regenere: cambiar el
+  `APP_KEY` en prod invalida las claves cifradas que ya estan guardadas.
+
+## 5.3 Cada buzon manda con su propia direccion
+
+El proveedor **solo deja enviar desde la direccion del buzon que autentica** (o desde un alias
+configurado en su panel): pedirle que mande como `contacto@` desde `contacto1@` se responde con
+`553 Sender address rejected: not owned by user`.
+
+- El **remitente (`From`)** tiene que ser la direccion del buzon.
+- El buzon manual (el que lee una persona) va en el **"Responder a" (`Reply-To`)**: esa cabecera no la
+  valida el proveedor, asi que el correo sale por el buzon automatico y la respuesta llega al manual.
+- Cada buzon tiene **su propio mailer** (`FrioCuentaCorreo::nombreMailer`): el transporte de SMTP
+  mantiene la sesion abierta con las credenciales con las que autentico, asi que un mailer compartido
+  hacia que el segundo buzon mandara con la sesion del primero (y todo el dia saldria por el mismo
+  buzon, comiendose su tope diario).
+
 ## 6. Lo que falta para que exista produccion
 
 - [ ] El VPS (o el servidor donde viva el CRM) y su MariaDB.
