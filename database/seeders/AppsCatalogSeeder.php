@@ -10,10 +10,10 @@ use Illuminate\Support\Facades\Schema;
 class AppsCatalogSeeder extends Seeder
 {
     /**
-     * Seed the canonical apps catalog (12 slugs).
+     * Seed the canonical apps catalog (13 slugs).
      *
      * Source: module-manifest.json (9 modules) + janus + mercurio + sailus
-     * = 12 total.
+     * + faro = 13 total.
      * Legacy slugs (brp, crm, marketing, wp-plugin, la-llave,
      * mercurio-dual-write) are soft-deleted for traceability.
      *
@@ -23,6 +23,10 @@ class AppsCatalogSeeder extends Seeder
      * whose successor is `mercurio` — so the old `sailus -> mercurio`
      * alias is gone with it.
      *
+     * `faro` is the board of six indicators: it is an app of the pantheon
+     * like the others, and it needs its destination declared for the SSO
+     * canje to work.
+     *
      * See: janus-apps-canonicalization SDD change.
      */
     public function run(): void
@@ -30,6 +34,23 @@ class AppsCatalogSeeder extends Seeder
         $canonical = [
             ['slug' => 'concordia',    'nombre' => 'Concordia'],
             ['slug' => 'fama',         'nombre' => 'Marketing Manager (Fama)'],
+            [
+                'slug' => 'faro',
+                'nombre' => 'FARO',
+                'descripcion' => 'Tablero de gestion de seis indicadores.',
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente), como el de Sailus: Mercury arma el redirect
+                // desde aca (`{launch_url}/login?code=...`), asi que sin
+                // destino no hay canje y el broker responde 401
+                // APP_SLUG_MISMATCH.
+                //   dev  -> http://localhost:8006
+                //   prod -> https://faro.tecnoinnsoft.com/
+                // El operador lo declara con FARO_LAUNCH_URL; sin esa
+                // variable la app queda SIN destino (la columna es
+                // nullable y asi sigue funcionando: solo no hay a donde
+                // redirigir el canje).
+                'launch_url' => env('FARO_LAUNCH_URL'),
+            ],
             ['slug' => 'minerva',      'nombre' => 'Minerva CRM'],
             ['slug' => 'numeria',      'nombre' => 'Numeria'],
             ['slug' => 'safe-health',  'nombre' => 'Safe-Health'],
