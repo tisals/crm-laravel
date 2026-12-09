@@ -110,5 +110,19 @@ php artisan package:discover --ansi 2>/dev/null || true
 # PHP-FPM en background
 php-fpm -D
 
+# El scheduler de Laravel (los comandos programados).
+#
+# SIN ESTO no corre NINGUN comando programado: el motor de las campanas de
+# contacto frio (crm:frio-enviar, cada minuto), el planificador de grupos
+# (crm:frio-planificar, cada hora) ni los snapshots del dashboard
+# (crm:refresh-dashboard-snapshot, a las 3am).
+#
+# `schedule:run` ejecuta lo que toque y sale; el loop lo llama cada
+# minuto, que es lo que hace el cron de Laravel en cualquier lado.
+while true; do
+    php artisan schedule:run 2>&1 || true
+    sleep 60
+done &
+
 # Nginx en foreground (PID 1)
 exec nginx -g "daemon off;"

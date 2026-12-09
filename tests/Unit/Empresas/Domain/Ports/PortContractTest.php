@@ -34,9 +34,13 @@ class PortContractTest extends TestCase
         $this->assertTrue($reflection->hasMethod('buscarPorDominio'));
 
         $m = $reflection->getMethod('buscarPorDominio');
-        $this->assertCount(1, $m->getParameters(), 'buscarPorDominio takes exactly 1 parameter.');
+        $this->assertCount(2, $m->getParameters(), 'buscarPorDominio takes the domain and the legal name.');
         $this->assertSame('dominio', $m->getParameters()[0]->getName());
         $this->assertSame('string', (string) $m->getParameters()[0]->getType());
+        // The legal name is optional: the domain label is the fallback term.
+        $this->assertSame('nombre', $m->getParameters()[1]->getName());
+        $this->assertTrue($m->getParameters()[1]->allowsNull());
+        $this->assertTrue($m->getParameters()[1]->isDefaultValueAvailable());
 
         $returnType = (string) $m->getReturnType();
         $this->assertSame('array', $returnType, 'buscarPorDominio returns array (list of EmpresaCandidato).');
@@ -89,9 +93,10 @@ class PortContractTest extends TestCase
         $this->assertSame('entidadId', $m->getParameters()[0]->getName());
 
         $returnType = (string) $m->getReturnType();
-        // Return is `?EntidadEnriquecimiento` so the type may be reported as
-        // 'App\Models\EntidadEnriquecimiento' or prefixed nullable.
-        $this->assertStringContainsString('EntidadEnriquecimiento', $returnType);
+        // Return is `?Entidad` so the type may be reported as
+        // 'App\Models\Entidad' or prefixed nullable.
+        $this->assertStringContainsString('Entidad', $returnType);
+        $this->assertStringNotContainsString('EntidadEnriquecimiento', $returnType);
     }
 
     #[Test]

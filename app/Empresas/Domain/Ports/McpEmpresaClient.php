@@ -22,7 +22,11 @@ use App\Empresas\Domain\Entities\EmpresaEnriquecida;
 interface McpEmpresaClient
 {
     /**
-     * First-step MCP call: look up homonymia candidates by domain.
+     * First-step MCP call: look up homonymia candidates.
+     *
+     * The registry spells the company name as the chamber wrote it, so the
+     * legal name of the entity is the term that matches best — the domain is
+     * the fallback (its label is used as the search term).
      *
      * Returns the raw payload as a list of arrays (NOT EmpresaCandidato
      * objects) — the application layer is responsible for hydrating and
@@ -30,7 +34,7 @@ interface McpEmpresaClient
      *
      * @return array<int, array<string, mixed>>
      */
-    public function buscarPorDominio(string $dominio): array;
+    public function buscarPorDominio(string $dominio, ?string $nombre = null): array;
 
     /**
      * Second-step MCP call: fetch the canonical enrichment record for a

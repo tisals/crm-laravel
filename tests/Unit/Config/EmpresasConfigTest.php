@@ -3,14 +3,15 @@
 namespace Tests\Unit\Config;
 
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\ConfigDefaults;
 use Tests\TestCase;
 
 /**
  * PR3 of `complementar-entidad` — work-unit 3.11 (RED).
  *
  * Verifies that `config/empresas.php` exposes the canonical keys with
- * the documented defaults. Env-var overrides are validated by reading
- * the config in a controlled process environment.
+ * the documented defaults. The defaults are read with the env cleared
+ * (`ConfigDefaults`), so a developer's `.env` cannot change the outcome.
  */
 class EmpresasConfigTest extends TestCase
 {
@@ -35,11 +36,14 @@ class EmpresasConfigTest extends TestCase
     #[Test]
     public function defaults_are_safe_no_enrichment_values(): void
     {
-        $this->assertSame(86400, config('empresas.cache_ttl'));
-        $this->assertSame('mask', config('empresas.habeas_data_mode'));
-        $this->assertTrue(config('empresas.enable_emission'));
-        $this->assertSame(10, config('empresas.mcp_timeout'));
-        $this->assertSame(3, config('empresas.mcp_max_retries'));
+        $defaults = ConfigDefaults::of('empresas.php');
+
+        $this->assertSame(86400, $defaults['cache_ttl']);
+        $this->assertSame('mask', $defaults['habeas_data_mode']);
+        $this->assertTrue($defaults['enable_emission']);
+        // The national registry takes 5-40s per lookup -> a generous timeout.
+        $this->assertSame(300, $defaults['mcp_timeout']);
+        $this->assertSame(3, $defaults['mcp_max_retries']);
     }
 
     #[Test]

@@ -94,12 +94,12 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
         // Trailing `%` is REQUIRED because codigos end in `-NNN`, not `-`.
         $yearPrefix = "GC-%-{$year}-%";
 
-        // Substring the last 3 chars and cast to unsigned integer so the
-        // MAX is a numeric comparison, not a lexicographic one (which would
-        // rank "999" below "1000" if the format ever expanded).
+        // The counter is read from the LAST segment of the code, whatever
+        // its width: with a fixed 3-character read, "1000" looked like
+        // "000" and the counter restarted from 1.
         $query = DB::table('oportunidad')
             ->where('codigo', 'like', $yearPrefix)
-            ->selectRaw('MAX(CAST(SUBSTRING(codigo, -3) AS UNSIGNED)) as max_n');
+            ->selectRaw("MAX(CAST(SUBSTRING_INDEX(codigo, '-', -1) AS UNSIGNED)) as max_n");
 
         // lockForUpdate() requires a transaction — caller responsibility.
         // (StoreOportunidadUseCase::execute() wraps this call in DB::transaction.)
@@ -111,17 +111,19 @@ class EloquentOportunidadRepository extends BaseRepository implements Oportunida
 
         $next = (int) ($maxN ?? 0) + 1;
 
-        // Explicit overflow guard — fail loud, NOT a silent sprintf wrap to 1000.
-        // Migration path documented in design.md (Decision 1): switch to a counters
-        // table or expand the format to 4+ digits.
-        if ($next > 999) {
+        // Explicit overflow guard — fail loud, NOT a silent sprintf wrap.
+        // The format grows a digit past 999 (a campaign of 7.000 companies
+        // needs more codes in a year than a 3-digit counter can hold), and
+        // the guard only fires when even that is not enough.
+        if ($next > 999999) {
             throw new \OverflowException(
-                "Opportunity code counter exceeded 999 for year {$year}. ".
-                'Migrate to a counters table or expand the format.'
+                "Opportunity code counter exceeded 999999 for year {$year}. ".
+                'Migrate to a counters table.'
             );
         }
 
-        // Return the canonical code: 2-digit semester (zero-padded) + year + counter.
+        // Return the canonical code: 2-digit semester (zero-padded) + year +
+        // counter (3 digits, growing to 4 and more when the year needs it).
         return sprintf('GC-%02d-%d-%03d', $semester, $year, $next);
     }
 

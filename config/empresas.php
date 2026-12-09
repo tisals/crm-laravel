@@ -16,15 +16,20 @@
 
 return [
     /*
-    | Production MCP transport endpoint (HTTP/SSE) when
-    | EMPRESAS_MCP_TRANSPORT=http. Empty string = transport disabled.
+    | Production MCP transport endpoint. The Laravel client POSTs to
+    | `<mcp_url>/tools/<tool_name>`, so the URL must point at the FastMCP
+    | server's ROOT (the REST adapter registered by the server serves those
+    | paths). Empty string = transport disabled.
+    |
+    | Inside Docker the server runs on the host: use
+    | http://host.docker.internal:8000 (see .env.example).
     */
-    'mcp_url' => env('EMPRESAS_MCP_URL', 'http://localhost:8001/mcp'),
+    'mcp_url' => env('EMPRESAS_MCP_URL', 'http://localhost:8000'),
 
     /*
     | MCP HTTP timeout in seconds.
     */
-    'mcp_timeout' => (int) env('EMPRESAS_MCP_TIMEOUT', 10),
+    'mcp_timeout' => (int) env('EMPRESAS_MCP_TIMEOUT', 300),
 
     /*
     | Cache TTL (seconds) for `Cache::remember` on enrichment payloads.

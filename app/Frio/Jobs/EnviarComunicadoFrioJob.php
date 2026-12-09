@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Frio\Jobs;
+
+use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioEvento;
+use App\Frio\Models\FrioPaso;
+use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Services\PlanificadorEnviosService;
+use App\Frio\Services\ResolverPlantillasService;
+use App\Mail\ComunicadoFrioMail;
+use App\Models\Seguimiento;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Mail;
+
+/**
+ * Sends one email of the sequence.
+ *
+ * The email goes out through the campaign's OWN account (the credentials
+ * are encrypted in the database and decrypted here, in memory, only for
+ * the connection), the send is registered as a `seguimiento` and as an
+ * event, and the subscriber advances to its next step.
+ */
+class EnviarComunicadoFrioJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 3;
+
+    public int $backoff = 300;
+
+    public function __construct(
+        public int $suscriptorId,
+        public int $pasoId,
+    ) {}
+
+    public function handle(
+        ResolverPlantillasService $resolver,
+        PlanificadorEnviosService $planificador,
+    ): void {
+        $suscriptor = FrioSuscriptor::with(['entidad', 'contacto'])->find($this->suscriptorId);
+
+        if ($suscriptor === null || $suscriptor->estado !== FrioSuscriptor::ESTADO_ACTIVO) {
+            return;
+        }
+
+        $paso = FrioPaso::find($this->pasoId);
+        $campania = FrioCampania::with('cuentaCorreo')->find($suscriptor->campania_id);
+
+        if ($paso === null || $campania === null) {
+            return;
+        }
+
+        // A stopped campaign does not send.
+        if (! $campania->activa) {
+            return;
+        }
+
+        $cuenta = $campania->cuentaCorreo;
+
+        if ($cuenta === null || ! $cuenta->estaConfigurada()) {
+            return;
+        }
+
+        $contenido = $resolver->resolver($paso, $suscriptor, $campania);
+
+        // A message with a hole in it does not go out: "su autoevaluacion
+        // dio " says more about the sender than about the recipient. The
+        // subscriber stays where it is (it can be fixed and it will be
+        // picked up again) and the reason is recorded.
+        if (($contenido['placeholders_vacios'] ?? []) !== []) {
+            FrioEvento::create([
+                'campania_id' => $campania->id,
+                'suscriptor_id' => $suscriptor->id,
+                'entidad_id' => $suscriptor->entidad_id,
+                'paso_id' => $paso->id,
+                'evento' => FrioEvento::CONTENIDO_INCOMPLETO,
+                'ts' => now(),
+                'meta' => ['placeholders' => $contenido['placeholders_vacios']],
+            ]);
+
+            return;
+        }
+
+        $this->enviar($cuenta, $contenido, $suscriptor, $paso, $campania);
+
+        $this->registrar($contenido, $suscriptor, $paso, $campania, $planificador);
+        $this->avanzar($suscriptor, $paso, $campania, $planificador);
+    }
+
+    /**
+     * Sends through the account of the campaign.
+     */
+    private function enviar(
+        \App\Frio\Models\FrioCuentaCorreo $cuenta,
+        array $contenido,
+        FrioSuscriptor $suscriptor,
+        FrioPaso $paso,
+        FrioCampania $campania,
+    ): void {
+        // The account's own transport: the credentials are decrypted here
+        // and never leave the process.
+        config(['mail.mailers.frio' => [
+            'transport' => 'smtp',
+            'host' => $cuenta->host,
+            'port' => (int) $cuenta->puerto,
+            'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
+            'username' => $cuenta->usuario,
+            'password' => $cuenta->clave(),
+            'timeout' => 30,
+        ]]);
+
+        $destinatario = (string) ($suscriptor->contacto?->email_contacto ?? '');
+
+        if ($destinatario === '') {
+            return;
+        }
+
+        Mail::mailer('frio')
+            ->send(new ComunicadoFrioMail(
+                $contenido['asunto'],
+                $contenido['cuerpo'],
+                $cuenta->remitente_email,
+                $cuenta->remitente_nombre ?: $campania->marca,
+            ));
+    }
+
+    /**
+     * Registers the send: the follow-up (the CRM's record of the contact)
+     * and the event (the campaign's log).
+     */
+    private function registrar(
+        array $contenido,
+        FrioSuscriptor $suscriptor,
+        FrioPaso $paso,
+        FrioCampania $campania,
+        PlanificadorEnviosService $planificador,
+    ): void {
+        Seguimiento::create([
+            'oportunidad_id' => $suscriptor->entidad_id ? $this->oportunidadId($suscriptor) : null,
+            'contacto_id' => $suscriptor->contacto_id,
+            'entidad_id' => $suscriptor->entidad_id,
+            'tipo' => 'Correo',
+            'fecha' => now()->toDateString(),
+            'hora' => now()->toDateTimeString(),
+            'notas' => 'Campaña '.$campania->codigo.' · paso '.$paso->orden.' · '.mb_substr($contenido['asunto'], 0, 120),
+            'estado' => 'Completado',
+        ]);
+
+        FrioEvento::create([
+            'campania_id' => $campania->id,
+            'suscriptor_id' => $suscriptor->id,
+            'entidad_id' => $suscriptor->entidad_id,
+            'paso_id' => $paso->id,
+            'evento' => FrioEvento::CORREO_ENVIADO,
+            'ts' => now(),
+            'meta' => ['variante' => $contenido['variante']],
+        ]);
+
+        $planificador->contarEnvio($campania->cuentaCorreo);
+    }
+
+    /**
+     * Moves the subscriber to its next step.
+     */
+    private function avanzar(
+        FrioSuscriptor $suscriptor,
+        FrioPaso $paso,
+        FrioCampania $campania,
+        PlanificadorEnviosService $planificador,
+    ): void {
+        $siguiente = $planificador->siguientePaso($campania, $suscriptor);
+
+        $suscriptor->paso_actual_id = $paso->id;
+        $suscriptor->proximo_paso_id = $siguiente?->id;
+        $suscriptor->envios_total = (int) $suscriptor->envios_total + 1;
+        $suscriptor->primer_envio_at = $suscriptor->primer_envio_at ?? now();
+        $suscriptor->ultimo_envio_at = now();
+
+        $grupo = $suscriptor->grupo_id ? $suscriptor->grupo() : null;
+
+        // The next step is dated with the same rule as the plan (working
+        // days): the weekends and the holidays never delay a step and
+        // never count as one.
+        $suscriptor->proximo_envio_at = $siguiente !== null && $grupo !== null
+            ? $planificador->fechaDelPasoDe($grupo->inicio_at, (int) $siguiente->espera_dias)
+            : null;
+
+        $suscriptor->save();
+    }
+
+    /**
+     * The opportunity of the subscriber (the follow-up hangs from it).
+     */
+    private function oportunidadId(FrioSuscriptor $suscriptor): ?int
+    {
+        return \Modules\CRM\Models\Oportunidad::where('entidad_id', $suscriptor->entidad_id)
+            ->where('pipeline_id', $suscriptor->campania->pipeline_id ?? 0)
+            ->value('id');
+    }
+}

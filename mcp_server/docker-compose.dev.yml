@@ -1,0 +1,40 @@
+# End-to-end fixture for the enrichment pipeline.
+#
+#   docker compose -f mcp_server/docker-compose.dev.yml up -d
+#
+# Brings up:
+#   - mock-socrata: a stand-in for datos.gov.co (no network dependency)
+#   - mcp: the FastMCP server with the REST adapter the Laravel client calls
+#
+# The Laravel side (in the `crm` container) reaches the MCP server as
+# http://mcp:8000 — set EMPRESAS_MCP_URL accordingly.
+services:
+  mock-socrata:
+    image: python:3.11-slim
+    container_name: empresas-mock-socrata
+    working_dir: /srv
+    command: python mock_socrata.py --port 8099
+    volumes:
+      - ./:/srv:ro
+    networks:
+      - e2e
+
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: empresas-mcp-e2e
+    environment:
+      - MCP_TRANSPORT=http
+      - MCP_PORT=8000
+      - DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json
+      # The mock stands in for datos.gov.co.
+      - SOCRATA_BASE_URL=http://mock-socrata:8099/resource/jdru-qe2j.json
+    depends_on:
+      - mock-socrata
+    networks:
+      - e2e
+
+networks:
+  e2e:
+    name: empresas-e2e

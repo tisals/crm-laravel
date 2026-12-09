@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [ main, staging ]
+  # Sin filtro de ramas: la cadena de PRs apiladas apunta a la rama del
+  # tramo anterior (no a main/staging), y con el filtro esos PRs no
+  # correrian la CI nunca.
   pull_request:
-    branches: [ main, staging ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,9 +59,30 @@ jobs:
     - name: Generate app key
       run: php artisan key:generate --ansi
 
+    # --------------------------------------------------
+    # MariaDB del servicio: el job corre en la VM del runner (no dentro de
+    # un contenedor), asi que el service container se alcanza por 127.0.0.1
+    # y NO por el hostname 'mariadb'. Con 'mariadb' la migracion moria con
+    # 'getaddrinfo for mariadb failed' y la CI estaba roja desde el 16 de
+    # octubre sin llegar a correr un solo test.
+    # --------------------------------------------------
+    - name: Wait for MariaDB readiness
+      run: |
+        for i in $(seq 1 30); do
+          if docker exec ${{ job.services.mariadb.id }} mariadb-admin ping -uroot -psailus_root_dev --silent; then
+            echo "MariaDB is ready"
+            exit 0
+          fi
+          echo "MariaDB not ready (attempt $i/30)"
+          sleep 2
+        done
+        echo "::error::MariaDB did not become ready within 60s; service logs follow"
+        docker logs ${{ job.services.mariadb.id }} 2>&1 | tail -100
+        exit 1
+
     - name: Run migrations
       env:
-        DB_HOST: mariadb
+        DB_HOST: 127.0.0.1
         DB_PORT: 3306
         DB_DATABASE: crm_testing
         DB_USERNAME: root
@@ -68,7 +91,7 @@ jobs:
 
     - name: Run tests
       env:
-        DB_HOST: mariadb
+        DB_HOST: 127.0.0.1
         DB_PORT: 3306
         DB_DATABASE: crm_testing
         DB_USERNAME: root
@@ -76,39 +99,21 @@ jobs:
       run: php artisan test --ansi
 
     # --------------------------------------------------
-    # Decreto 768 dual-file drift check (PR1 of `complementar-entidad`)
-    # Compares normalised SHA256 of config/decreto_768.php and
-    # mcp_server/resources/decreto_768.json. PR1 ships both as empty
-    # placeholders so SHA256s match trivially; PR6 fills them with the
-    # canonical Decreto 768/2022 rows. The step currently LOGS only
-    # (warns on mismatch); it will FAIL on real drift once PR6 lands.
+    # Decreto 768 matrix sync check (`complementar-entidad`)
+    # The canonical source is database/csv/decreto_768.csv. The Laravel config
+    # derives its payload from that CSV and the Python mirror
+    # (mcp_server/resources/decreto_768.json) is GENERATED from it, so the
+    # build fails when the committed JSON drifts from the CSV.
+    # The PHPUnit suite additionally asserts that both sides carry the same
+    # normalised content (tests/Feature/Docs/Decreto768DriftTest.php).
     # --------------------------------------------------
-    - name: Decreto 768 dual-file drift check (PR1 — warns only)
+    - name: Decreto 768 matrix is in sync with the canonical CSV
       run: |
-        set +e
-        PHP_SHA=$(php -r 'require "config/decreto_768.php"; echo hash("sha256", json_encode($config["decreto_768"]["entries"] ?? [], JSON_UNESCAPED_SLASHES));' 2>/dev/null)
-        if [ -z "$PHP_SHA" ]; then
-          echo "::warning::decreto_768: PHP matrix file unreadable — drift check skipped"
-          exit 0
-        fi
-        JSON_SHA=""
-        if command -v jq >/dev/null 2>&1; then
-          JSON_SHA=$(jq -S '.entries // {}' mcp_server/resources/decreto_768.json 2>/dev/null | sha256sum | awk '{print $1}')
-        else
-          JSON_SHA=$(php -r '$j = json_decode(file_get_contents("mcp_server/resources/decreto_768.json"), true); echo hash("sha256", json_encode($j["entries"] ?? [], JSON_UNESCAPED_SLASHES));' 2>/dev/null)
-        fi
-        if [ -z "$JSON_SHA" ]; then
-          echo "::warning::decreto_768: JSON matrix file unreadable — drift check skipped"
-          exit 0
-        fi
-        echo "decreto_768.php   SHA256: $PHP_SHA"
-        echo "decreto_768.json  SHA256: $JSON_SHA"
-        if [ "$PHP_SHA" = "$JSON_SHA" ]; then
-          echo "decreto_768: drift: detected=false — OK"
-        else
-          echo "::warning::decreto_768: drift: detected=true — PHP and JSON matrix entries diverge. Update both files in the same commit (PR1 scaffold: WARN only)."
-        fi
-        exit 0
+        cd mcp_server
+        PYTHONPATH=src python3 -m empresas_colombia.matrix_builder \
+          --csv ../database/csv/decreto_768.csv \
+          --out resources/decreto_768.json \
+          --check
 
     # --------------------------------------------------
     # OpenAPI lint (AC10/AC11 from ADD-AUTH-001)

@@ -151,4 +151,71 @@ class EmpresaEnriquecidaTest extends TestCase
             $this->assertSame($n, $e->clase_riesgo_num);
         }
     }
+
+    // -----------------------------------------------------------------
+    // The registered activities (a company can have up to FOUR CIIUs)
+    // -----------------------------------------------------------------
+
+    #[Test]
+    public function named_constructor_keeps_every_registered_activity(): void
+    {
+        $e = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'X',
+            'nit' => '1',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['6202', '5310', '4741', '7020'],
+            'ciiu_descripcion' => 'n/a',
+            'clase_riesgo_num' => 4,
+            'clase_riesgo_desc' => 'IV',
+            'sector_economico' => 'Terciario',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T00:00:00Z',
+            'enriquecimiento_hash' => str_repeat('0', 64),
+        ]);
+
+        $this->assertSame(['6202', '5310', '4741', '7020'], $e->ciiu_codigos);
+    }
+
+    #[Test]
+    public function named_constructor_defaults_the_activities_to_the_primary_one(): void
+    {
+        $e = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'X',
+            'nit' => '1',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'n/a',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Terciario',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T00:00:00Z',
+            'enriquecimiento_hash' => str_repeat('0', 64),
+        ]);
+
+        $this->assertSame(['6202'], $e->ciiu_codigos);
+    }
+
+    #[Test]
+    public function named_constructor_drops_the_codes_that_are_not_a_ciiu(): void
+    {
+        $e = EmpresaEnriquecida::fromArray([
+            'razon_social' => 'X',
+            'nit' => '1',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_codigos' => ['5310', '0', 'abc', '7020'],
+            'ciiu_descripcion' => 'n/a',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Terciario',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-10-03T00:00:00Z',
+            'enriquecimiento_hash' => str_repeat('0', 64),
+        ]);
+
+        // The primary comes first, the invalid entries are dropped.
+        $this->assertSame(['6202', '5310', '7020'], $e->ciiu_codigos);
+    }
 }
