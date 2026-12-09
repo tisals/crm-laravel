@@ -296,7 +296,33 @@ class AlcanceDeMarcaTest extends TestCase
     }
 
     #[Test]
-    public function una_marca_elegida_en_la_peticion_manda_sobre_la_del_usuario(): void
+    public function el_super_administrador_puede_elegir_la_marca_del_encabezado(): void
+    {
+        $this->tenant(self::TIS, 'Tecnoinnsoft SAS BIC');
+        $seguridad = $this->tenant(self::SEGURIDAD, 'Deseguridad.net');
+
+        $admin = $this->usuario('SuperAdmin', 'admin@tecnoinnsoft.dev');
+
+        $this->cliente('Empresa TIS', 'Tecnoinnsoft');
+        $this->cliente('Empresa Seguridad', 'Deseguridad');
+
+        $token = $admin->createToken('test-token')->plainTextToken;
+
+        // El filtro del header es la herramienta del super administrador:
+        // el es el que puede mirar una marca o la otra.
+        $nombres = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/v1/entidad?tenant_id='.$seguridad->id)
+                ->json('data.data'),
+            'nombre'
+        );
+
+        $this->assertContains('Empresa Seguridad', $nombres);
+        $this->assertNotContains('Empresa TIS', $nombres);
+    }
+
+    #[Test]
+    public function un_comercial_no_puede_cambiar_de_marca_con_el_parametro(): void
     {
         $tis = $this->tenant(self::TIS, 'Tecnoinnsoft SAS BIC');
         $seguridad = $this->tenant(self::SEGURIDAD, 'Deseguridad.net');
@@ -309,9 +335,8 @@ class AlcanceDeMarcaTest extends TestCase
 
         $token = $comercial->createToken('test-token')->plainTextToken;
 
-        // El filtro del header (una eleccion explicita) manda sobre el
-        // vinculo del usuario: asi el super administrador puede mirar
-        // una marca o la otra.
+        // El filtro del header NO es del comercial: nombrar otra marca no
+        // amplia lo que ve. Su alcance sigue siendo el de su marca.
         $nombres = array_column(
             $this->withHeader('Authorization', 'Bearer '.$token)
                 ->getJson('/api/v1/entidad?tenant_id='.$seguridad->id)
@@ -319,8 +344,8 @@ class AlcanceDeMarcaTest extends TestCase
             'nombre'
         );
 
-        $this->assertContains('Empresa Seguridad', $nombres);
-        $this->assertNotContains('Empresa TIS', $nombres);
+        $this->assertNotContains('Empresa Seguridad', $nombres, 'Un comercial no puede leer el portafolio de otra marca.');
+        $this->assertContains('Empresa TIS', $nombres, 'Su alcance sigue siendo el de su marca.');
     }
 
     #[Test]

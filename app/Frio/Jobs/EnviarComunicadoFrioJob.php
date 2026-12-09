@@ -3,12 +3,14 @@
 namespace App\Frio\Jobs;
 
 use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\PlanificadorEnviosService;
 use App\Frio\Services\ReboteService;
 use App\Frio\Services\ResolverPlantillasService;
+use App\Frio\Services\TokenTrackingService;
 use App\Mail\ComunicadoFrioMail;
 use App\Models\Seguimiento;
 use Illuminate\Bus\Queueable;
@@ -39,6 +41,11 @@ class EnviarComunicadoFrioJob implements ShouldQueue
     public function __construct(
         public int $suscriptorId,
         public int $pasoId,
+        // The mailbox this email leaves through. The engine spreads the day
+        // among the mailboxes (the provider's limit is per mailbox), so the
+        // job has to know which one it is: without this, every email would
+        // leave through the account of the campaign.
+        public ?int $cuentaId = null,
     ) {}
 
     public function handle(
@@ -90,7 +97,13 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return;
         }
 
-        $cuenta = $campania->cuentaCorreo;
+        // The mailbox this email leaves through: the one the engine chose
+        // (the day is spread among them), or the account of the campaign
+        // when the job was queued before (the old jobs, already in the
+        // queue, do not carry it).
+        $cuenta = $this->cuentaId !== null
+            ? FrioCuentaCorreo::find($this->cuentaId)
+            : $campania->cuentaCorreo;
 
         if ($cuenta === null || ! $cuenta->estaConfigurada()) {
             return;
@@ -167,17 +180,10 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         FrioCampania $campania,
     ): bool {
         // The account's own transport: the credentials are decrypted here
-        // and never leave the process.
-        config(['mail.mailers.frio' => [
-            'transport' => 'smtp',
-            'host' => $cuenta->host,
-            'port' => (int) $cuenta->puerto,
-            'encryption' => (int) $cuenta->puerto === 465 ? 'ssl' : 'tls',
-            'username' => $cuenta->usuario,
-            'password' => $cuenta->clave(),
-            'timeout' => 30,
-        ]]);
-
+        // and never leave the process. Every account has its OWN mailer
+        // (and its own SMTP session): the worker is a long running
+        // process and a shared mailer would send through the session of
+        // the previous mailbox.
         $destinatario = (string) ($suscriptor->contacto?->email_contacto ?? '');
 
         if ($destinatario === '') {
@@ -198,13 +204,30 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             return false;
         }
 
-        Mail::mailer('frio')
+        // The pixel of the open: the only thing of the message that the
+        // client fetches by itself. Without it the campaign knows that the
+        // mail was sent, but not that it was read.
+        $pixel = null;
+
+        if (filled(config('frio.tracking_base'))) {
+            $pixel = app(TokenTrackingService::class)->url(
+                $suscriptor,
+                TokenTrackingService::TIPO_APERTURA,
+                (string) $campania->dominio,
+            );
+        }
+
+        Mail::mailer($cuenta->configurarMailer())
             ->send(new ComunicadoFrioMail(
                 $contenido['asunto'],
                 $contenido['cuerpo'],
                 $destinatario,
                 $cuenta->remitente_email,
                 $cuenta->remitente_nombre ?: $campania->marca,
+                $pixel,
+                // The answer goes to the mailbox that a person reads, even
+                // though the message leaves through the automatic one.
+                $cuenta->reply_to,
             ));
 
         return true;

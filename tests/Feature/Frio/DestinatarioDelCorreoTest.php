@@ -8,6 +8,7 @@ use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Models\FrioToken;
 use App\Frio\Services\PlanificadorEnviosService;
 use App\Frio\Services\ResolverPlantillasService;
 use App\Mail\ComunicadoFrioMail;
@@ -126,6 +127,64 @@ class DestinatarioDelCorreoTest extends TestCase
 
         $this->assertSame('sst@acero.com', $mailable->to[0]['address']);
         $this->assertSame('contacto@tecnoinnsoft.com', $mailable->from[0]['address']);
+    }
+
+    #[Test]
+    public function el_correo_lleva_el_pixel_de_la_apertura(): void
+    {
+        Mail::fake();
+
+        // Without a public tracking endpoint there is no pixel: the link
+        // would point to the site of the brand, which does not have the
+        // route, and the open would never be registered.
+        config(['frio.tracking_base' => 'https://mercury.tecnoinnsoft.com/api/v1/frio/tracking']);
+
+        [, $paso, $suscriptor] = $this->escenario('sst@acero.com');
+
+        $this->enviar($suscriptor->id, $paso->id);
+
+        Mail::assertSent(ComunicadoFrioMail::class, function (ComunicadoFrioMail $mail): bool {
+            return is_string($mail->pixelUrl)
+                && str_starts_with($mail->pixelUrl, 'https://mercury.tecnoinnsoft.com/api/v1/frio/tracking/')
+                && str_ends_with($mail->pixelUrl, '.gif');
+        });
+
+        // The token of the pixel exists, so the open can be registered.
+        $this->assertSame(1, FrioToken::where('suscriptor_id', $suscriptor->id)
+            ->where('tipo', 'apertura')->count());
+    }
+
+    #[Test]
+    public function el_pixel_aparece_en_el_html_del_correo(): void
+    {
+        $pixel = 'https://mercury.tecnoinnsoft.com/api/v1/frio/tracking/abc123.gif';
+
+        $html = (new ComunicadoFrioMail(
+            'El asunto',
+            'El cuerpo',
+            'sst@acero.com',
+            'contacto@tecnoinnsoft.com',
+            'Equipo TIS',
+            $pixel,
+        ))->render();
+
+        $this->assertStringContainsString('<img src="'.$pixel.'"', $html);
+    }
+
+    #[Test]
+    public function un_correo_sin_endpoint_de_tracking_no_lleva_pixel(): void
+    {
+        Mail::fake();
+
+        config(['frio.tracking_base' => '']);
+
+        [, $paso, $suscriptor] = $this->escenario('sst@acero.com');
+
+        $this->enviar($suscriptor->id, $paso->id);
+
+        Mail::assertSent(ComunicadoFrioMail::class, function (ComunicadoFrioMail $mail): bool {
+            return $mail->pixelUrl === null;
+        });
     }
 
     #[Test]

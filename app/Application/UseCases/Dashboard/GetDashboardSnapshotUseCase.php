@@ -49,9 +49,19 @@ class GetDashboardSnapshotUseCase
         // request (the header) wins: it is an explicit choice.
         $marcaDelUsuario = $this->tenants->tenantDeUsuario($authUser);
 
+        // The brand of the request, when the user may choose it: the
+        // filter of the header is the super administrator's tool. A brand
+        // the user may not look at is ignored: the brand of the user is
+        // the one that applies.
+        $marcaPedida = $this->tenants->puedeElegirMarca($authUser, $tenantId)
+            ? $tenantId
+            : null;
+
         if ($marcaDelUsuario !== null) {
-            $tenantId = $tenantId ?? $marcaDelUsuario;
+            $tenantId = $marcaPedida ?? $marcaDelUsuario;
             $effectiveComercialId = null;
+        } elseif ($marcaPedida !== null) {
+            $tenantId = $marcaPedida;
         }
 
         // The snapshot is precomputed per scope (global or per commercial):

@@ -96,34 +96,103 @@ class FiltroTenantService
             return null;
         }
 
-        $idsTenants = $this->tenants()->pluck('id')->all();
+        $vinculos = $this->tenantsDelUsuario($usuario);
 
-        if ($idsTenants === []) {
+        if ($vinculos === []) {
             return null;
         }
 
-        $vinculos = DB::table('entidad_usuario')
-            ->where('usuario_id', $usuario->id)
-            ->whereIn('entidad_id', $idsTenants)
-            ->pluck('entidad_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values();
-
-        if ($vinculos->isEmpty()) {
-            return null;
-        }
-
-        if ($vinculos->count() > 1) {
+        if (count($vinculos) > 1) {
             \Illuminate\Support\Facades\Log::warning('frio.tenant.ambiguo', [
                 'usuario_id' => $usuario->id,
-                'tenants' => $vinculos->all(),
+                'tenants' => $vinculos,
             ]);
 
             return null;
         }
 
-        return (int) $vinculos->first();
+        return (int) $vinculos[0];
+    }
+
+    /**
+     * The brands this user is linked to (the entities of the tenants).
+     *
+     * The link is the row of `entidad_usuario` that points at the entity
+     * of the tenant, with a role assigned.
+     *
+     * @return array<int, int>
+     */
+    public function tenantsDelUsuario($usuario): array
+    {
+        if ($usuario === null) {
+            return [];
+        }
+
+        $idsTenants = $this->tenants()->pluck('id')->all();
+
+        if ($idsTenants === []) {
+            return [];
+        }
+
+        return DB::table('entidad_usuario')
+            ->where('usuario_id', $usuario->id)
+            ->whereIn('entidad_id', $idsTenants)
+            ->pluck('entidad_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether this user may look at a brand of their own choosing.
+     *
+     * The filter of the header is the SUPER ADMINISTRATOR's tool: it is
+     * how he looks at one brand at a time. For everybody else the brand
+     * comes from their link, so a request that names another brand must
+     * NOT widen what the user sees: that would let any commercial read
+     * the portfolio of the brand next door by adding ?tenant_id=.
+     *
+     * The user may name his OWN brand explicitly: that is the brand his
+     * scope already applies, so the answer is the same, not a wider one.
+     */
+    public function puedeElegirMarca($usuario, ?int $tenantId): bool
+    {
+        if ($tenantId === null || $tenantId <= 0) {
+            return false;
+        }
+
+        // Without a user this is NOT an authorization decision but a plain
+        // filter: an internal call (a command, a job, a test) that asks for
+        // one brand. There is nobody to protect.
+        if ($usuario === null) {
+            return true;
+        }
+
+        if ($this->esSuperAdmin($usuario)) {
+            return true;
+        }
+
+        return in_array($tenantId, $this->tenantsDelUsuario($usuario), true);
+    }
+
+    /**
+     * Whether this user is the super administrator.
+     *
+     * The `roles` table has no `es_super_admin` column: the super
+     * administrator is the role named `SuperAdmin` (rol_id = 1).
+     */
+    public function esSuperAdmin($usuario): bool
+    {
+        if ($usuario === null) {
+            return false;
+        }
+
+        if (! $usuario->relationLoaded('rol')) {
+            $usuario->load('rol');
+        }
+
+        return $usuario->rol?->nombre === 'SuperAdmin';
     }
 
     /**

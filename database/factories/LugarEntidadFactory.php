@@ -15,7 +15,7 @@ class LugarEntidadFactory extends Factory
             'entidad_id' => null,
             'area_oficina' => fake()->optional(0.7)->word(),
             'direccion' => fake()->address(),
-            'ciudad_cod' => '05001',
+            'ciudad_cod' => $this->medellin(),
             'estado' => 'Activo',
         ];
     }

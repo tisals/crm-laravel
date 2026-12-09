@@ -52,14 +52,57 @@ trait ScopeCarteraComercial
      * It reads the SAME array of filters that the tenant filter reads:
      * if the two disagree, the scope and the filter would contradict
      * each other (the scope would stand aside and no filter would run).
+     *
+     * The brand of the request is the scope ONLY when the user may
+     * choose that brand: the super administrator (that is what the
+     * filter of the header is for) or a user naming his own brand.
+     * Otherwise the request does not choose anything: the scope of the
+     * user stays in force, because honoring a brand the user may not
+     * choose would let any commercial read the portfolio of the brand
+     * next door.
      */
     protected function marcaElegidaEnLaPeticion(array $filters = []): bool
     {
-        if (! empty($filters['tenant_id'])) {
-            return true;
+        return $this->marcaPedidaAplicable($filters) !== null;
+    }
+
+    /**
+     * The brand the request names, when the user may choose it.
+     *
+     * Null means "the request does not choose a brand": either it does
+     * not name one, or it names one the user may not look at.
+     */
+    protected function marcaPedidaAplicable(array $filters = []): ?int
+    {
+        $pedida = $this->marcaPedidaEnLaPeticion($filters);
+
+        if ($pedida === null) {
+            return null;
         }
 
-        return request()->filled('tenant_id');
+        return app(FiltroTenantService::class)->puedeElegirMarca(Auth::user(), $pedida)
+            ? $pedida
+            : null;
+    }
+
+    /**
+     * The brand the request names, or null when it names none.
+     *
+     * The filters array wins over the raw request: it is the whitelist
+     * the controller built, and it is the same array the tenant filter
+     * reads (the two must not contradict each other).
+     */
+    protected function marcaPedidaEnLaPeticion(array $filters = []): ?int
+    {
+        $pedida = $filters['tenant_id'] ?? request()->input('tenant_id');
+
+        if ($pedida === null || $pedida === '' || ! is_numeric($pedida)) {
+            return null;
+        }
+
+        $pedida = (int) $pedida;
+
+        return $pedida > 0 ? $pedida : null;
     }
 
     /**

@@ -4,7 +4,9 @@ namespace App\Frio\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * A sending account (SMTP).
@@ -35,6 +37,7 @@ class FrioCuentaCorreo extends Model
         'remitente_email',
         'remitente_nombre',
         'remitente_titulo',
+        'reply_to',
         'activa',
         'created_by',
         'updated_by',
@@ -120,5 +123,73 @@ class FrioCuentaCorreo extends Model
             && filled($this->usuario)
             && filled($this->remitente_email)
             && $this->clave() !== null;
+    }
+
+    /**
+     * The name of the mailer of THIS account.
+     *
+     * Every account gets its OWN mailer (and its own SMTP session): the
+     * transport of Symfony keeps the connection open with the credentials
+     * it authenticated with, so a single shared mailer would make the
+     * second mailbox of the day send through the session of the first
+     * one (the provider refuses it: "553 Sender address rejected: not
+     * owned by user") and every email of the day would leave through the
+     * same mailbox, eating its daily cap.
+     *
+     * The name carries a fingerprint of EVERYTHING that identifies the
+     * connection (the host, the port, the user and the encrypted
+     * password): if any of them changes, the name changes with it and
+     * the transport is rebuilt with the new credentials (the worker is a
+     * long running process and caches the mailer by name). With only the
+     * password in the fingerprint, changing the host or the user left
+     * the worker sending with the OLD ones.
+     */
+    public function nombreMailer(): string
+    {
+        $huella = hash('sha256', implode('|', [
+            (string) $this->host,
+            (string) $this->puerto,
+            (string) $this->usuario,
+            (string) $this->clave_cifrada,
+        ]));
+
+        return 'frio_'.$this->id.'_'.substr($huella, 0, 10);
+    }
+
+    /**
+     * Points a mailer at THIS account and returns its name.
+     *
+     * The credentials are decrypted here and never leave the process.
+     */
+    public function configurarMailer(): string
+    {
+        $nombre = $this->nombreMailer();
+
+        config(['mail.mailers.'.$nombre => [
+            'transport' => 'smtp',
+            'host' => $this->host,
+            'port' => (int) $this->puerto,
+            'encryption' => (int) $this->puerto === 465 ? 'ssl' : 'tls',
+            'username' => $this->usuario,
+            'password' => $this->clave(),
+            'timeout' => 30,
+        ]]);
+
+        // The mailer of the PREVIOUS credentials stays cached in the
+        // worker, with its SMTP session open (and the account of the
+        // provider counting that connection). When the credentials
+        // change, the old one is purged: its name is known because it is
+        // the one this account had the last time it sent.
+        $anterior = Cache::get('frio:mailer:'.$this->id);
+
+        if (is_string($anterior) && $anterior !== $nombre) {
+            Mail::purge($anterior);
+        }
+
+        if ($anterior !== $nombre) {
+            Cache::put('frio:mailer:'.$this->id, $nombre, 3600);
+        }
+
+        return $nombre;
     }
 }

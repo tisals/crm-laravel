@@ -83,9 +83,13 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
     {
         // The filter by TENANT (the brand): it limits the list to the
         // clients of that tenant, which is not the same as one company.
-        if (! empty($filters['tenant_id'])) {
+        // The brand of the request, when the user may choose it (the
+        // filter of the header is the super administrator's tool).
+        $marcaPedida = $this->marcaPedidaAplicable($filters);
+
+        if ($marcaPedida !== null) {
             app(\App\Frio\Services\FiltroTenantService::class)
-                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'contacto.entidad_id');
+                ->aplicarEntidades($query, $marcaPedida, 'contacto.entidad_id');
         }
 
         // The parent applies every key as a column of the table, and

@@ -2,10 +2,17 @@
 
 namespace Tests\Feature\Frio;
 
+use App\Frio\Jobs\EnviarComunicadoFrioJob;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioCuentaCorreo;
+use App\Frio\Models\FrioPaso;
+use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\PlanificadorEnviosService;
+use App\Models\Entidad;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Modules\CRM\Models\Contacto;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -219,6 +226,97 @@ class RitmoEnvioTest extends TestCase
 
         $this->assertTrue($this->planificador->dentroDeLaJornada($cuenta, $sabadoEnUtc) === false
             || $this->planificador->permitidosAhora($cuenta, $sabadoEnUtc) > 0);
+    }
+
+    /**
+     * A round cannot dump the accumulated allowance.
+     *
+     * On 2026-12-07 the engine started late (Docker had been down) and the
+     * window had already run for 106 minutes: the accumulated allowance was
+     * ~187 emails. Sending those in one batch burned the mail account: the
+     * provider answers 451 "Ratelimit exceeded" past ~100 per hour, and the
+     * 101st email of the day was rejected. A round may only send what the
+     * window allowed in the minute that went by.
+     */
+    #[Test]
+    public function una_ronda_no_volta_el_permiso_acumulado(): void
+    {
+        // Monday 2026-12-07, 9:16 in Bogota (14:16 UTC).
+        Carbon::setTestNow(now()->parse('2026-12-07 14:16:00', 'UTC'));
+
+        $cuenta = $this->cuenta([
+            'jornada_inicio' => 7,
+            'jornada_inicio_min' => 30,
+            'jornada_fin' => 16,
+        ]);
+
+        // Without the key the account is not ready to send and the engine
+        // skips the campaign altogether.
+        $cuenta->clave = 'la-clave';
+        $cuenta->save();
+
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS',
+            'codigo' => 'TIS',
+            'marca' => 'Tecnoinnsoft',
+            'tope_diario' => 900,
+            'activa' => true,
+            'cuenta_correo_id' => $cuenta->id,
+        ]);
+
+        $paso = FrioPaso::create([
+            'campania_id' => $campania->id,
+            'orden' => 1,
+            'tipo' => 'comercial',
+            'espera_dias' => 0,
+            'asunto' => 'Un caso',
+            'cuerpo' => 'Un caso.',
+            'estado' => 'aprobado',
+        ]);
+
+        // Five subscribers waiting since the window opened.
+        for ($i = 1; $i <= 5; $i++) {
+            $entidad = Entidad::create([
+                'tipo_persona' => 'Juridica',
+                'tipo_id' => 'NIT',
+                'identificacion' => '901-'.uniqid(),
+                'nombre' => 'EMPRESA '.$i,
+                'estado' => 'Prospecto',
+                'linea_negocio' => 'Tecnoinnsoft',
+            ]);
+
+            $contacto = Contacto::create([
+                'entidad_id' => $entidad->id,
+                'nombres' => 'Ana',
+                'apellidos' => 'Restrepo',
+                'email_contacto' => 'empresa'.$i.'@ejemplo.com',
+                'estado' => 'Activo',
+            ]);
+
+            $suscriptor = FrioSuscriptor::create([
+                'campania_id' => $campania->id,
+                'entidad_id' => $entidad->id,
+                'contacto_id' => $contacto->id,
+                'tipo_destinatario' => 'institucional',
+                'base_legal' => 'b2b_institucional',
+                'autorizacion_estado' => FrioSuscriptor::AUTORIZACION_NO_REQUERIDA,
+                'estado' => FrioSuscriptor::ESTADO_ACTIVO,
+                'proximo_paso_id' => $paso->id,
+                'proximo_envio_at' => now()->subHours(2),
+            ]);
+        }
+
+        // The accumulated allowance at that hour: more than a hundred.
+        $this->assertGreaterThan(150, $this->planificador->permitidosAhora($cuenta));
+
+        Queue::fake();
+
+        $this->artisan('crm:frio-enviar', ['--campana' => 'TIS'])->assertSuccessful();
+
+        $enviados = Queue::pushed(EnviarComunicadoFrioJob::class);
+
+        $this->assertGreaterThanOrEqual(1, count($enviados), 'La ronda no manda nada.');
+        $this->assertLessThanOrEqual(2, count($enviados), 'La ronda volcó el permiso acumulado.');
     }
 
     #[Test]
