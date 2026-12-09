@@ -190,7 +190,7 @@ class CopiaTisTest extends TestCase
     }
 
     #[Test]
-    public function sin_nombre_la_copia_no_sale_en_vez_de_saludar_a_sin_nombre(): void
+    public function sin_nombre_la_copia_saluda_a_la_empresa_y_no_a_sin_nombre(): void
     {
         $campania = $this->campania();
         $suscriptor = $this->suscriptor($campania, [
@@ -208,7 +208,15 @@ class CopiaTisTest extends TestCase
 
         $contenido = app(ResolverPlantillasService::class)->resolver($paso, $suscriptor, $campania);
 
-        $this->assertContains('{{nombre}}', $contenido['placeholders_vacios']);
+        // The contact has no name, but the mailbox IS the company's: the
+        // copy greets the company (never "Sin nombre") and it has no hole,
+        // so the message goes out.
+        //
+        // Before this, the name came back empty, the copy had a hole and
+        // the subscriber was left without its email of the day (that is
+        // what happened to one lead of TIS-200 on 2026-12-09).
+        $this->assertSame('Cordial saludo, Acero Industrial S.A.S.:', $contenido['cuerpo']);
+        $this->assertSame([], $contenido['placeholders_vacios']);
     }
 
     #[Test]
