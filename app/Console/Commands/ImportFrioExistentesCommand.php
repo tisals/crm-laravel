@@ -6,6 +6,7 @@ use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\ClasificarDestinatarioService;
+use App\Frio\Services\ReboteService;
 use App\Frio\Services\CrearOportunidadFrioService;
 use App\Models\Entidad;
 use Illuminate\Console\Command;
@@ -173,6 +174,12 @@ class ImportFrioExistentesCommand extends Command
 
     private function suscribir(Entidad $entidad, Contacto $contacto, FrioCampania $campania): void
     {
+        // The mailbox does not exist (a bounce said so): it does not enter
+        // the audience.
+        if (app(ReboteService::class)->esRebotado((string) $contacto->email_contacto)) {
+            return;
+        }
+
         $existente = FrioSuscriptor::where('campania_id', $campania->id)
             ->where('contacto_id', $contacto->id)
             ->first();

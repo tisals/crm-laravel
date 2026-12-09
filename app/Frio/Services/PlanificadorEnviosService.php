@@ -204,6 +204,15 @@ class PlanificadorEnviosService
                     ->where('evento', 'correo_enviado')
                     ->where('ts', '>=', $hoy);
             })
+            // The mailboxes that do not exist (the bounce said so): writing
+            // to them again is not persistence, it is another bounce.
+            ->whereNotIn('contacto_id', function ($query) {
+                $query->select('id')
+                    ->from('contacto')
+                    ->whereIn(DB::raw('LOWER(email_contacto)'), function ($sub) {
+                        $sub->select('email')->from('email_rebote');
+                    });
+            })
             ->inRandomOrder()
             ->limit(max(0, $limite))
             ->get();
@@ -293,10 +302,26 @@ class PlanificadorEnviosService
      */
     public function minutosDeVentana(FrioCuentaCorreo $cuenta): int
     {
-        $inicio = (int) $cuenta->jornada_inicio;
-        $fin = (int) $cuenta->jornada_fin;
+        $minutos = $this->minutosDeLaJornada($cuenta);
 
-        return max(0, ($fin - $inicio) * 60);
+        return max(0, $minutos['fin'] - $minutos['inicio']);
+    }
+
+    /**
+     * The opening and the closing of the window, in minutes since midnight.
+     *
+     * The hour columns keep meaning "hour" and the minutes come in their
+     * own column, so a window can open at 7:30 without changing what the
+     * existing values mean.
+     *
+     * @return array{inicio: int, fin: int}
+     */
+    private function minutosDeLaJornada(FrioCuentaCorreo $cuenta): array
+    {
+        return [
+            'inicio' => ((int) $cuenta->jornada_inicio) * 60 + (int) $cuenta->jornada_inicio_min,
+            'fin' => ((int) $cuenta->jornada_fin) * 60 + (int) $cuenta->jornada_fin_min,
+        ];
     }
 
     /**
@@ -304,7 +329,9 @@ class PlanificadorEnviosService
      */
     private function inicioDeJornada(FrioCuentaCorreo $cuenta, CarbonInterface $fecha): CarbonInterface
     {
-        return $fecha->copy()->startOfDay()->addHours((int) $cuenta->jornada_inicio);
+        $minutos = $this->minutosDeLaJornada($cuenta);
+
+        return $fecha->copy()->startOfDay()->addMinutes($minutos['inicio']);
     }
 
     /**
@@ -312,7 +339,9 @@ class PlanificadorEnviosService
      */
     private function finDeJornada(FrioCuentaCorreo $cuenta, CarbonInterface $fecha): CarbonInterface
     {
-        return $fecha->copy()->startOfDay()->addHours((int) $cuenta->jornada_fin);
+        $minutos = $this->minutosDeLaJornada($cuenta);
+
+        return $fecha->copy()->startOfDay()->addMinutes($minutos['fin']);
     }
 
     /**

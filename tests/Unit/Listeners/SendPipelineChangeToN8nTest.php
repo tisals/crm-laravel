@@ -52,12 +52,13 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->shouldReceive('find')
             ->andReturn((object) [
                 'codigo' => 'OP-001',
+                'pipeline_id' => 1,
                 'pipeline' => (object) ['nombre' => 'Cotización', 'codigo' => 'COTIZACION'],
                 'pipelineEtapa' => (object) ['nombre' => 'Borrador'],
                 'contacto' => (object) ['nombres' => 'María', 'apellidos' => 'García', 'email_contacto' => 'maria@test.com'],
                 'entidad' => (object) [
                     'nombre' => 'Acme Corp',
-                    'usuarios' => collect([(object) ['nombre' => 'Carlos', 'email' => 'carlos@test.com']]),
+                    'usuarios' => collect([(object) ['nombre' => 'Carlos', 'email' => 'carlos@test.com', 'telefono' => null]]),
                 ],
             ])
             ->getMock();
@@ -151,6 +152,7 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->andReturn((object) [
                 'codigo' => null,
                 'pipeline' => null,
+                'pipeline_id' => null,
                 'pipelineEtapa' => null,
                 'contacto' => null,
                 'entidad' => (object) ['nombre' => null, 'usuarios' => null],
@@ -200,6 +202,7 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->andReturn((object) [
                 'codigo' => null,
                 'pipeline' => null,
+                'pipeline_id' => null,
                 'pipelineEtapa' => null,
                 'contacto' => null,
                 'entidad' => (object) ['nombre' => null, 'usuarios' => null],
@@ -251,12 +254,13 @@ class SendPipelineChangeToN8nTest extends TestCase
             ->shouldReceive('find')
             ->andReturn((object) [
                 'codigo' => 'OP-055',
+                'pipeline_id' => 2,
                 'pipeline' => (object) ['nombre' => 'Recuperación', 'codigo' => 'RECUPERACION'],
                 'pipelineEtapa' => (object) ['nombre' => 'Rescate_Inicial'],
                 'contacto' => (object) ['nombres' => 'Ana', 'apellidos' => 'López', 'email_contacto' => 'ana@test.com'],
                 'entidad' => (object) [
                     'nombre' => 'Empresa XYZ',
-                    'usuarios' => collect([(object) ['nombre' => 'Pedro', 'email' => 'pedro@test.com']]),
+                    'usuarios' => collect([(object) ['nombre' => 'Pedro', 'email' => 'pedro@test.com', 'telefono' => null]]),
                 ],
             ])
             ->getMock();

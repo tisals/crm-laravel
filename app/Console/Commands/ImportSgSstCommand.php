@@ -8,6 +8,7 @@ use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\ClasificarAreaTicService;
 use App\Frio\Services\ClasificarDestinatarioService;
+use App\Frio\Services\ReboteService;
 use App\Frio\Services\CrearOportunidadFrioService;
 use App\Frio\Services\LectorBaseSgSstService;
 use App\Models\Entidad;
@@ -494,6 +495,15 @@ class ImportSgSstCommand extends Command
      */
     private function suscribir(Entidad $entidad, Contacto $contacto, array $fila, FrioCampania $campania, bool $esNatural = false): void
     {
+        // The mailbox does not exist (a bounce said so): it does not enter
+        // the audience. Writing to it again is another bounce, and the
+        // sequence of the others does not have to wait for it.
+        if (app(ReboteService::class)->esRebotado($fila['correo'] ?? '')) {
+            $this->resumen['rebotados'] = ($this->resumen['rebotados'] ?? 0) + 1;
+
+            return;
+        }
+
         $nombreContacto = trim($fila['nombres_representante'].' '.$fila['apellidos_representante']);
 
         $clasificacion = $this->clasificador->clasificar(

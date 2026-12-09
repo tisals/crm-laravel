@@ -10,6 +10,8 @@ use App\Frio\Services\ResolverPlantillasService;
 use App\Frio\Services\TokenTrackingService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 /**
@@ -35,16 +37,25 @@ class FrioTrackingController extends Controller
     public function __construct(
         private readonly TokenTrackingService $tokens,
         private readonly ResolverPlantillasService $resolver,
+        private readonly \App\Frio\Services\BoletinService $boletin,
     ) {}
 
     /**
      * The click.
+     *
+     * Two kinds of caller: the SITE (which reports the click) and a PERSON
+     * who clicks the link of the email. The first one wants JSON; the
+     * second one wants to land on the page the link promises. A JSON in the
+     * face of a person who just clicked "dejar de recibir estos mensajes" is
+     * a broken promise of another kind.
      */
-    public function clic(string $token): JsonResponse
+    public function clic(Request $request, string $token): JsonResponse|RedirectResponse|Response
     {
         $datos = $this->tokens->verificar($token);
 
         if ($datos === null) {
+            // Un enlace que no sirve no se puede confirmar con un "Listo.":
+            // se dice que el enlace no vale (y el sitio recibe el JSON).
             return response()->json(['ok' => false, 'error' => 'Token invalido'], 404);
         }
 
@@ -70,11 +81,11 @@ class FrioTrackingController extends Controller
                 $suscriptor->contacto->save();
             }
 
-            return response()->json([
+            return $this->responder($request, 200, [
                 'ok' => true,
                 'destino' => null,
                 'mensaje' => 'Quedo registrado. No le escribimos mas.',
-            ]);
+            ], confirmacion: 'Listo. No le escribimos mas.');
         }
 
         // The permission: the commercial sequence may start.
@@ -83,10 +94,63 @@ class FrioTrackingController extends Controller
             $suscriptor->save();
         }
 
-        return response()->json([
+        // The bulletin: the click IS the consent to keep writing. The
+        // footer of every message says that further communications need
+        // it, so the person is authorized AND added to the bulletin
+        // campaign (the list is its subscribers).
+        if ($tipo === TokenTrackingService::TIPO_BOLETIN) {
+            $suscriptor->autorizacion_estado = FrioSuscriptor::AUTORIZACION_AUTORIZADO;
+            $suscriptor->save();
+
+            $apuntado = $this->boletin->suscribir($suscriptor);
+
+            if ($apuntado === null) {
+                return $this->responder($request, 200, [
+                    'ok' => true,
+                    'destino' => null,
+                    'mensaje' => 'Quedo registrado. El boletin todavia no esta disponible.',
+                ], confirmacion: 'Quedo registrado. El boletin todavia no esta disponible.');
+            }
+
+            return $this->responder($request, 200, [
+                'ok' => true,
+                'destino' => $campania?->boletin_url,
+                'mensaje' => 'Quedo apuntado al boletin.',
+            ], destino: $campania?->boletin_url, confirmacion: 'Quedo apuntado al boletin. Gracias.');
+        }
+
+        return $this->responder($request, 200, [
             'ok' => true,
             'destino' => $this->destino($suscriptor, $campania, $datos),
-        ]);
+        ], null);
+    }
+
+    /**
+     * Answers the SITE with JSON and a PERSON with the page.
+     *
+     * @param  array<string, mixed>  $datos
+     */
+    private function responder(Request $request, int $estado, array $datos, ?string $destino = null, ?string $confirmacion = null): JsonResponse|RedirectResponse|Response
+    {
+        if (! $this->esNavegador($request)) {
+            return response()->json($datos, $estado);
+        }
+
+        if ($destino !== null && $destino !== '') {
+            return redirect()->away($destino);
+        }
+
+        return response()->view('frio.tracking', [
+            'confirmacion' => $confirmacion ?? 'Listo.',
+        ], $estado);
+    }
+
+    /**
+     * Whether the caller is a person browsing (and not the site).
+     */
+    private function esNavegador(Request $request): bool
+    {
+        return str_contains(strtolower((string) $request->header('Accept')), 'text/html');
     }
 
     /**
@@ -139,12 +203,18 @@ class FrioTrackingController extends Controller
         $paso = FrioPaso::find($datos['paso_id']);
 
         if ($paso !== null && filled($paso->cta_url)) {
-            $contenido = $this->resolver->resolver($paso, $suscriptor, $campania);
+            $dominio = (string) ($campania->dominio ?: 'tecnoinnsoft.com');
 
+            // The CTA of a step can be one of the tracked links (the
+            // permission, the bulletin). They are resolved to their TRACKING
+            // url: the click has to be recorded before the person lands
+            // anywhere. Leaving the placeholder literal sent the person to
+            // a url that does not exist.
             return strtr($paso->cta_url, [
                 '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
                 '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
-                '{{AUTORIZAR_LINK}}' => $contenido['cuerpo'] !== '' ? $contenido['cuerpo'] : '',
+                '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
+                '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
             ]);
         }
 

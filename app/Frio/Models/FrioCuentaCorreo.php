@@ -25,7 +25,9 @@ class FrioCuentaCorreo extends Model
         'puerto',
         'tope_diario',
         'jornada_inicio',
+        'jornada_inicio_min',
         'jornada_fin',
+        'jornada_fin_min',
         'envios_por_hora',
         'rotacion',
         'usuario',
@@ -53,7 +55,9 @@ class FrioCuentaCorreo extends Model
         'puerto' => 'integer',
         'tope_diario' => 'integer',
         'jornada_inicio' => 'integer',
+        'jornada_inicio_min' => 'integer',
         'jornada_fin' => 'integer',
+        'jornada_fin_min' => 'integer',
         'envios_por_hora' => 'integer',
     ];
 

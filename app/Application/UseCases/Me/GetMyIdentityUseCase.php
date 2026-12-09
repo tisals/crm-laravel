@@ -38,7 +38,7 @@ class GetMyIdentityUseCase
     /** Cache TTL: 5 minutes. */
     private const CACHE_TTL_SECONDS = 300;
 
-    /** Snapshot staleness threshold â€” see ADD-AUTH-001 Â§6.5 (24h+2h slack). */
+    /** Snapshot staleness threshold — see ADD-AUTH-001 §6.5 (24h+2h slack). */
     private const STALENESS_HOURS = 26;
 
     private const CACHE_KEY_PREFIX = 'auth:me:identity:';

@@ -50,6 +50,8 @@ class ResolverPlantillasService
             '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
             '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
             '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
+            '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
+            '{{BOLETIN_URL}}' => (string) ($campania->boletin_url ?? ''),
             '{{UNSUBSCRIBE_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BAJA, $dominio),
             '{{SENDER_NAME}}' => (string) ($cuenta?->remitente_nombre ?? ''),
             '{{SENDER_TITLE}}' => (string) ($cuenta?->remitente_titulo ?? ''),

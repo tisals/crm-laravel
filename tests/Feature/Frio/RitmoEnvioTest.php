@@ -98,6 +98,45 @@ class RitmoEnvioTest extends TestCase
     }
 
     #[Test]
+    public function la_jornada_puede_abrir_a_una_hora_con_minutos(): void
+    {
+        // The window of the sender does not have to open on the hour: the
+        // pilot asked for 7:30 in the morning.
+        $cuenta = $this->cuenta(['jornada_inicio' => 7, 'jornada_inicio_min' => 30]);
+
+        // 2026-11-27 is a Friday (a working day).
+        $dia = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
+
+        // 7:00 is BEFORE the window: it opens at 7:30, not at 7:00.
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(7, 0)));
+        $this->assertFalse($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(7, 29)));
+
+        // 7:30 is the opening.
+        $this->assertTrue($this->planificador->dentroDeLaJornada($cuenta, $dia->copy()->setTime(7, 30)));
+
+        // The allowance starts there too (nothing before).
+        $this->assertSame(0, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(7, 29)));
+    }
+
+    #[Test]
+    public function la_tasa_cuenta_los_minutos_de_la_jornada(): void
+    {
+        // 7:30 to 16:00 is 510 minutes, not 480: the cap of 900 spreads
+        // over a longer window, so the rate is a little lower.
+        $cuenta = $this->cuenta(['jornada_inicio' => 7, 'jornada_inicio_min' => 30]);
+
+        $this->assertSame(510, $this->planificador->minutosDeVentana($cuenta));
+
+        // 900 emails in 510 minutes: 105.88 per hour.
+        $this->assertEqualsWithDelta(105.88, $this->planificador->tasaPorHora($cuenta), 0.01);
+
+        // And the cap is reached at the closing time.
+        $dia = now()->parse('2026-11-27 00:00:00', 'America/Bogota');
+
+        $this->assertSame(900, $this->planificador->permitidosAhora($cuenta, $dia->copy()->setTime(16, 0)));
+    }
+
+    #[Test]
     public function el_sabado_no_hay_permiso_ninguno(): void
     {
         $cuenta = $this->cuenta();

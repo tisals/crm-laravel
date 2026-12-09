@@ -51,10 +51,15 @@ Route::prefix('v1')->group(function () {
     // domain and the site calls these endpoints to report the click and the
     // open. The token is signed with the APP_KEY: it identifies the contact
     // and the step, and it cannot be forged.
-    Route::get('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
-        ->name('frio.tracking.clic');
+    //
+    // THE PIXEL COMES FIRST ON PURPOSE: the token of the click matches any
+    // character, so with the click route registered first it swallowed the
+    // ".gif" of the pixel (the token never verified and the open was never
+    // counted). The order of these two lines is what makes the opens work.
     Route::get('/frio/tracking/{token}.gif', [FrioTrackingController::class, 'apertura'])
         ->name('frio.tracking.apertura');
+    Route::get('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
+        ->name('frio.tracking.clic');
 
     // The events of the TIS funnel (the digital diagnostic).
     // The plugin sends the payload signed with HMAC-SHA256 and the CRM

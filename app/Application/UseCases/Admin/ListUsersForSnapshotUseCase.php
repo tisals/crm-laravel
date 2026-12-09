@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Admin;
 
+use App\Application\Services\IdentidadTenantService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -17,7 +18,9 @@ use Illuminate\Support\Facades\Log;
  *   {
  *     id, email, name, estado, rol_id,
  *     apps:       [{id, slug, nombre, tipo, auth_type, entidades_count, permisos: [vista]}],
- *     entities:   [{id, nombre}],
+ *     entities:   [{id, nombre, dominio, linea, apps: [slug]}]  (the tenants
+ *                  of the user, each one with its apps),
+ *     tenants:    the same list, in the vocabulary of Mercury,
  *     permissions: [vista]   // deduped union of core rol + scoped user-app permisos
  *   }
  *
@@ -37,6 +40,10 @@ use Illuminate\Support\Facades\Log;
  */
 class ListUsersForSnapshotUseCase
 {
+    public function __construct(
+        private IdentidadTenantService $identidad,
+    ) {}
+
     public function execute(): array
     {
         $conn = DB::connection();
@@ -94,74 +101,12 @@ class ListUsersForSnapshotUseCase
             return null;
         }
 
-        $isAdmin = ((int) $user->rol_id === 1);
-
-        // Apps: admins see the full catalog; non-admins see apps reachable
-        // via their entidades. Matches GetMyIdentityUseCase logic.
-        if ($isAdmin) {
-            $appsQuery = $conn
-                ->table('apps')
-                ->leftJoin('app_entidad', function ($join) {
-                    $join->on('app_entidad.app_id', '=', 'apps.id')
-                        ->where('app_entidad.estado', 'Activo');
-                })
-                ->whereNull('apps.deleted_at');
-        } else {
-            $appsQuery = $conn
-                ->table('entidad_usuario')
-                ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-                ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
-                ->where('entidad_usuario.usuario_id', $userId)
-                ->where('app_entidad.estado', 'Activo')
-                ->whereNull('apps.deleted_at');
-        }
-
-        $apps = $appsQuery
-            ->groupBy('apps.id', 'apps.slug', 'apps.nombre', 'apps.tipo', 'apps.auth_type')
-            ->select(
-                'apps.id',
-                'apps.slug',
-                'apps.nombre',
-                'apps.tipo',
-                'apps.auth_type',
-                DB::raw('COUNT(DISTINCT app_entidad.entidad_id) as entidades_count')
-            )
-            ->orderBy('apps.nombre')
-            ->get()
-            ->map(function ($row) use ($userId, $conn) {
-                $permisos = $conn
-                    ->table('usuario_app_permisos')
-                    ->where('usuario_id', $userId)
-                    ->where('app_id', $row->id)
-                    ->whereNull('deleted_at')
-                    ->orderBy('vista')
-                    ->pluck('vista')
-                    ->all();
-
-                return [
-                    'id' => (int) $row->id,
-                    'slug' => $row->slug,
-                    'nombre' => $row->nombre,
-                    'tipo' => $row->tipo,
-                    'auth_type' => $row->auth_type,
-                    'entidades_count' => (int) $row->entidades_count,
-                    'permisos' => $permisos,
-                ];
-            })
-            ->all();
-
-        // Entities: only brand/org memberships (exclude 'Cliente', 'Prospecto', 'Inactivo').
-        $entities = $conn
-            ->table('entidad_usuario as eu')
-            ->join('entidad as e', 'e.id', '=', 'eu.entidad_id')
-            ->where('eu.usuario_id', $userId)
-            ->whereNotIn('e.estado', ['Cliente', 'Prospecto', 'Inactivo'])
-            ->whereNull('e.deleted_at')
-            ->orderBy('e.nombre')
-            ->select('e.id', 'e.nombre')
-            ->get()
-            ->map(fn ($e) => ['id' => (int) $e->id, 'nombre' => $e->nombre])
-            ->all();
+        // The apps and the tenants of the user, from the same place the
+        // login of Mercury reads: the apps he reaches and the tenants he
+        // works with, each one with ITS apps (the slugs). Mercury scopes
+        // its snapshot of users by tenant.
+        $apps = $this->identidad->appsDe($userId, (int) $user->rol_id);
+        $tenants = $this->identidad->tenantsDe($userId);
 
         // Permissions: deduped union of core rol permisos + scoped user-app permisos.
         $corePermisos = $conn
@@ -190,7 +135,11 @@ class ListUsersForSnapshotUseCase
             'rol_id' => (int) $user->rol_id,
             'rol_nombre' => $user->rol_nombre,
             'apps' => $apps,
-            'entities' => $entities,
+            'entities' => $tenants,
+            // The vocabulary of Mercury: it renames `entities` to `tenants`
+            // when the answer does not have it, and its membership check
+            // reads `tenants[].apps`.
+            'tenants' => $tenants,
             'permissions' => $permissions,
         ];
     }
