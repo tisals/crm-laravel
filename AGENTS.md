@@ -194,9 +194,11 @@ docker exec crm-laravel-dev php artisan crm:reset --force
 
 **Reset DB (legacy):**
 ```bash
-docker exec crm-laravel-dev rm storage/framework/.migrated
 docker restart crm-laravel-dev
 ```
+
+Las migraciones se aplican en cada arranque (idempotentes) y la siembra solo corre si la base está
+vacía. Para rehacer los datos: `docker exec crm-laravel-dev php artisan crm:reset --force`.
 
 **⚠️ IMPORTANTE: `.env` debe tener `DB_DATABASE=tecnoinnsoft_crm` DESCOMENTADO.** El bug común es tener `# DB_DATABASE=tecnoinnsoft_crm` (comentado), que hace que Laravel use el default del config y rompa cosas.
 

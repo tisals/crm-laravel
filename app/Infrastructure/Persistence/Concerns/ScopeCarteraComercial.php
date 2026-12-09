@@ -1,0 +1,185 @@
+<?php
+
+namespace App\Infrastructure\Persistence\Concerns;
+
+use App\Frio\Services\FiltroTenantService;
+use Illuminate\Support\Facades\Auth;
+
+/**
+ * The scope of the user who is logged in.
+ *
+ * The system is MULTITENANT: every user works one tenant (the brand).
+ * The tenant has its users: the ones that have the row of
+ * `entidad_usuario` pointing at the entity of the tenant, with a role
+ * assigned. It applies to EVERY role: the commercial of the house, the
+ * one of operations, the one of finances.
+ *
+ * The scope of that user is the brand: its clients and the opportunities
+ * of its line.
+ *
+ * A user without a brand (no link, or a link to more than one: the
+ * ambiguity is reported in the log and is not guessed) works his
+ * PORTFOLIO: the companies assigned to him.
+ *
+ * A brand in the REQUEST (the filter of the header) is an explicit
+ * choice and it wins: that is how the super administrator looks at one
+ * brand at a time.
+ *
+ * All of them are PERMISSIONS, not convenience filters: they cannot
+ * depend on whether the request happened to carry another filter. They
+ * used to live inside applyFilters(), which the repositories only called
+ * when there was some filter: opening a screen without filtering showed
+ * the WHOLE directory to a commercial with two companies.
+ */
+trait ScopeCarteraComercial
+{
+    /**
+     * The brand of the user who is logged in, or null when he has none.
+     *
+     * It is NOT cached: the answer comes from the data (the link to the
+     * entity of the tenant) and a cache would survive the request in a
+     * long-running process (a queue worker would pass the brand of the
+     * previous job to the next one).
+     */
+    protected function marcaDelUsuario(): ?int
+    {
+        return app(FiltroTenantService::class)->tenantDeUsuario(Auth::user());
+    }
+
+    /**
+     * Whether the request chose a brand (the filter of the header).
+     *
+     * It reads the SAME array of filters that the tenant filter reads:
+     * if the two disagree, the scope and the filter would contradict
+     * each other (the scope would stand aside and no filter would run).
+     *
+     * The brand of the request is the scope ONLY when the user may
+     * choose that brand: the super administrator (that is what the
+     * filter of the header is for) or a user naming his own brand.
+     * Otherwise the request does not choose anything: the scope of the
+     * user stays in force, because honoring a brand the user may not
+     * choose would let any commercial read the portfolio of the brand
+     * next door.
+     */
+    protected function marcaElegidaEnLaPeticion(array $filters = []): bool
+    {
+        return $this->marcaPedidaAplicable($filters) !== null;
+    }
+
+    /**
+     * The brand the request names, when the user may choose it.
+     *
+     * Null means "the request does not choose a brand": either it does
+     * not name one, or it names one the user may not look at.
+     */
+    protected function marcaPedidaAplicable(array $filters = []): ?int
+    {
+        $pedida = $this->marcaPedidaEnLaPeticion($filters);
+
+        if ($pedida === null) {
+            return null;
+        }
+
+        return app(FiltroTenantService::class)->puedeElegirMarca(Auth::user(), $pedida)
+            ? $pedida
+            : null;
+    }
+
+    /**
+     * The brand the request names, or null when it names none.
+     *
+     * The filters array wins over the raw request: it is the whitelist
+     * the controller built, and it is the same array the tenant filter
+     * reads (the two must not contradict each other).
+     */
+    protected function marcaPedidaEnLaPeticion(array $filters = []): ?int
+    {
+        $pedida = $filters['tenant_id'] ?? request()->input('tenant_id');
+
+        if ($pedida === null || $pedida === '' || ! is_numeric($pedida)) {
+            return null;
+        }
+
+        $pedida = (int) $pedida;
+
+        return $pedida > 0 ? $pedida : null;
+    }
+
+    /**
+     * Limits the query to the companies the user can see.
+     *
+     * The column is the one that holds the company (entidad.id,
+     * oportunidad.entidad_id, contacto.entidad_id, seguimiento.entidad_id).
+     */
+    protected function scopeCarteraDelComercial($query, string $columna = 'entidad_id', array $filters = []): void
+    {
+        if ($this->marcaElegidaEnLaPeticion($filters)) {
+            // The brand of the request is the scope: it is applied by the
+            // filter of the tenant.
+            return;
+        }
+
+        $usuario = Auth::user();
+
+        if (! $usuario) {
+            return;
+        }
+
+        $marca = $this->marcaDelUsuario();
+
+        if ($marca !== null) {
+            // The scope of the brand: the companies that are its clients.
+            app(FiltroTenantService::class)->aplicarEntidades($query, $marca, $columna);
+
+            return;
+        }
+
+        if ($usuario->rol?->nombre !== 'Comercial') {
+            return;
+        }
+
+        // No brand: the companies assigned to him.
+        $query->whereIn($columna, function ($q) use ($usuario) {
+            $q->select('entidad_id')
+                ->from('entidad_usuario')
+                ->where('usuario_id', $usuario->id);
+        });
+    }
+
+    /**
+     * Limits a query of OPPORTUNITIES to what the user can see.
+     *
+     * The line of the brand, when he works one: an opportunity belongs to
+     * the brand of its line. Otherwise, the portfolio of the commercial.
+     */
+    protected function scopeOportunidadesDelComercial($query, string $columnaEntidad = 'entidad_id', array $filters = []): void
+    {
+        if ($this->marcaElegidaEnLaPeticion($filters)) {
+            return;
+        }
+
+        $usuario = Auth::user();
+
+        if (! $usuario) {
+            return;
+        }
+
+        $marca = $this->marcaDelUsuario();
+
+        if ($marca !== null) {
+            app(FiltroTenantService::class)->aplicarOportunidades($query, $marca);
+
+            return;
+        }
+
+        if ($usuario->rol?->nombre !== 'Comercial') {
+            return;
+        }
+
+        $query->whereIn($columnaEntidad, function ($q) use ($usuario) {
+            $q->select('entidad_id')
+                ->from('entidad_usuario')
+                ->where('usuario_id', $usuario->id);
+        });
+    }
+}

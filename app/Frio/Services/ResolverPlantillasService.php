@@ -1,0 +1,182 @@
+<?php
+
+namespace App\Frio\Services;
+
+use App\Frio\Models\FrioCampania;
+use App\Frio\Models\FrioPaso;
+use App\Frio\Models\FrioSuscriptor;
+
+/**
+ * Resolves the placeholders of the copy with the data of the contact.
+ *
+ * The copy is data (it is edited from the review screen), so the values it
+ * needs come from the subscriber: the name of the person, the company, its
+ * autoevaluation (the number the SG-SST gave it) and the links with the
+ * tracking token.
+ */
+class ResolverPlantillasService
+{
+    public function __construct(
+        private readonly TokenTrackingService $tokens,
+    ) {}
+
+    /**
+     * @return array{asunto:string,preheader:string,cuerpo:string,variante:string}
+     */
+    public function resolver(FrioPaso $paso, FrioSuscriptor $suscriptor, FrioCampania $campania, ?int $enviosPrevios = null): array
+    {
+        $entidad = $suscriptor->entidad;
+        $contacto = $suscriptor->contacto;
+        $cuenta = $campania->cuentaCorreo;
+        $dominio = $campania->dominio ?: 'tecnoinnsoft.com';
+
+        $nombre = trim((string) ($contacto?->nombres ?? '').' '.(string) ($contacto?->apellidos ?? ''));
+
+        // The copy says "le escribí 5 veces": at send time it is what the
+        // subscriber has received. The preview of step 5 has to show the
+        // number of the step and not the 1 of a subscriber nobody has
+        // written to yet, or the reviewer reads a copy that is not the one
+        // that will go out.
+        $enviados = $enviosPrevios ?? (int) $suscriptor->envios_total;
+
+        $valores = [
+            '{{nombre}}' => $this->titulo($nombre !== '' ? $nombre : (string) ($contacto?->nombres ?? '')),
+            '{{email}}' => (string) ($contacto?->email_contacto ?? ''),
+            '{{empresa}}' => (string) ($entidad?->nombre ?? ''),
+            '{{calificacion}}' => $this->numero($suscriptor->calificacion),
+            '{{semaforo}}' => (string) ($suscriptor->semaforo ?? ''),
+            '{{banda}}' => (string) ($suscriptor->banda ?? ''),
+            '{{diagnostico_url}}' => (string) ($entidad?->sgrst_url ?? ''),
+            '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
+            '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
+            '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
+            '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
+            '{{BOLETIN_URL}}' => (string) ($campania->boletin_url ?? ''),
+            '{{UNSUBSCRIBE_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BAJA, $dominio),
+            '{{SENDER_NAME}}' => (string) ($cuenta?->remitente_nombre ?? ''),
+            '{{SENDER_TITLE}}' => (string) ($cuenta?->remitente_titulo ?? ''),
+            '{{remitente_email}}' => (string) ($cuenta?->remitente_email ?? ''),
+            '{{entidad_id}}' => (string) ($entidad?->id ?? ''),
+            '{{envios_total}}' => (string) ($enviados + 1),
+            '{{envios_texto}}' => $this->veces($enviados + 1),
+        ];
+
+        $variante = $this->variante($paso, $suscriptor);
+
+        $asunto = strtr($paso->asuntoPara($variante), $valores);
+        $preheader = strtr((string) ($paso->preheader ?? ''), $valores);
+        $cuerpo = strtr($paso->cuerpo, $valores);
+
+        return [
+            'asunto' => $asunto,
+            // Every variant, resolved: the reviewer approves the copy of the
+            // WHOLE step, and a part of the audience gets the B subject.
+            'asuntos' => [
+                'a' => strtr($paso->asuntoPara('a'), $valores),
+                'b' => strtr($paso->asuntoPara('b'), $valores),
+                'c' => strtr($paso->asuntoPara('c'), $valores),
+            ],
+            'preheader' => $preheader,
+            'cuerpo' => $cuerpo,
+            'variante' => $variante,
+            // The placeholders that the copy needs and the subscriber does
+            // NOT have (its qualification, for example). A message with a
+            // hole in it does not go out: "su autoevaluacion dio " says
+            // more about the sender than about the recipient.
+            'placeholders_vacios' => $this->placeholdersVacios($paso, $valores),
+        ];
+    }
+
+    /**
+     * The placeholders that the copy uses and that resolve to nothing.
+     *
+     * Only the ones the copy actually uses count: a step that does not
+     * mention the qualification does not need it.
+     *
+     * @param  array<string, string>  $valores
+     * @return array<int, string>
+     */
+    private function placeholdersVacios(FrioPaso $paso, array $valores): array
+    {
+        $texto = $paso->asuntoPara('a').' '.$paso->asunto_b.' '.$paso->asunto_c
+            .' '.$paso->preheader.' '.$paso->cuerpo;
+
+        $vacios = [];
+
+        foreach (array_keys($valores) as $placeholder) {
+            if (! str_contains($texto, $placeholder)) {
+                continue;
+            }
+
+            if (trim($valores[$placeholder]) === '') {
+                $vacios[] = $placeholder;
+            }
+        }
+
+        return $vacios;
+    }
+
+    /**
+     * The subject variant.
+     *
+     * The BAND decides it, not the luck: the critical companies get the
+     * urgent subject and the rest the other one.
+     */
+    private function variante(FrioPaso $paso, FrioSuscriptor $suscriptor): string
+    {
+        if ($paso->tipo !== 'comercial') {
+            return 'a';
+        }
+
+        return $suscriptor->banda === 'critico' ? 'a' : 'b';
+    }
+
+    /**
+     * The number of the autoevaluation, with the Colombian format (47,5).
+     */
+    private function numero(mixed $valor): string
+    {
+        if ($valor === null || $valor === '') {
+            return '';
+        }
+
+        return number_format((float) $valor, 1, ',', '.');
+    }
+
+    /**
+     * The name as it is written in a letter, not as the registry stores it.
+     *
+     * The public registries come in capitals ("NATALIA  URIBE CUARTAS") and a
+     * cold email that shouts the name of the recipient reads like a database
+     * dump instead of a letter.
+     *
+     * "N/A" is what the register writes when there is no second name and
+     * "Sin nombre" is what the importer writes when there is no name at all:
+     * neither is a name, so the value comes back empty and the guard does not
+     * let the message out ("Cordial saludo, N/A:" says more about the sender
+     * than about the recipient).
+     */
+    private function titulo(string $nombre): string
+    {
+        $nombre = trim((string) preg_replace('/\s+/u', ' ', $nombre));
+        $nombre = trim((string) preg_replace('/\bN\/A\b/iu', ' ', $nombre));
+        $nombre = trim((string) preg_replace('/\s+/u', ' ', $nombre));
+
+        if ($nombre === '' || mb_strtoupper($nombre) === 'SIN NOMBRE') {
+            return '';
+        }
+
+        return mb_convert_case($nombre, MB_CASE_TITLE, 'UTF-8');
+    }
+
+    /**
+     * "una vez" / "5 veces": the copy counts how many times it has written.
+     *
+     * The copy cannot do it by itself: a placeholder is a plain substitution
+     * and "le escribió 1 veces" is what comes out of it.
+     */
+    private function veces(int $cantidad): string
+    {
+        return $cantidad === 1 ? 'una vez' : $cantidad.' veces';
+    }
+}

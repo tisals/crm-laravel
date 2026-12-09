@@ -50,6 +50,9 @@ class PermisoSeeder extends Seeder
             'me.permisos' => ['index'],
             'usuarios.apps.permisos' => ['index', 'store', 'update', 'destroy', 'reset'],
             'usuarios.identity' => ['index'],
+            'frio.campanias' => ['index', 'store', 'show', 'update', 'activar', 'desactivar', 'suscriptores'],
+            'frio.pasos' => ['index', 'show', 'update', 'aprobar', 'rechazar', 'preview'],
+            'frio.cuentas-correo' => ['index', 'store', 'update', 'probar'],
         ];
 
         $roles = Rol::whereNotIn('nombre', ['SuperAdmin', 'Admin'])->get();

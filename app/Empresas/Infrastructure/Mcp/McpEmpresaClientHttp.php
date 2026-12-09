@@ -45,25 +45,32 @@ class McpEmpresaClientHttp implements McpEmpresaClient
     ) {}
 
     /**
-     * First-step MCP call: look up homonymia candidates by domain.
+     * First-step MCP call: look up homonymia candidates.
      *
-     * Returns the raw JSON array the FastMCP server emits; the
-     * application layer is responsible for hydrating each element via
-     * `EmpresaCandidato::fromArray()`.
-     *
+     * @param  string       $dominio  The entity's domain (fallback term).
+     * @param  string|null  $nombre   The entity's legal name (preferred term).
      * @return array<int, array<string, mixed>>
      */
-    public function buscarPorDominio(string $dominio): array
+    public function buscarPorDominio(string $dominio, ?string $nombre = null): array
     {
-        $response = $this->post('/tools/buscar_por_dominio', ['dominio' => $dominio]);
+        $response = $this->post('/tools/buscar_por_dominio', [
+            'dominio' => $dominio,
+            'nombre' => (string) $nombre,
+        ]);
 
         $decoded = $response->json();
 
         // FastMCP returns the result wrapped in `{"result": [...]}` when
         // invoked via the JSON-RPC bridge; the bare-array shape is used
         // by the REST adapter. Accept both for forward-compat.
-        if (is_array($decoded) && array_key_exists('result', $decoded) && is_array($decoded['result'])) {
-            return $decoded['result'];
+        //
+        // A `null` result means "the registry did not have it" (the MCP
+        // answers null when no source matched). It must NOT fall through
+        // to the bare-array branch: that would hand the wrapper itself
+        // to the caller as if it were the record, and the decode would
+        // fail with a confusing "fuente_origen must be one of [...]".
+        if (is_array($decoded) && array_key_exists('result', $decoded)) {
+            return is_array($decoded['result']) ? $decoded['result'] : [];
         }
 
         return is_array($decoded) ? $decoded : [];
@@ -86,9 +93,10 @@ class McpEmpresaClientHttp implements McpEmpresaClient
 
         $decoded = $response->json();
 
-        // Same `result` wrapping as buscarPorDominio.
-        if (is_array($decoded) && array_key_exists('result', $decoded) && is_array($decoded['result'])) {
-            return $decoded['result'];
+        // Same `result` wrapping as buscarPorDominio — including the
+        // `null` result, which means "the registry did not have it".
+        if (is_array($decoded) && array_key_exists('result', $decoded)) {
+            return is_array($decoded['result']) ? $decoded['result'] : [];
         }
 
         return is_array($decoded) ? $decoded : [];

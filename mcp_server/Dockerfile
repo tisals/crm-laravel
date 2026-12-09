@@ -33,9 +33,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Copy the installed package and resources from the builder.
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
-COPY --from=builder /build/src/empresas_colombia/resources /app/resources
+COPY resources /app/resources
 
 WORKDIR /app
+
+# The canonical Decreto 768/2022 matrix lives in /app/resources.
+ENV DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json
 
 # Default: stdio MCP. Override MCP_TRANSPORT=http for HTTP/SSE on :8000.
 CMD ["python", "-m", "empresas_colombia.server"]

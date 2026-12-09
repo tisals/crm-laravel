@@ -559,4 +559,33 @@ class OportunidadControllerTest extends TestCase
         $this->assertNotNull($malformedDetail, 'Expected a malformed-code detail entry');
         $this->assertSame('GC-1-2026-001', $malformedDetail['codigo']);
     }
+
+    #[Test]
+    public function it_clones_an_oportunidad_with_a_new_code(): void
+    {
+        $token = $this->authenticate();
+        $refs = $this->createReferences();
+
+        $original = Oportunidad::create([
+            'codigo' => 'GC-01-2026-001',
+            'entidad_id' => $refs['entidad']->id,
+            'contacto_id' => $refs['contacto']->id,
+            'fecha' => '2026-05-10',
+            'estado' => 'Activa',
+            'fuente_canal' => 'Web',
+        ]);
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson("/api/v1/oportunidades/{$original->id}/clonar");
+
+        $response->assertStatus(201);
+
+        $clon = Oportunidad::where('entidad_id', $refs['entidad']->id)
+            ->where('id', '!=', $original->id)
+            ->first();
+
+        $this->assertNotNull($clon, 'The clone was not created');
+        $this->assertNotSame($original->codigo, $clon->codigo);
+        $this->assertMatchesRegularExpression('/^GC-\d{2}-\d{4}-\d+$/', $clon->codigo);
+    }
 }

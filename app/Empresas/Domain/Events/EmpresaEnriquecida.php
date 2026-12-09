@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
  *
  * "Happy path" event emitted by the application service after a
  * successful MCP lookup + Habeas filter + Decreto resolution +
- * persistence into `entidad_enriquecimiento`.
+ * persistence into `entidad`.
  *
  * Wire contract (design §11 / spec R-Event):
  *   - `event_id`: UUIDv4 (lets listeners dedup replays)

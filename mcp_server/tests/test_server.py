@@ -5,14 +5,24 @@ and one resource (``ciiu://decreto-768/matriz-riesgos``). These tests
 inspect the registered tools/resources and invoke them via the internal
 FastMCP API.
 
-Tool behavior is verified with mocked Socrata / RUES transports; the
-underlying network calls MUST NOT hit real services.
+Tool behavior is verified with mocked transports; the underlying network
+calls MUST NOT hit real services.
+
+Sources:
+  - the national registry (Confecamaras): ``c82u-588k`` — legal name, tax id,
+    chamber of commerce, CIIU codes;
+  - the regional dataset (Chamber of Commerce of Pereira): ``jdru-qe2j`` — the
+    number of employees and the CIIU description.
 """
 
 from __future__ import annotations
 
 import httpx
 import pytest
+
+
+NATIONAL_URL = "https://www.datos.gov.co/resource/c82u-588k.json"
+REGIONAL_URL = "https://www.datos.gov.co/resource/jdru-qe2j.json"
 
 
 @pytest.fixture
@@ -28,6 +38,22 @@ def server_module():
     from empresas_colombia import server
 
     return server
+
+
+def national_row(**overrides):
+    row = {
+        "razon_social": "TECNOINNSOFT SAS",
+        "nit": "900123456",
+        "digito_verificacion": "7",
+        "camara_comercio": "BOGOTA",
+        "matricula": "1234567",
+        "cod_ciiu_act_econ_pri": "6202",
+        "cod_ciiu_act_econ_sec": "0",
+        "estado_matricula": "ACTIVA",
+        "tipo_sociedad": "SOCIEDAD COMERCIAL",
+    }
+    row.update(overrides)
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +82,7 @@ async def test_server_registers_two_tools(server_module) -> None:
 
 @pytest.mark.asyncio
 async def test_server_registers_decreto_resource(server_module) -> None:
-    """The server MUST register the Decreto matrix resource."""
+    """The server MUST expose the Decreto matrix as an MCP resource."""
     resources = await server_module.mcp.get_resources()
     uris = sorted(resources.keys())
     assert "ciiu://decreto-768/matriz-riesgos" in uris, (
@@ -84,14 +110,11 @@ async def test_resource_ciiu_decreto_768_returns_matrix_content(
 async def test_buscar_por_dominio_returns_candidates(
     server_module, mock_transport
 ) -> None:
-    """``buscar_por_dominio`` MUST return parsed candidate dicts."""
-    socrata_fixture = [
-        {"razon_social": "TECNOINNSOFT SAS", "nit": "900123456-7"},
-        {"razon_social": "TECNOINNSOFT ANDINA", "nit": "800111222-3"},
-    ]
-    mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(200, json=socrata_fixture))
+    """``buscar_por_dominio`` MUST return the national registry candidates."""
+    mock_transport.get(NATIONAL_URL).mock(
+        return_value=httpx.Response(200, json=[national_row()])
+    )
+    mock_transport.get(REGIONAL_URL).mock(return_value=httpx.Response(200, json=[]))
 
     tools = await server_module.mcp.get_tools()
     tool_fn = tools["buscar_por_dominio"].fn  # type: ignore[attr-defined]
@@ -101,23 +124,46 @@ async def test_buscar_por_dominio_returns_candidates(
     assert len(result) >= 1
     first = result[0]
     assert first["razon_social"] == "TECNOINNSOFT SAS"
-    assert first["nit"] == "900123456-7"
-    assert first["fuente"] == "socrata"
+    assert first["nit"] == "900123456"
+    # The candidate shape matches EmpresaCandidato on the Laravel side.
+    assert first["camara_comercio"] == "BOGOTA"
+    assert first["ciiu_codigo"] == "6202"
+    assert first["fuente_origen"] == "rues"
+
+
+@pytest.mark.asyncio
+async def test_buscar_por_dominio_searches_by_the_legal_name(
+    server_module, mock_transport
+) -> None:
+    """The legal name is the search term the registry answers to."""
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(200, json=[national_row()])
+
+    mock_transport.get(NATIONAL_URL).mock(side_effect=handler)
+    mock_transport.get(REGIONAL_URL).mock(return_value=httpx.Response(200, json=[]))
+
+    tools = await server_module.mcp.get_tools()
+    tool_fn = tools["buscar_por_dominio"].fn  # type: ignore[attr-defined]
+    result = await tool_fn(dominio="tecnoinnsoft.com", nombre="Tecnoinnsoft S.A.S")
+
+    assert len(result) == 1
+    from urllib.parse import unquote_plus
+
+    # The lookup uses the RAW legal name as an indexed prefix (the accents
+    # are transliterated, the punctuation is kept).
+    assert "LIKE 'TECNOINNSOFT S.A.S%'" in unquote_plus(captured["url"])
 
 
 @pytest.mark.asyncio
 async def test_buscar_por_dominio_returns_empty_on_no_match(
     server_module, mock_transport
 ) -> None:
-    """Empty Socrata result + empty RUES result MUST return ``[]``."""
-    mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(200, json=[]))
-    mock_transport.post("https://www.rues.org.co/").mock(
-        return_value=httpx.Response(
-            200, text="<html><body><table></table></body></html>"
-        )
-    )
+    """No match in any source MUST return ``[]``."""
+    mock_transport.get(NATIONAL_URL).mock(return_value=httpx.Response(200, json=[]))
+    mock_transport.get(REGIONAL_URL).mock(return_value=httpx.Response(200, json=[]))
 
     tools = await server_module.mcp.get_tools()
     tool_fn = tools["buscar_por_dominio"].fn  # type: ignore[attr-defined]
@@ -127,83 +173,59 @@ async def test_buscar_por_dominio_returns_empty_on_no_match(
 
 
 @pytest.mark.asyncio
-async def test_buscar_por_dominio_falls_back_to_rues_on_socrata_5xx(
+async def test_buscar_por_dominio_falls_back_to_the_regional_dataset(
     server_module, mock_transport
 ) -> None:
-    """Socrata 5xx MUST trigger the RUES fallback."""
-    socrata_route = mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(503, text="Service Unavailable"))
-
-    rues_route = mock_transport.post("https://www.rues.org.co/").mock(
+    """The national registry failing MUST NOT break the lookup."""
+    national_route = mock_transport.get(NATIONAL_URL).mock(
+        return_value=httpx.Response(503, text="Service Unavailable")
+    )
+    mock_transport.get(REGIONAL_URL).mock(
         return_value=httpx.Response(
             200,
-            text=(
-                "<html><body><table>"
-                '<tr class="resultado-empresa">'
-                '<td class="razon-social">TECNOINNSOFT RUES</td>'
-                '<td class="nit">900-rues-1</td>'
-                '<td class="municipio">Bogota</td>'
-                "</tr>"
-                "</table></body></html>"
-            ),
+            json=[
+                {
+                    "razon_social": "TECNOINNSOFT SAS",
+                    "identificacion": "900123456",
+                    "ciiu_1": "I6202 ** Desarrollo de sistemas informaticos",
+                    "personal": "42",
+                    "mun_comercial": "PEREIRA",
+                }
+            ],
         )
     )
 
     tools = await server_module.mcp.get_tools()
     tool_fn = tools["buscar_por_dominio"].fn  # type: ignore[attr-defined]
-    result = await tool_fn(dominio="tecnoinnsoft.com")
+    result = await tool_fn(dominio="tecnoinnsoft.com", nombre="TECNOINNSOFT SAS")
 
-    assert socrata_route.called
-    assert rues_route.called
+    assert national_route.called
     assert isinstance(result, list)
     assert len(result) >= 1
-    assert result[0]["fuente"] == "rues"
+    assert result[0]["razon_social"] == "TECNOINNSOFT SAS"
+    assert result[0]["fuente_origen"] == "socrata"
 
 
 @pytest.mark.asyncio
 async def test_consultar_empresa_returns_enriched_with_decreto_lookup(
     server_module, mock_transport
 ) -> None:
-    """``consultar_empresa`` MUST combine Socrata + Decreto inference."""
-    socrata_full = [
-        {
-            "razon_social": "TECNOINNSOFT SAS",
-            "nit": "900123456-7",
-            "ciiu_1": "6202",
-            "personal": 42,
-            "municipio": "Bogota",
-        }
-    ]
-    mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(200, json=socrata_full))
-
-    tools = await server_module.mcp.get_tools()
-    tool_fn = tools["consultar_empresa"].fn  # type: ignore[attr-defined]
-    result = await tool_fn(razon_social_o_nit="TECNOINNSOFT SAS")
-
-    assert result is not None
-    assert result["nit"] == "900123456-7"
-    assert result["ciiu_codigo"] == "6202"
-    # Decreto inference for "6202" → first digit 6 → Terciario/I per PR2
-    # empty matrix (no exact match) → inference rule.
-    assert "clase_riesgo_arl_num" in result
-    assert "sector_economico" in result
-    assert result["fuente"] == "socrata"
-
-
-@pytest.mark.asyncio
-async def test_consultar_empresa_handles_5xx_from_socrata(
-    server_module, mock_transport
-) -> None:
-    """Socrata 5xx MUST be handled gracefully (return None or empty)."""
-    mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(503, text="Service Unavailable"))
-    mock_transport.post("https://www.rues.org.co/").mock(
+    """``consultar_empresa`` MUST combine the registry + the Decreto table."""
+    mock_transport.get(NATIONAL_URL).mock(
+        return_value=httpx.Response(200, json=[national_row()])
+    )
+    mock_transport.get(REGIONAL_URL).mock(
         return_value=httpx.Response(
-            200, text="<html><body><table></table></body></html>"
+            200,
+            json=[
+                {
+                    "razon_social": "TECNOINNSOFT SAS",
+                    "identificacion": "900123456",
+                    "ciiu_1": "I6202 ** Desarrollo de sistemas informaticos",
+                    "personal": "42",
+                    "mun_comercial": "PEREIRA",
+                }
+            ],
         )
     )
 
@@ -211,38 +233,66 @@ async def test_consultar_empresa_handles_5xx_from_socrata(
     tool_fn = tools["consultar_empresa"].fn  # type: ignore[attr-defined]
     result = await tool_fn(razon_social_o_nit="TECNOINNSOFT SAS")
 
-    # Tool returns either None or {} on total failure — both are acceptable.
-    assert result is None or result == {} or result == []
+    assert result is not None
+    assert result["nit"] == "900123456"
+    assert result["ciiu_codigo"] == "6202"
+    assert result["numero_empleados"] == 42
+    # The registry also carries the chamber and the commercial registry number.
+    assert result["camara_comercio"] == "BOGOTA"
+    assert result["matricula"] == "1234567"
+    # The Decreto table assigns class I to CIIU 6202 (software).
+    assert result["clase_riesgo_num"] == 1
+    assert result["clase_riesgo_desc"] == "I"
+    # The sector comes from the CIIU itself (DANE division 62 → Terciario).
+    assert result["sector_economico"] == "Terciario"
+    assert result["fuente_origen"] == "rues"
 
 
 @pytest.mark.asyncio
-async def test_consultar_empresa_falls_back_to_rues_when_socrata_empty(
+async def test_consultar_empresa_handles_5xx_from_socrata(
     server_module, mock_transport
 ) -> None:
-    """Empty Socrata → RUES scrape → enriched result from RUES."""
-    mock_transport.post(
-        "https://www.datos.gov.co/resource/jdru-qe2j.json"
-    ).mock(return_value=httpx.Response(200, json=[]))
-    rues_html = (
-        "<html><body><table>"
-        '<tr class="resultado-empresa">'
-        '<td class="razon-social">TECNOINNSOFT RUES SAS</td>'
-        '<td class="nit">900-rues-2</td>'
-        '<td class="municipio">Medellin</td>'
-        "</tr>"
-        "</table></body></html>"
+    """A failing source MUST be handled gracefully (return None or empty)."""
+    mock_transport.get(NATIONAL_URL).mock(
+        return_value=httpx.Response(503, text="Service Unavailable")
     )
-    mock_transport.post("https://www.rues.org.co/").mock(
-        return_value=httpx.Response(200, text=rues_html)
+    mock_transport.get(REGIONAL_URL).mock(
+        return_value=httpx.Response(503, text="Service Unavailable")
     )
 
     tools = await server_module.mcp.get_tools()
     tool_fn = tools["consultar_empresa"].fn  # type: ignore[attr-defined]
-    result = await tool_fn(razon_social_o_nit="TECNOINNSOFT")
+    result = await tool_fn(razon_social_o_nit="TECNOINNSOFT SAS")
 
-    # If Socrata empty and RUES returns a row, the tool returns enriched
-    # record with fuente='rues'. If it returns None / empty (because
-    # RUES partial data cannot populate Decreto fields), that's also OK.
-    if result:
-        assert result.get("fuente") == "rues"
-        assert result["nit"] == "900-rues-2"
+    assert not result
+
+
+@pytest.mark.asyncio
+async def test_consultar_empresa_falls_back_to_the_regional_dataset(
+    server_module, mock_transport
+) -> None:
+    """No match in the registry → the regional dataset answers."""
+    mock_transport.get(NATIONAL_URL).mock(return_value=httpx.Response(200, json=[]))
+    mock_transport.get(REGIONAL_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "razon_social": "TECNOINNSOFT RUES SAS",
+                    "identificacion": "900-rues-2",
+                    "ciiu_1": "I5612 ** Expendio por autoservicio de comidas preparadas",
+                    "personal": "10",
+                    "mun_comercial": "PEREIRA",
+                }
+            ],
+        )
+    )
+
+    tools = await server_module.mcp.get_tools()
+    tool_fn = tools["consultar_empresa"].fn  # type: ignore[attr-defined]
+    result = await tool_fn(razon_social_o_nit="TECNOINNSOFT RUES SAS")
+
+    assert result is not None
+    assert result["fuente_origen"] == "socrata"
+    assert result["nit"] == "900-rues-2"
+    assert result["numero_empleados"] == 10

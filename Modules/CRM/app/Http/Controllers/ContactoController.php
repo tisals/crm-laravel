@@ -30,7 +30,7 @@ class ContactoController extends Controller
     {
         $perPage = min($request->input('per_page', 15), 100);
         $search = $request->input('search');
-        $filters = $request->only(['entidad_id', 'estado']);
+        $filters = $request->only(['entidad_id', 'tenant_id', 'estado']);
 
         $result = $this->indexUseCase->execute($perPage, $search, $filters);
 

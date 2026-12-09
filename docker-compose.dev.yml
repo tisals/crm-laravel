@@ -44,6 +44,19 @@ services:
       - ./routes:/var/www/html/routes
       - ./storage:/var/www/html/storage
       - ./tests:/var/www/html/tests
+      # The phpunit.xml lives in the repo but was baked into the image, so the
+      # container ran a stale copy (different env vars, no memory limit).
+      - ./phpunit.xml:/var/www/html/phpunit.xml
+      # The entrypoint and the scripts of `docker/` are mounted LIVE (and
+      # not baked in the image): the boot logic is the part that breaks
+      # the app the most (the APP_KEY, the seed, the migrations) and it
+      # has to be editable without rebuilding the image. The first mount
+      # is the one that RUNS (`/usr/local/bin/docker-entrypoint.sh` is the
+      # ENTRYPOINT of the image); the second one is the copy inside the
+      # app, the one the tests read.
+      - ./docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro
+      - ./docker-entrypoint.sh:/var/www/html/docker-entrypoint.sh:ro
+      - ./docker:/var/www/html/docker:ro
       - ./.env:/var/www/html/.env
       - ./vendor:/var/www/html/vendor
       - ./Modules:/var/www/html/Modules
@@ -54,6 +67,49 @@ services:
       # The bind mount lets the Laravel-side drift test read the JSON file
       # directly from inside the container without requiring a build step.
       - ./mcp_server:/var/www/html/mcp_server
+      # The OPcache tuning is mounted (and not baked into the image) so it
+      # can be changed without rebuilding: with validate_timestamps=0 the
+      # running PHP-FPM never re-reads a changed file, so an edit stays
+      # invisible until the container restarts.
+      - ./docker/opcache-tune.ini:/usr/local/etc/php/conf.d/zz-opcache-tune.ini:ro
+    networks:
+      - dev
+      - sailus-shared
+
+  # Queue worker for the 'webhooks' queue — the enrichment job
+  # (EnriquecerEmpresaJob) runs here. Without it the job stays in the
+  # `jobs` table until someone runs `queue:work` by hand.
+  crm-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: minerva-worker
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        chown -R www-data:www-data storage/logs storage/framework bootstrap/cache 2>/dev/null || true
+        # The national registry takes 5-40s per lookup -> a generous timeout.
+        php artisan queue:work --queue=webhooks,default --sleep=3 --tries=3 --timeout=300 --verbose
+    environment:
+      - APP_ENV=local
+      - APP_DEBUG=true
+      - DB_CONNECTION=mysql
+      - DB_HOST=mariadb
+      - DB_PORT=3306
+      - DB_DATABASE=minerva
+      - DB_USERNAME=root
+      - DB_PASSWORD=sailus_root_dev
+    volumes:
+      - ./app:/var/www/html/app
+      - ./config:/var/www/html/config
+      - ./database:/var/www/html/database
+      - ./resources:/var/www/html/resources
+      - ./bootstrap:/var/www/html/bootstrap
+      - ./storage:/var/www/html/storage
+      - ./.env:/var/www/html/.env
+      - ./vendor:/var/www/html/vendor
+      - ./Modules:/var/www/html/Modules
     networks:
       - dev
       - sailus-shared

@@ -49,3 +49,8 @@ Thumbs.db
 /storage/framework/.seeded
 /storage/framework/.migrated
 
+# La base SG-SST trae datos personales de personas naturales (nombre, correo,
+# movil y documento del representante legal). No va al repositorio: se
+# distribuye por un canal seguro, no por git.
+Docs/Empresas/base_sgrl.csv
+

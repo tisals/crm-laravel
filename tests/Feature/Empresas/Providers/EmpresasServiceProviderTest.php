@@ -10,6 +10,7 @@ use App\Empresas\Infrastructure\Mcp\McpEmpresaClientRestFake;
 use App\Empresas\Infrastructure\Persistence\EloquentEnriquecimientoRepository;
 use App\Empresas\Providers\EmpresasServiceProvider;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\ConfigDefaults;
 use Tests\TestCase;
 
 /**
@@ -59,11 +60,28 @@ class EmpresasServiceProviderTest extends TestCase
     #[Test]
     public function empresas_config_is_merged_from_default_path(): void
     {
+        // The runtime config must expose every key the module reads.
         $this->assertNotNull(config('empresas.mcp_url'));
-        $this->assertSame(86400, config('empresas.cache_ttl'));
-        $this->assertSame('mask', config('empresas.habeas_data_mode'));
+        $this->assertGreaterThan(0, config('empresas.cache_ttl'));
+        $this->assertContains(config('empresas.habeas_data_mode'), ['mask', 'exclude', 'raw']);
         $this->assertTrue(config('empresas.enable_emission'));
-        $this->assertSame(10, config('empresas.mcp_timeout'));
-        $this->assertSame(3, config('empresas.mcp_max_retries'));
+        $this->assertGreaterThan(0, config('empresas.mcp_timeout'));
+        $this->assertGreaterThan(0, config('empresas.mcp_max_retries'));
+    }
+
+    #[Test]
+    public function empresas_config_declares_the_documented_defaults(): void
+    {
+        // The DEFAULTS (what the module falls back to when the env is absent)
+        // must not depend on the developer's .env.
+        $defaults = ConfigDefaults::of('empresas.php');
+
+        $this->assertSame('http://localhost:8000', $defaults['mcp_url']);
+        // The registry can take minutes: the client waits 300s.
+        $this->assertSame(300, $defaults['mcp_timeout']);
+        $this->assertSame(86400, $defaults['cache_ttl']);
+        $this->assertSame(3, $defaults['mcp_max_retries']);
+        $this->assertSame('mask', $defaults['habeas_data_mode']);
+        $this->assertTrue($defaults['enable_emission']);
     }
 }

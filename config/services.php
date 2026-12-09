@@ -35,4 +35,21 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | TIS funnel (the digital diagnostic of tecnoinnsoft.com)
+    |--------------------------------------------------------------------------
+    |
+    | The plugin `tis-funnel-plugin` signs every event it sends to the CRM
+    | with an HMAC-SHA256 of the payload, using this secret (in the plugin
+    | it is the setting `crm_webhook_secreto`). The CRM verifies the
+    | signature before it accepts an event: without it, nobody can make the
+    | CRM believe that a company registered for the diagnostic.
+    |
+    */
+
+    'tis' => [
+        'webhook_secret' => env('TIS_WEBHOOK_SECRET'),
+    ],
+
 ];
