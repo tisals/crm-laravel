@@ -297,8 +297,18 @@ class PlanificadorEnviosService
         $ahora = $this->permitidosAhora($cuenta, $momento);
         $haceUnMinuto = $this->permitidosAhora($cuenta, $momento->copy()->subMinute());
 
-        // At least one: a round that sends nothing never advances the day.
-        return max(1, $ahora - $haceUnMinuto);
+        // The growth of the allowance in the minute that just went by: that
+        // IS the pace of the account (12/h -> one email every five
+        // minutes, 30/h -> one every two).
+        //
+        // It CAN be zero, and it has to be: a round that waits does not stop
+        // the day, because the allowance keeps growing and the next round
+        // that finds growth sends. Forcing one email per round (the old
+        // `max(1, ...)`) turned the pace into 60/h no matter what the
+        // account was set to, and that is what burned the daily budget of
+        // the provider in a single burst: on 2026-12-09 the engine sent 57
+        // emails in five minutes when the worker came back from a stop.
+        return max(0, $ahora - $haceUnMinuto);
     }
 
     /**

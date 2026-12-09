@@ -153,7 +153,7 @@ class EnviarComunicadoFrioJob implements ShouldQueue
                 return;
             }
 
-            $this->registrar($contenido, $suscriptor, $paso, $campania, $planificador);
+            $this->registrar($contenido, $suscriptor, $paso, $campania, $cuenta, $planificador);
             $this->moverEtapa($suscriptor, $paso, $campania);
         }
 
@@ -242,6 +242,7 @@ class EnviarComunicadoFrioJob implements ShouldQueue
         FrioSuscriptor $suscriptor,
         FrioPaso $paso,
         FrioCampania $campania,
+        FrioCuentaCorreo $cuenta,
         PlanificadorEnviosService $planificador,
     ): void {
         Seguimiento::create([
@@ -262,10 +263,23 @@ class EnviarComunicadoFrioJob implements ShouldQueue
             'paso_id' => $paso->id,
             'evento' => FrioEvento::CORREO_ENVIADO,
             'ts' => now(),
-            'meta' => ['variante' => $contenido['variante']],
+            // The mailbox it left through: the day is spread among them and
+            // the quota of each one is its own, so the log has to say which
+            // one was used (without it, the sends cannot be attributed).
+            'meta' => ['variante' => $contenido['variante'], 'cuenta_id' => $cuenta->id],
         ]);
 
-        $planificador->contarEnvio($campania->cuentaCorreo);
+        // The quota is counted on the mailbox the email LEFT through, not
+        // on the one of the campaign.
+        //
+        // It matters: the limit of the provider is per mailbox (100/day),
+        // and the engine decides what to send from the quota each one has
+        // used. Counting every send on the account of the campaign left
+        // the other mailbox with a quota of ZERO forever: the engine kept
+        // sending through it (it "had" budget) until the provider refused
+        // with 451, and the mailbox that did the work never showed its
+        // consumption.
+        $planificador->contarEnvio($cuenta);
     }
 
     /**
