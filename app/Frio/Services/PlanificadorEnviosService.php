@@ -132,7 +132,7 @@ class PlanificadorEnviosService
             return [];
         }
 
-        $inicio = ($inicio ?? now())->startOfDay();
+        $inicio = ($inicio ?? now())->copy()->startOfDay();
         $grupos = [];
 
         foreach ($pendientes->chunk($tamano) as $indice => $lote) {
@@ -250,6 +250,24 @@ class PlanificadorEnviosService
      */
     public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
     {
+        return min((int) $cuenta->tope_diario, $this->crecimiento($cuenta, $momento));
+    }
+
+    /**
+     * How many emails the window of the account ALLOWS by this moment.
+     *
+     * It is the allowance of the day WITHOUT the cap of the day: the pace
+     * of the account is read from here, and the pace must NOT stop when the
+     * allowance reaches the cap.
+     *
+     * It matters because the cap is the ceiling of the WHOLE day (100 for
+     * a mailbox), not the end of the sending: when the allowance reached
+     * the cap, the difference between "now" and "a minute ago" became
+     * zero and the engine went silent for the rest of the day (that is
+     * what stopped the campaign on 2026-12-09 at 10:24).
+     */
+    private function crecimiento(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
+    {
         $momento = $this->calendario->local($momento ?? now());
 
         if (! $this->calendario->esHabil($momento)) {
@@ -263,21 +281,29 @@ class PlanificadorEnviosService
             return 0;
         }
 
-        $tope = (int) $cuenta->tope_diario;
-
         // The elapsed minutes of the window. The difference is computed
         // with the timestamps because Carbon 3's `diffIn*` returns the
         // SIGNED difference from this to the other date, and the sign
         // changes between versions.
         $minutos = max(1, (int) round(($fin->getTimestamp() - $inicio->getTimestamp()) / 60));
+
+        // The elapsed minutes are FLOORED, not rounded: the allowance has to
+        // grow on the minute mark, never in the middle of the minute.
+        //
+        // It matters because the engine runs at a fixed second of every
+        // minute: with the rounding, the instant the allowance flips
+        // landed in the same second the engine wakes up, and the first
+        // account of the round read one side of the flip while the second
+        // read the other one (only the first mailbox of the day sent).
+        // Flooring puts the flip at the minute mark, away from the engine.
         $transcurridos = min(
-            (int) round(($momento->getTimestamp() - $inicio->getTimestamp()) / 60),
+            (int) floor(($momento->getTimestamp() - $inicio->getTimestamp()) / 60),
             $minutos,
         );
 
         $porHora = $this->tasaPorHora($cuenta, $minutos);
 
-        return max(0, min($tope, (int) floor($porHora * ($transcurridos / 60))));
+        return max(0, (int) floor($porHora * ($transcurridos / 60)));
     }
 
     /**
@@ -294,8 +320,12 @@ class PlanificadorEnviosService
     {
         $momento = $this->calendario->local($momento ?? now());
 
-        $ahora = $this->permitidosAhora($cuenta, $momento);
-        $haceUnMinuto = $this->permitidosAhora($cuenta, $momento->copy()->subMinute());
+        // The GROWTH of the allowance (without the cap of the day), and not
+        // the capped allowance: when the allowance reached the cap of the
+        // mailbox, the difference between "now" and "a minute ago" became
+        // zero and the engine went silent for the rest of the day.
+        $ahora = $this->crecimiento($cuenta, $momento);
+        $haceUnMinuto = $this->crecimiento($cuenta, $momento->copy()->subMinute());
 
         // The growth of the allowance in the minute that just went by: that
         // IS the pace of the account (12/h -> one email every five
@@ -380,7 +410,11 @@ class PlanificadorEnviosService
      */
     public function cuotaUsada(FrioCuentaCorreo $cuenta, ?CarbonInterface $fecha = null): int
     {
-        $fecha = ($fecha ?? now())->startOfDay();
+        // The COPY matters: `startOfDay()` mutates the Carbon it is called
+        // on, and this moment can be the one the whole round shares. Without
+        // the copy, the first account of the round left the shared moment
+        // at midnight and the second one read "fuera de la jornada".
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         return (int) FrioEnvioDiario::where('cuenta_correo_id', $cuenta->id)
             ->where('fecha', $fecha->toDateString())
@@ -392,7 +426,7 @@ class PlanificadorEnviosService
      */
     public function contarEnvio(FrioCuentaCorreo $cuenta, ?CarbonInterface $fecha = null): void
     {
-        $fecha = ($fecha ?? now())->startOfDay();
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         DB::table('frio_envio_diario')->updateOrInsert(
             ['cuenta_correo_id' => $cuenta->id, 'fecha' => $fecha->toDateString()],
@@ -416,7 +450,7 @@ class PlanificadorEnviosService
             return true;
         }
 
-        $fecha = ($fecha ?? now())->startOfDay();
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         return ($this->indiceDia($fecha) % $totalCuentas) === (int) $cuenta->rotacion;
     }

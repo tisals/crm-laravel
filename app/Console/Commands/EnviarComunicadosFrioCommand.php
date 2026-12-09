@@ -96,6 +96,16 @@ class EnviarComunicadosFrioCommand extends Command
 
         $enviados = 0;
 
+        // The instant of THIS round: one for the whole round.
+        //
+        // The clock is asked once, here: if each account asks at its own
+        // moment, two accounts of the same round can read the two sides of
+        // the minute the allowance rounds to, and then only the first one
+        // gets to send. That is what left the second mailbox of the day
+        // silent: the engine runs at :30 and the allowance used to flip
+        // exactly there.
+        $momento = now();
+
         foreach ($campanias as $campania) {
             // The ceiling of the day is the CAMPAIGN's (900 when there are
             // nine mailboxes); each mailbox has its own (100/day).
@@ -115,19 +125,19 @@ class EnviarComunicadosFrioCommand extends Command
                 // The calendar: nothing goes out on a Saturday, a Sunday or
                 // a holiday, and nothing goes out outside the sending
                 // window (the window is the account's own).
-                if (! $this->planificador->dentroDeLaJornada($cuenta)) {
+                if (! $this->planificador->dentroDeLaJornada($cuenta, $momento)) {
                     $this->line("  {$campania->codigo} / {$cuenta->nombre}: fuera de la jornada de envío (o hoy no es día hábil).");
 
                     continue;
                 }
 
-                $usados = $this->planificador->cuotaUsada($cuenta);
+                $usados = $this->planificador->cuotaUsada($cuenta, $momento);
 
                 // The cap is a RATE, not a batch: the allowance grows with the
                 // minutes of the day that went by, so the 900 of the day leave
                 // spread over the window (one every ~32 seconds) instead of
                 // all at once at the beginning of the morning.
-                $permitidos = $this->planificador->permitidosAhora($cuenta);
+                $permitidos = $this->planificador->permitidosAhora($cuenta, $momento);
                 $restante = $permitidos - $usados;
 
                 // The accumulated allowance CANNOT be dumped in one round: the
@@ -139,7 +149,7 @@ class EnviarComunicadosFrioCommand extends Command
                 // what the window allowed in the minute that went by.
                 $restante = min(
                     $restante,
-                    $this->planificador->permitidosPorMinuto($cuenta),
+                    $this->planificador->permitidosPorMinuto($cuenta, $momento),
                     $quedaCampana,
                 );
 

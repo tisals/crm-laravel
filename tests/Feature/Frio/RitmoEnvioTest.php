@@ -341,4 +341,101 @@ class RitmoEnvioTest extends TestCase
         // send, and the command must not fail.
         $this->artisan('crm:frio-enviar', ['--campana' => 'TIS'])->assertSuccessful();
     }
+
+    /**
+     * The cap of the day is the CEILING, not the end of the sending.
+     *
+     * On 2026-12-09 the engine went silent at 10:24 and stayed silent
+     * until the end of the day: the allowance of the mailbox had reached
+     * its cap (100) and the round compared the capped allowance with the
+     * capped allowance of the minute before, so the difference was zero
+     * and nothing was queued again.
+     *
+     * The pace has to be read from the GROWTH of the allowance (without
+     * the cap): the cap says how many may leave in the whole day, and the
+     * growth says how many leave now.
+     */
+    #[Test]
+    public function el_motor_sigue_mandando_despues_de_que_la_cuota_toque_el_tope_del_dia(): void
+    {
+        // Monday 2026-12-07, 11:00:30 in Bogota.
+        Carbon::setTestNow(now()->parse('2026-12-07 11:00:30', 'America/Bogota'));
+
+        $cuenta = $this->cuenta([
+            'tope_diario' => 100,
+            'envios_por_hora' => 30,
+            'jornada_inicio' => 7,
+            'jornada_inicio_min' => 30,
+            'jornada_fin' => 16,
+        ]);
+
+        $cuenta->clave = 'la-clave';
+        $cuenta->save();
+
+        // The allowance already touched the cap of the day (30/hour over
+        // 210 minutes is 105, the cap is 100).
+        $this->assertSame(100, $this->planificador->permitidosAhora($cuenta));
+
+        // And yet the round still sends: the growth of the allowance did
+        // not stop.
+        $this->assertSame(1, $this->planificador->permitidosPorMinuto($cuenta));
+
+        $campania = FrioCampania::create([
+            'nombre' => 'TIS',
+            'codigo' => 'TIS',
+            'marca' => 'Tecnoinnsoft',
+            'tope_diario' => 900,
+            'activa' => true,
+            'cuenta_correo_id' => $cuenta->id,
+        ]);
+
+        $paso = FrioPaso::create([
+            'campania_id' => $campania->id,
+            'orden' => 1,
+            'tipo' => 'comercial',
+            'espera_dias' => 0,
+            'asunto' => 'Un caso',
+            'cuerpo' => 'Un caso.',
+            'estado' => 'aprobado',
+        ]);
+
+        for ($i = 1; $i <= 3; $i++) {
+            $entidad = Entidad::create([
+                'tipo_persona' => 'Juridica',
+                'tipo_id' => 'NIT',
+                'identificacion' => '902-'.uniqid(),
+                'nombre' => 'EMPRESA '.$i,
+                'estado' => 'Prospecto',
+                'linea_negocio' => 'Tecnoinnsoft',
+            ]);
+
+            $contacto = Contacto::create([
+                'entidad_id' => $entidad->id,
+                'nombres' => 'Ana',
+                'apellidos' => 'Restrepo',
+                'email_contacto' => 'empresa'.$i.'@ejemplo.com',
+                'estado' => 'Activo',
+            ]);
+
+            FrioSuscriptor::create([
+                'campania_id' => $campania->id,
+                'entidad_id' => $entidad->id,
+                'contacto_id' => $contacto->id,
+                'tipo_destinatario' => 'institucional',
+                'base_legal' => 'b2b_institucional',
+                'autorizacion_estado' => FrioSuscriptor::AUTORIZACION_NO_REQUERIDA,
+                'estado' => FrioSuscriptor::ESTADO_ACTIVO,
+                'proximo_paso_id' => $paso->id,
+                'proximo_envio_at' => now()->subHours(2),
+            ]);
+        }
+
+        Queue::fake();
+
+        $this->artisan('crm:frio-enviar', ['--campana' => 'TIS'])->assertSuccessful();
+
+        $enviados = Queue::pushed(EnviarComunicadoFrioJob::class);
+
+        $this->assertGreaterThanOrEqual(1, count($enviados), 'La ronda dejo de mandar al tocar el tope del dia.');
+    }
 }
