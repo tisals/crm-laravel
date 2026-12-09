@@ -23,8 +23,11 @@ use Tests\TestCase;
  * Covers:
  *   - Returns bundle with user + apps + permisos + scope_label
  *   - Cache hit second call (no DB re-read)
- *   - Stale snapshot triggers recompute (is_stale=1 → fresh payload)
- *   - scope_label is always 'v1' (forward-compat contract)
+ *   - Stale snapshot triggers recompute (is_stale=1 â†’ fresh payload)
+ *   - scope_label is always 'v2' (forward-compat contract): the
+ *     entities of the bundle ARE the tenants of the user and each one
+ *     carries its apps (the slugs), which is what the SSO broker of
+ *     Mercury reads.
  */
 class MeControllerIdentityTest extends TestCase
 {
@@ -119,7 +122,7 @@ class MeControllerIdentityTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_scope_label_v1(): void
+    public function it_returns_scope_label_v2(): void
     {
         ['token' => $token] = $this->authenticateWithApps();
 
@@ -127,14 +130,14 @@ class MeControllerIdentityTest extends TestCase
             ->getJson('/api/v1/me/identity');
 
         $response->assertStatus(200)
-            ->assertJsonPath('data.scope_label', 'v1');
+            ->assertJsonPath('data.scope_label', 'v2');
 
         // /me/permisos also returns scope_label
         $response2 = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson('/api/v1/me/permisos');
 
         $response2->assertStatus(200)
-            ->assertJsonPath('data.scope_label', 'v1');
+            ->assertJsonPath('data.scope_label', 'v2');
     }
 
     #[Test]
@@ -150,7 +153,7 @@ class MeControllerIdentityTest extends TestCase
         // Snapshot row exists.
         $this->assertDatabaseHas('user_identity_snapshot', [
             'user_id' => $user->id,
-            'scope_label' => 'v1',
+            'scope_label' => 'v2',
             'is_stale' => 0,
         ]);
 
@@ -167,7 +170,7 @@ class MeControllerIdentityTest extends TestCase
 
         // The snapshot is recreated by the recompute path ONLY when the
         // cache missed. If the cache returned the payload, the snapshot
-        // is still absent — which proves the cache served the call.
+        // is still absent â€” which proves the cache served the call.
         $this->assertDatabaseMissing('user_identity_snapshot', [
             'user_id' => $user->id,
         ]);
@@ -218,7 +221,7 @@ class MeControllerIdentityTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.scope_label', 'v1')
+            ->assertJsonPath('data.scope_label', 'v2')
             ->assertJsonStructure([
                 'data' => [
                     'permisos',
@@ -232,7 +235,7 @@ class MeControllerIdentityTest extends TestCase
         $this->assertContains('contacto.index', $permisos);
         $this->assertContains('brp.admin', $permisos);
 
-        // Deduped — assert no duplicate entries
+        // Deduped â€” assert no duplicate entries
         $this->assertSame(count($permisos), count(array_unique($permisos)));
     }
 

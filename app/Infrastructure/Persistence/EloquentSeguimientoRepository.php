@@ -4,6 +4,7 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Entities\Seguimiento as SeguimientoEntity;
 use App\Domain\Repositories\SeguimientoRepositoryInterface;
+use App\Infrastructure\Persistence\Concerns\ScopeCarteraComercial;
 use App\Models\Seguimiento as EloquentSeguimiento;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,8 @@ use Illuminate\Support\Facades\DB;
 
 class EloquentSeguimientoRepository extends BaseRepository implements SeguimientoRepositoryInterface
 {
+    use ScopeCarteraComercial;
+
     protected function getModelClass(): string
     {
         return EloquentSeguimiento::class;
@@ -45,15 +48,11 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
 
     protected function applyFilters($query, array $filters): Builder
     {
-        // Auto-filter by entidad_usuario for Comercial role (HTTP context).
-        // Note: programmatic callers (findForUser) use scopeByUser() instead.
-        $user = Auth::user();
-        if ($user && $user->rol?->nombre === 'Comercial') {
-            $query->whereIn('entidad_id', function ($q) use ($user) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $user->id);
-            });
+        // The filter by TENANT (the brand): it limits the list to the
+        // clients of that tenant, which is not the same as one company.
+        if (! empty($filters['tenant_id'])) {
+            app(\App\Frio\Services\FiltroTenantService::class)
+                ->aplicarEntidades($query, (int) $filters['tenant_id'], 'seguimiento.entidad_id');
         }
 
         foreach ($filters as $field => $value) {
@@ -66,6 +65,7 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
                 'oportunidad_id' => $query->where('oportunidad_id', $value),
                 'contacto_id' => $query->where('contacto_id', $value),
                 'entidad_id' => $query->where('entidad_id', $value),
+                'tenant_id' => null,  // already applied above
                 'tipo' => $query->where('tipo', $value),
                 'estado' => $query->where('estado', $value),
                 default => null,  // ignore unknown filter keys
@@ -73,6 +73,23 @@ class EloquentSeguimientoRepository extends BaseRepository implements Seguimient
         }
 
         return $query;
+    }
+
+    public function paginate(int $perPage = 15, ?string $search = null, array $filters = [], ?string $sortBy = null, ?string $sortOrder = 'desc'): LengthAwarePaginator
+    {
+        $query = $this->newQuery();
+
+        if ($search) {
+            $query = $this->applySearch($query, $search);
+        }
+
+        // The portfolio of a commercial is a PERMISSION, not a filter: it
+        // does not depend on the request carrying some other filter.
+        $this->scopeCarteraDelComercial($query, 'seguimiento.entidad_id', $filters);
+
+        $query = $this->applyFilters($query, $filters);
+
+        return $query->orderBy('fecha', 'desc')->orderBy('hora', 'desc')->paginate($perPage);
     }
 
     public function findForUser(int $userId, int $perPage = 15, ?string $search = null, array $filters = []): LengthAwarePaginator

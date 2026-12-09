@@ -102,11 +102,28 @@ class EnviarComunicadosFrioCommand extends Command
             $this->line("  {$campania->codigo}: {$elegibles->count()} a enviar (cuota {$usados}/{$permitidos} permitidos hoy, tope {$cuenta->tope_diario}).");
 
             foreach ($elegibles as $suscriptor) {
-                if ($this->option('simular')) {
+                // The step that is waiting for THIS subscriber: it may
+                // not exist any more, or it may not apply to it (the
+                // authorization of a company). Dispatching the raw
+                // `proximo_paso_id` would queue a message that was
+                // removed from the campaign.
+                $paso = $this->planificador->pasoPendiente($campania, $suscriptor);
+
+                if ($paso === null) {
+                    // The sequence of this subscriber is over.
+                    $suscriptor->proximo_envio_at = null;
+                    $suscriptor->save();
+
                     continue;
                 }
 
-                EnviarComunicadoFrioJob::dispatch($suscriptor->id, (int) $suscriptor->proximo_paso_id);
+                if ($this->option('simular')) {
+                    $this->line("    {$suscriptor->id} -> paso {$paso->orden}: {$paso->asunto}");
+
+                    continue;
+                }
+
+                EnviarComunicadoFrioJob::dispatch($suscriptor->id, (int) $paso->id);
                 $enviados++;
             }
         }

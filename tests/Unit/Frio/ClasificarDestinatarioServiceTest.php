@@ -99,4 +99,39 @@ class ClasificarDestinatarioServiceTest extends TestCase
 
         $this->assertNotEmpty($resultado['motivo']);
     }
+
+    public function test_una_empresa_con_relacion_previa_sigue_siendo_institucional(): void
+    {
+        // The bug that broke the campaign report (2026-11-28): every known
+        // contact was stamped "persona_natural" only because it already
+        // lived in the CRM. A company is a company.
+        $resultado = $this->clasificador->clasificar(
+            'info@deseguridad.net',
+            'Laura Perez',
+            'DESEGURIDAD NET',
+            'deseguridad.net',
+            true,
+            false
+        );
+
+        $this->assertSame(ClasificarDestinatarioService::TIPO_INSTITUCIONAL, $resultado['tipo_destinatario']);
+        $this->assertSame(ClasificarDestinatarioService::BASE_RELACION_PREVIA, $resultado['base_legal']);
+        $this->assertSame(ClasificarDestinatarioService::AUTORIZACION_NO_REQUERIDA, $resultado['autorizacion_estado']);
+    }
+
+    public function test_una_persona_natural_con_relacion_previa_sigue_siendo_persona_natural(): void
+    {
+        $resultado = $this->clasificador->clasificar(
+            'laura.perez@gmail.com',
+            'Laura Perez',
+            'LAURA PEREZ',
+            null,
+            true,
+            true
+        );
+
+        $this->assertSame(ClasificarDestinatarioService::TIPO_PERSONA_NATURAL, $resultado['tipo_destinatario']);
+        $this->assertSame(ClasificarDestinatarioService::BASE_RELACION_PREVIA, $resultado['base_legal']);
+        $this->assertSame(ClasificarDestinatarioService::AUTORIZACION_NO_REQUERIDA, $resultado['autorizacion_estado']);
+    }
 }

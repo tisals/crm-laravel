@@ -23,7 +23,7 @@ class ResolverPlantillasService
     /**
      * @return array{asunto:string,preheader:string,cuerpo:string,variante:string}
      */
-    public function resolver(FrioPaso $paso, FrioSuscriptor $suscriptor, FrioCampania $campania): array
+    public function resolver(FrioPaso $paso, FrioSuscriptor $suscriptor, FrioCampania $campania, ?int $enviosPrevios = null): array
     {
         $entidad = $suscriptor->entidad;
         $contacto = $suscriptor->contacto;
@@ -32,8 +32,15 @@ class ResolverPlantillasService
 
         $nombre = trim((string) ($contacto?->nombres ?? '').' '.(string) ($contacto?->apellidos ?? ''));
 
+        // The copy says "le escribí 5 veces": at send time it is what the
+        // subscriber has received. The preview of step 5 has to show the
+        // number of the step and not the 1 of a subscriber nobody has
+        // written to yet, or the reviewer reads a copy that is not the one
+        // that will go out.
+        $enviados = $enviosPrevios ?? (int) $suscriptor->envios_total;
+
         $valores = [
-            '{{nombre}}' => $nombre !== '' ? $nombre : (string) ($contacto?->nombres ?? ''),
+            '{{nombre}}' => $this->titulo($nombre !== '' ? $nombre : (string) ($contacto?->nombres ?? '')),
             '{{email}}' => (string) ($contacto?->email_contacto ?? ''),
             '{{empresa}}' => (string) ($entidad?->nombre ?? ''),
             '{{calificacion}}' => $this->numero($suscriptor->calificacion),
@@ -48,7 +55,8 @@ class ResolverPlantillasService
             '{{SENDER_TITLE}}' => (string) ($cuenta?->remitente_titulo ?? ''),
             '{{remitente_email}}' => (string) ($cuenta?->remitente_email ?? ''),
             '{{entidad_id}}' => (string) ($entidad?->id ?? ''),
-            '{{envios_total}}' => (string) ($suscriptor->envios_total + 1),
+            '{{envios_total}}' => (string) ($enviados + 1),
+            '{{envios_texto}}' => $this->veces($enviados + 1),
         ];
 
         $variante = $this->variante($paso, $suscriptor);
@@ -59,6 +67,13 @@ class ResolverPlantillasService
 
         return [
             'asunto' => $asunto,
+            // Every variant, resolved: the reviewer approves the copy of the
+            // WHOLE step, and a part of the audience gets the B subject.
+            'asuntos' => [
+                'a' => strtr($paso->asuntoPara('a'), $valores),
+                'b' => strtr($paso->asuntoPara('b'), $valores),
+                'c' => strtr($paso->asuntoPara('c'), $valores),
+            ],
             'preheader' => $preheader,
             'cuerpo' => $cuerpo,
             'variante' => $variante,
@@ -124,5 +139,42 @@ class ResolverPlantillasService
         }
 
         return number_format((float) $valor, 1, ',', '.');
+    }
+
+    /**
+     * The name as it is written in a letter, not as the registry stores it.
+     *
+     * The public registries come in capitals ("NATALIA  URIBE CUARTAS") and a
+     * cold email that shouts the name of the recipient reads like a database
+     * dump instead of a letter.
+     *
+     * "N/A" is what the register writes when there is no second name and
+     * "Sin nombre" is what the importer writes when there is no name at all:
+     * neither is a name, so the value comes back empty and the guard does not
+     * let the message out ("Cordial saludo, N/A:" says more about the sender
+     * than about the recipient).
+     */
+    private function titulo(string $nombre): string
+    {
+        $nombre = trim((string) preg_replace('/\s+/u', ' ', $nombre));
+        $nombre = trim((string) preg_replace('/\bN\/A\b/iu', ' ', $nombre));
+        $nombre = trim((string) preg_replace('/\s+/u', ' ', $nombre));
+
+        if ($nombre === '' || mb_strtoupper($nombre) === 'SIN NOMBRE') {
+            return '';
+        }
+
+        return mb_convert_case($nombre, MB_CASE_TITLE, 'UTF-8');
+    }
+
+    /**
+     * "una vez" / "5 veces": the copy counts how many times it has written.
+     *
+     * The copy cannot do it by itself: a placeholder is a plain substitution
+     * and "le escribió 1 veces" is what comes out of it.
+     */
+    private function veces(int $cantidad): string
+    {
+        return $cantidad === 1 ? 'una vez' : $cantidad.' veces';
     }
 }

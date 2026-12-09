@@ -58,6 +58,10 @@ class FrioPasoController extends Controller
             $datos['estado'] = FrioPaso::ESTADO_BORRADOR;
         }
 
+        // The fingerprint of the copy is dropped by the MODEL when the copy
+        // changes, so that a copy edited by hand is not overwritten by the
+        // seed. It does not belong here: the rule is of the data, not of
+        // this endpoint.
         $paso->update($datos);
 
         return $this->successResponse($paso->fresh(), 200, 'Paso actualizado.');
@@ -129,9 +133,12 @@ class FrioPasoController extends Controller
 
             return $this->successResponse([
                 'asunto' => strtr($paso->asunto, $valores),
-                'asunto_b' => strtr((string) $paso->asunto_b, $valores),
+                'asunto_a' => strtr($paso->asuntoPara('a'), $valores),
+                'asunto_b' => strtr($paso->asuntoPara('b'), $valores),
+                'variante' => 'a',
                 'preheader' => strtr((string) $paso->preheader, $valores),
                 'cuerpo' => strtr($paso->cuerpo, $valores),
+                'placeholders_vacios' => [],
                 'muestra' => [
                     'real' => false,
                     'suscriptor_id' => null,
@@ -141,13 +148,21 @@ class FrioPasoController extends Controller
             ]);
         }
 
-        $contenido = $this->resolver->resolver($paso, $suscriptor, $campania);
+        $contenido = $this->resolver->resolver($paso, $suscriptor, $campania, max(0, (int) $paso->orden - 1));
 
         return $this->successResponse([
             'asunto' => $contenido['asunto'],
-            'asunto_b' => $contenido['asunto'],
+            // The reviewer has to see the OTHER subject too: it is the one a
+            // part of the audience will get. Showing the chosen one twice
+            // (which is what this did) hid the variant.
+            'asunto_a' => $contenido['asuntos']['a'],
+            'asunto_b' => $contenido['asuntos']['b'],
+            'variante' => $contenido['variante'],
             'preheader' => $contenido['preheader'],
             'cuerpo' => $contenido['cuerpo'],
+            // A message with a hole does not go out: the reviewer has to see
+            // the hole BEFORE approving, not discover it in the log.
+            'placeholders_vacios' => $contenido['placeholders_vacios'],
             'muestra' => [
                 'real' => true,
                 'suscriptor_id' => $suscriptor->id,

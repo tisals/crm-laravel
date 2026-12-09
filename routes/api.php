@@ -15,6 +15,7 @@ use App\Http\Controllers\API\DetalleServicioController;
 use App\Empresas\Http\Controllers\EmpresasEnrichmentController;
 use App\Http\Controllers\API\EntidadCanalController;
 use App\Http\Controllers\API\EntidadController;
+use App\Http\Controllers\API\TenantController;
 use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\FrioCampaniaController;
@@ -203,6 +204,10 @@ Route::prefix('v1')->group(function () {
 
         // Entidad (Directorio Empresarial)
         Route::middleware('rbac')->group(function () {
+            // Los tenants (las entidades con apps marcadas): el filtro del
+            // header trabaja con estos, no con las ocho mil empresas.
+            Route::get('/tenants', [TenantController::class, 'index'])->name('tenants.index');
+
             Route::get('/entidad', [EntidadController::class, 'index'])->name('entidad.index');
             Route::post('/entidad', [EntidadController::class, 'store'])->name('entidad.store');
             Route::get('/entidad/{id}', [EntidadController::class, 'show'])->name('entidad.show');

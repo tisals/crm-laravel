@@ -13,10 +13,14 @@ Artisan::command('inspire', function () {
 // RATE, not a batch: the 900 of the day leave spread over the working
 // window (one every ~32 seconds), instead of all at once at the beginning
 // of the morning.
+// The mutex has a SHORT life on purpose: without an expiry, a command
+// that fails leaves the lock taken for a whole day and the engine goes
+// silent. Five minutes is plenty (the command takes seconds), and if it
+// fails the next minute tries again.
 Schedule::command('crm:frio-enviar')
     ->everyMinute()
     ->timezone('America/Bogota')
-    ->withoutOverlapping()
+    ->withoutOverlapping(5)
     ->onOneServer()
     ->runInBackground();
 
@@ -32,7 +36,7 @@ Schedule::command('crm:frio-enviar')
 Schedule::command('crm:frio-planificar')
     ->hourly()
     ->timezone('America/Bogota')
-    ->withoutOverlapping()
+    ->withoutOverlapping(10)
     ->onOneServer()
     ->runInBackground();
 

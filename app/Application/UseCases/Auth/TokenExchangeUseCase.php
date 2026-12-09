@@ -3,26 +3,38 @@
 namespace App\Application\UseCases\Auth;
 
 use App\Application\Services\AuthAuditService;
+use App\Application\Services\IdentidadTenantService;
 use App\Models\Usuario;
 use Illuminate\Support\Facades\Hash;
 
 /**
- * TokenExchangeUseCase — minimal v1 implementation.
+ * TokenExchangeUseCase — the login of Mercury (the SSO broker).
  *
- * Exchanges email + password for a Sanctum token. Returns the user shape
- * plus an empty `apps[]` array (apps enrichment is reserved for v2).
+ * Mercury forwards the credentials here and reads three things from the
+ * answer:
  *
- * Legacy compatibility endpoint for Mercurio v1 integration. New auth
- * multitenant multiapp architecture goes in v2.
+ *   - `apps`: the apps the user has access to, with their permissions.
+ *   - `tenants` (it renames `entidades`): the tenants the user belongs
+ *     to, each with ITS apps (the slugs). Its JWT carries the `tenants`
+ *     claim and the membership check of an app reads
+ *     `app_slug in tenants[].apps`: a tenant without its apps fails the
+ *     check and the app does not launch.
+ *   - `user`/`usuario`: who is logging in.
+ *
+ * The answer is the SCOPE of the user, not the whole directory: the
+ * tenants he works (one, or the ones the data says), and the apps of
+ * those tenants. It used to answer `apps: []` and `entidades: []`, which
+ * left Mercury without a tenant and without apps.
  */
 class TokenExchangeUseCase
 {
     public function __construct(
         private AuthAuditService $audit,
+        private IdentidadTenantService $identidad,
     ) {}
 
     /**
-     * @return array{token: string, access_token: string, usuario: array, user: array, apps: array, entidades: array, expires_at: string}|null
+     * @return array{token: string, access_token: string, usuario: array, user: array, apps: array, entidades: array, tenants: array, expires_at: string}|null
      */
     public function execute(string $email, string $password, string $ip, ?string $userAgent, ?string $requestId): ?array
     {
@@ -65,9 +77,15 @@ class TokenExchangeUseCase
             'nombres' => $user->nombre,
         ];
 
+        // The apps the user reaches, and the tenants he works with (each
+        // one with its apps): the scope of the user, in the shape the
+        // SSO broker reads.
+        $apps = $this->identidad->appsDe((int) $user->id, (int) $user->rol_id);
+        $tenants = $this->identidad->tenantsDe((int) $user->id);
+
         $this->audit->log('token_exchange.success', (int) $user->id, $ip, $userAgent, $requestId, [
-            'app_count' => 0,
-            'entidades_count' => 0,
+            'app_count' => count($apps),
+            'entidades_count' => count($tenants),
             'ttl' => $ttl,
         ]);
 
@@ -75,8 +93,11 @@ class TokenExchangeUseCase
             // Project convention (Spanish)
             'token' => $token,
             'usuario' => $usuarioShape,
-            'apps' => [],
-            'entidades' => [],
+            'apps' => $apps,
+            'entidades' => $tenants,
+            // The vocabulary of the SSO broker (it renames `entidades` to
+            // `tenants` when the answer does not have it).
+            'tenants' => $tenants,
             // OAuth-style aliases for external consumers (Mercurio v1)
             'access_token' => $token,
             'user' => $usuarioShape,

@@ -23,6 +23,12 @@ class DashboardController extends Controller
             fechaInicio: $request->query('fecha_inicio'),
             fechaFin: $request->query('fecha_fin'),
             authUser: $request->user(),
+            // The entity filter of the header: every number on the screen
+            // has to be that company's.
+            entidadId: $request->integer('entidad_id') ?: null,
+            // The TENANT filter (the brand): the screen is limited to the
+            // clients of that tenant, not to one company.
+            tenantId: $request->integer('tenant_id') ?: null,
         );
 
         return $this->successResponse($data);

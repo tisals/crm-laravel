@@ -223,7 +223,7 @@ class PlanificadorEnviosTest extends TestCase
         $this->assertSame(2, \App\Frio\Models\FrioGrupo::where('campania_id', $campania->id)->count());
     }
 
-    public function test_el_correo_de_autorizacion_le_llega_a_quien_lo_espera(): void
+    public function test_el_permiso_pendiente_no_frena_la_secuencia_pero_la_baja_si(): void
     {
         $campania = FrioCampania::create([
             'nombre' => 'TIS',
@@ -256,17 +256,21 @@ class PlanificadorEnviosTest extends TestCase
         // The same person, but already past the permission step.
         $autorizado = $this->suscriptor($campania, 'autorizado@empresa.com', FrioSuscriptor::AUTORIZACION_AUTORIZADO, $comercial->id);
 
-        // And one that is waiting for the permission but whose next step is
-        // the commercial one: that one does not get anything yet.
-        $this->suscriptor($campania, 'mal@correo.com', FrioSuscriptor::AUTORIZACION_PENDIENTE, $comercial->id);
+        // Asked and did not answer: the negative option (2026-11-28) says
+        // the sequence does NOT stop waiting for an answer.
+        $sinRespuesta = $this->suscriptor($campania, 'sinrespuesta@correo.com', FrioSuscriptor::AUTORIZACION_PENDIENTE, $comercial->id);
 
-        $elegibles = $this->planificador->elegibles($campania, 10);
+        // Unsubscribed: nothing, ever again.
+        $suprimido = $this->suscriptor($campania, 'suprimido@correo.com', FrioSuscriptor::AUTORIZACION_SUPRIMIDO, $comercial->id);
+        $suprimido->estado = FrioSuscriptor::ESTADO_SUPRIMIDO;
+        $suprimido->save();
 
-        $ids = $elegibles->pluck('id')->all();
+        $ids = $this->planificador->elegibles($campania, 10)->pluck('id')->all();
 
         $this->assertContains($esperando->id, $ids, 'El que espera el permiso debe recibir el correo que lo pide.');
         $this->assertContains($autorizado->id, $ids);
-        $this->assertCount(2, $elegibles);
+        $this->assertContains($sinRespuesta->id, $ids, 'El silencio no frena la secuencia: la baja es la que la frena.');
+        $this->assertNotContains($suprimido->id, $ids, 'El que se dio de baja no recibe nada mas.');
     }
 
     private function suscriptor(

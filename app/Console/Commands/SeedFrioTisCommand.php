@@ -135,7 +135,13 @@ class SeedFrioTisCommand extends Command
 
     private function crearPasos(FrioCampania $campania, bool $forzar): void
     {
+        $editados = 0;
+
         foreach (CopiaCampanaTis::pasos() as $datos) {
+            // The fingerprint of the copy of the FILE: it is what the seed
+            // writes and what the seed compares against.
+            $hash = hash('sha256', $this->contenidoDe($datos));
+
             $existente = FrioPaso::where('campania_id', $campania->id)
                 ->where('orden', $datos['orden'])
                 ->first();
@@ -145,7 +151,27 @@ class SeedFrioTisCommand extends Command
                     continue;
                 }
 
-                $existente->update($datos + ['estado' => FrioPaso::ESTADO_BORRADOR, 'activo' => false]);
+                // The copy in the database was edited by hand from the
+                // review screen: the fingerprint of the seed that wrote it
+                // is not the one of the file, so the file does NOT get to
+                // overwrite it. The seed says so and leaves it alone.
+                //
+                // A row with NO fingerprint (written before the column
+                // existed) counts as edited by hand too: the safe way to
+                // read an unknown history is to not overwrite it.
+                if (! $forzar && $existente->copy_hash !== $hash) {
+                    $editados++;
+
+                    $this->warn("  El paso {$datos['orden']} fue editado a mano: no se toca. Use --forzar para reemplazarlo.");
+
+                    continue;
+                }
+
+                $existente->update($datos + [
+                    'estado' => FrioPaso::ESTADO_BORRADOR,
+                    'activo' => false,
+                    'copy_hash' => $hash,
+                ]);
                 $existente->save();
 
                 continue;
@@ -155,7 +181,29 @@ class SeedFrioTisCommand extends Command
                 'campania_id' => $campania->id,
                 'estado' => FrioPaso::ESTADO_BORRADOR,
                 'activo' => false,
+                'copy_hash' => $hash,
             ]);
         }
+
+        if ($editados > 0) {
+            $this->newLine();
+            $this->warn("{$editados} paso(s) editados a mano quedaron como estaban. La copia editada manda hasta que se apruebe y se vuelva a sembrar con --forzar.");
+        }
+    }
+
+    /**
+     * The copy of a step, as the seed writes it.
+     */
+    private function contenidoDe(array $datos): string
+    {
+        return implode("\n", [
+            (string) ($datos['asunto'] ?? ''),
+            (string) ($datos['asunto_b'] ?? ''),
+            (string) ($datos['asunto_c'] ?? ''),
+            (string) ($datos['preheader'] ?? ''),
+            (string) ($datos['cuerpo'] ?? ''),
+            (string) ($datos['cta_etiqueta'] ?? ''),
+            (string) ($datos['cta_url'] ?? ''),
+        ]);
     }
 }
