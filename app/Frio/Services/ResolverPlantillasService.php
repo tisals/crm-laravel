@@ -40,7 +40,7 @@ class ResolverPlantillasService
         $enviados = $enviosPrevios ?? (int) $suscriptor->envios_total;
 
         $valores = [
-            '{{nombre}}' => $this->titulo($nombre !== '' ? $nombre : (string) ($contacto?->nombres ?? '')),
+            '{{nombre}}' => $this->nombreDelDestinatario($contacto, $entidad),
             '{{email}}' => (string) ($contacto?->email_contacto ?? ''),
             '{{empresa}}' => (string) ($entidad?->nombre ?? ''),
             '{{calificacion}}' => $this->numero($suscriptor->calificacion),
@@ -166,7 +166,54 @@ class ResolverPlantillasService
             return '';
         }
 
-        return mb_convert_case($nombre, MB_CASE_TITLE, 'UTF-8');
+        // The corporate suffix stays in caps: "Construcciones Elv SAS", not
+        // "Construcciones Elv Sas". The names come from the public register
+        // and the salutation (and the legal notice) read them out loud.
+        $sufijos = ['S.A.S', 'S.A', 'SAS', 'SA', 'LTDA', 'E.U', 'CIA', 'S.R.L', 'INC', 'LLC', 'SPA'];
+        $palabras = preg_split('/\s+/u', $nombre) ?: [];
+
+        $titulo = implode(' ', array_map(function (string $palabra) use ($sufijos): string {
+            $limpia = trim($palabra, ".,");
+
+            foreach ($sufijos as $sufijo) {
+                if (mb_strtoupper($limpia) === mb_strtoupper($sufijo)) {
+                    // The punctuation of the name is kept: "S.A.S." stays
+                    // "S.A.S.".
+                    return mb_strtoupper($sufijo).substr($palabra, strlen($limpia));
+                }
+            }
+
+            return mb_convert_case($palabra, MB_CASE_TITLE, 'UTF-8');
+        }, $palabras));
+
+        return trim($titulo);
+    }
+
+    /**
+     * The name the copy addresses.
+     *
+     * The name of the contact, and when the contact has none — the importer
+     * writes "Sin nombre" — the name of the COMPANY: the mailbox IS the
+     * company's, and the legal notice ("este mensaje se envía a {{nombre}}")
+     * has to say who receives it. Without a name the copy has a hole and the
+     * message does not go out at all: on 2026-12-09 that left one lead of
+     * the campaign of TIS-200 without its email of the day (and it is not
+     * only one: 15 contacts of the platform have no name).
+     *
+     * @param  \App\Models\Contacto|null  $contacto
+     * @param  \App\Models\Entidad|null  $entidad
+     */
+    private function nombreDelDestinatario($contacto, $entidad): string
+    {
+        $nombre = trim((string) ($contacto?->nombres ?? '').' '.(string) ($contacto?->apellidos ?? ''));
+
+        $titulo = $this->titulo($nombre !== '' ? $nombre : (string) ($contacto?->nombres ?? ''));
+
+        if ($titulo !== '') {
+            return $titulo;
+        }
+
+        return $this->titulo((string) ($entidad?->nombre ?? ''));
     }
 
     /**

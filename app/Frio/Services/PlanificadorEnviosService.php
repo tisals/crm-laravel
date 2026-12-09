@@ -5,6 +5,7 @@ namespace App\Frio\Services;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEnvioDiario;
+use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioGrupo;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
@@ -36,6 +37,18 @@ use Illuminate\Support\Facades\DB;
  */
 class PlanificadorEnviosService
 {
+    /**
+     * How many times a day the engine tries a subscriber whose copy has a
+     * hole (the contact has no name, it has no address).
+     *
+     * The message does not go out and the subscriber stays in the pool, so
+     * without a limit the engine queues a job for it every round (every
+     * two minutes) for the rest of the day, and the queue grows for
+     * nothing. Three attempts: enough for the data to be fixed while the
+     * campaign runs, and not a job every two minutes.
+     */
+    public const INTENTOS_MAXIMOS_POR_DIA = 3;
+
     /**
      * The origin of the day index used by the rotation.
      */
@@ -212,6 +225,25 @@ class PlanificadorEnviosService
                     ->whereIn(DB::raw('LOWER(email_contacto)'), function ($sub) {
                         $sub->select('email')->from('email_rebote');
                     });
+            })
+            // The ones whose copy has a hole (the contact has no name, it
+            // has no address): the message does not go out, so the
+            // subscriber stays in the pool and the engine would queue a job
+            // for it EVERY ROUND (on 2026-12-09 one lead of TIS-200 was
+            // tried 19 times in a day, and the queue grew for nothing).
+            //
+            // Three attempts per day: enough for the data to be fixed
+            // while the campaign runs, and not a job every two minutes for
+            // the rest of the day.
+            ->whereNotExists(function ($query) use ($hoy) {
+                $query->select(DB::raw(1))
+                    ->from('frio_evento as e')
+                    ->whereColumn('e.suscriptor_id', 'frio_suscriptor.id')
+                    ->whereColumn('e.paso_id', 'frio_suscriptor.proximo_paso_id')
+                    ->where('e.evento', FrioEvento::CONTENIDO_INCOMPLETO)
+                    ->where('e.ts', '>=', $hoy)
+                    ->groupBy('e.suscriptor_id', 'e.paso_id')
+                    ->havingRaw('count(*) >= ?', [self::INTENTOS_MAXIMOS_POR_DIA]);
             })
             ->inRandomOrder()
             ->limit(max(0, $limite))
