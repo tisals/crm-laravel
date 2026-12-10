@@ -63,6 +63,10 @@ class ProyeccionEnviosService
         $suscriptores = FrioSuscriptor::query()
             ->where('campania_id', $campania->id)
             ->where('estado', FrioSuscriptor::ESTADO_ACTIVO)
+            // The ones whose mailbox bounced: the engine does not write to
+            // them anymore, and the projection cannot promise what the
+            // engine is not going to send.
+            ->where('excluido', false)
             ->whereNotNull('proximo_paso_id')
             ->get();
 

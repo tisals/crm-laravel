@@ -370,6 +370,12 @@ class RitmoEnvioTest extends TestCase
         // provider refuses the account past ~100/hour (the 451 of the
         // 2026-12-07, with 187 emails in one burst).
         $this->assertSame(30, $this->planificador->permitidosPorRonda($cuenta, now()->subHours(3)));
+
+        // And a round that catches up after ten quiet minutes sends what
+        // grew in those ten minutes (five emails), not the whole allowance
+        // that piled up: the provider counts a burst against its hourly
+        // limit.
+        $this->assertSame(5, $this->planificador->permitidosPorRonda($cuenta, now()->subMinutes(10)));
     }
 
     /**

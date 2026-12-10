@@ -346,12 +346,16 @@ class PlanificadorEnviosService
      * the mail provider has a limit of its own (Hostinger answers 451
      * "Ratelimit exceeded" past ~100 per hour) and a batch of 187 burned
      * the account on 2026-12-07, when the engine came back from a window
-     * that had already run for 106 minutes. A round sends what the window
-     * allowed in the minute that went by: one or two.
+     * that had already run for 106 minutes.
      *
-     * @param  CarbonInterface|null  $desde  The instant of the last round. The
-     *                                       allowance that grew SINCE then is
-     *                                       what this round may send.
+     * A round sends what the allowance GREW since the LAST ROUND. The
+     * reference is the last round and not the last minute: the rounds come
+     * every three minutes (the scheduler drifts) and measuring against a
+     * single minute lost half of the pace (30/hour configured, 10/hour
+     * real), so a campaign that had to close inside its window could not
+     * finish in it.
+     *
+     * @param  CarbonInterface|null  $desde  The instant of the last round.
      */
     public function permitidosPorRonda(
         FrioCuentaCorreo $cuenta,
@@ -364,12 +368,6 @@ class PlanificadorEnviosService
         // the capped allowance: when the allowance reached the cap of the
         // mailbox, the difference between "now" and "a minute ago" became
         // zero and the engine went silent for the rest of the day.
-        //
-        // The reference is the LAST ROUND, not the last minute: the rounds
-        // come every three minutes (the scheduler drifts), and measuring
-        // against a single minute threw away half of the pace (30/hour
-        // configured, 10/hour real). A campaign that had to close in a
-        // window could not finish inside it.
         $desde = $desde
             ? $this->calendario->local($desde)
             : $momento->copy()->subMinute();
@@ -379,19 +377,28 @@ class PlanificadorEnviosService
 
         $crecido = max(0, $ahora - $antes);
 
-        // The burst guard: after an outage the growth of many minutes comes
-        // at once, and the provider refuses the account ("451 Ratelimit
-        // exceeded" on 2026-12-07, with 187 emails in one burst). A round
-        // never sends more than the hourly rate of the account.
+        // The pace of the minutes that went by: a round sends what the
+        // account could send in that time (and one more, because the
+        // allowance grows in whole numbers and the floor jitters). Without
+        // this, a round that caught up after ten quiet minutes dumped
+        // fifteen emails per mailbox at once, and the provider counts the
+        // burst against its hourly limit ("451 Ratelimit exceeded").
+        $minutos = max(0, (int) floor(($momento->getTimestamp() - $desde->getTimestamp()) / 60));
         $porHora = (int) floor($this->tasaPorHora($cuenta, $this->minutosDeVentana($cuenta)));
+        $tope = (int) floor($porHora * ($minutos / 60)) + 1;
 
-        return (int) min($crecido, $porHora);
+        // And never more than the hourly rate of the account: after an
+        // outage the growth of many minutes comes at once, and the provider
+        // refuses the account ("451 Ratelimit exceeded" on 2026-12-07, with
+        // 187 emails in one burst).
+        return (int) min($crecido, $tope, $porHora);
     }
 
     /**
      * How many emails a round may send, measured against the last minute.
      *
-     * Kept for the callers that do not know when the last round was.
+     * The pace of the account in the minute that just went by (12/h -> one
+     * email every five minutes, 30/h -> one every two).
      */
     public function permitidosPorMinuto(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
     {
