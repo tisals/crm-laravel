@@ -51,6 +51,22 @@ class AppsCatalogSeeder extends Seeder
                 // redirigir el canje).
                 'launch_url' => env('FARO_LAUNCH_URL'),
             ],
+            [
+                'slug' => 'gestor-proyectos',
+                'nombre' => 'Gestor de Proyectos',
+                'descripcion' => 'Gestion de proyectos multiconexion.',
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente): Mercury arma el redirect desde aca
+                // (`{launch_url}/login?code=...`), asi que sin destino no hay
+                // canje y el broker responde 401 APP_SLUG_MISMATCH.
+                //   dev  -> http://localhost:5173
+                //   prod -> https://<host-del-gestor>
+                // El operador lo declara con GESTOR_PROYECTOS_LAUNCH_URL; sin
+                // esa variable la app queda SIN destino (la columna es
+                // nullable y asi sigue funcionando: solo no hay a donde
+                // redirigir el canje).
+                'launch_url' => env('GESTOR_PROYECTOS_LAUNCH_URL'),
+            ],
             ['slug' => 'minerva',      'nombre' => 'Minerva CRM'],
             ['slug' => 'numeria',      'nombre' => 'Numeria'],
             ['slug' => 'safe-health',  'nombre' => 'Safe-Health'],
