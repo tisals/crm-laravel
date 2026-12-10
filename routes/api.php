@@ -416,6 +416,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/frio/campanias/{campania}/suscriptores', [FrioCampaniaController::class, 'suscriptores'])->name('frio.campanias.suscriptores');
         // Quien esta detras de un numero del embudo (las bajas, los rebotes).
         Route::get('/frio/campanias/{campania}/detalle', [FrioCampaniaController::class, 'detalle'])->name('frio.campanias.detalle');
+        // El ritmo de la campana: cada cuantos dias habiles van sus pasos.
+        Route::put('/frio/campanias/{campania}/plan', [FrioCampaniaController::class, 'plan'])->name('frio.campanias.plan');
 
             Route::get('/frio/campanias/{campania}/pasos', [FrioPasoController::class, 'index'])->name('frio.pasos.index');
             Route::get('/frio/pasos/{paso}', [FrioPasoController::class, 'show'])->name('frio.pasos.show');

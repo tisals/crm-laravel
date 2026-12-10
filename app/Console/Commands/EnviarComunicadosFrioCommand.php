@@ -8,6 +8,7 @@ use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Services\LatidoMotorFrio;
 use App\Frio\Services\PlanificadorEnviosService;
+use Carbon\Carbon;
 use Illuminate\Console\Command;
 
 /**
@@ -106,6 +107,14 @@ class EnviarComunicadosFrioCommand extends Command
         // exactly there.
         $momento = now();
 
+        // The instant of the last round: the allowance that grew since then
+        // is what this round may send (the rounds come every three minutes,
+        // and measuring against a single minute threw away half of the pace).
+        $ultimoLatido = $this->latido->ultimoLatido();
+        $desdeLaUltimaRonda = $ultimoLatido
+            ? Carbon::createFromTimestamp($ultimoLatido)
+            : $momento->copy()->subMinute();
+
         foreach ($campanias as $campania) {
             // The ceiling of the day is the CAMPAIGN's (900 when there are
             // nine mailboxes); each mailbox has its own (100/day).
@@ -145,11 +154,16 @@ class EnviarComunicadosFrioCommand extends Command
                 // "Ratelimit exceeded" past 100 per DAY). On 2026-12-07 the
                 // engine came back from a window that had already run 106
                 // minutes and sent 187 emails at once: the account was rate
-                // limited and the rest of the campaign failed. A round sends
-                // what the window allowed in the minute that went by.
+                // limited and the rest of the campaign failed.
+                //
+                // A round sends what the allowance GREW since the last
+                // round: the rounds come every three minutes (the scheduler
+                // drifts), and measuring against a single minute threw away
+                // half of the pace (30/hour configured, 10/hour real), so a
+                // campaign that had to close inside its window could not.
                 $restante = min(
                     $restante,
-                    $this->planificador->permitidosPorMinuto($cuenta, $momento),
+                    $this->planificador->permitidosPorRonda($cuenta, $desdeLaUltimaRonda, $momento),
                     $quedaCampana,
                 );
 

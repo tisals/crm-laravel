@@ -10,6 +10,7 @@ use App\Frio\Models\FrioSuscriptor;
 use App\Frio\Services\LatidoMotorFrio;
 use App\Frio\Services\PlanificadorEnviosService;
 use App\Frio\Services\ResolverPlantillasService;
+use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -472,7 +473,14 @@ class PreflightFrioCommand extends Command
             return ['ok' => false, 'texto' => 'La campana deberia estar enviando ahora y no ha enviado ni un correo: el motor no esta sacando trabajo.'];
         }
 
-        $minutos = (int) floor(abs($ultimo->ts->diffInMinutes(now())));
+        // The `ts` of the event is written with the NOW OF THE APP (the
+        // local hour of Bogota) and the database keeps it as it is.
+        // Reading it back through the model shifts it five hours (the
+        // connection reads UTC), and the gate said "the last send was 154
+        // minutes ago" when it was 94.
+        $ultimoEnvio = Carbon::parse($ultimo->getRawOriginal('ts'));
+
+        $minutos = (int) floor(abs($ultimoEnvio->diffInMinutes(now())));
 
         if ($minutos > self::MINUTOS_ENVIO) {
             return ['ok' => false, 'texto' => 'La campana deberia estar enviando ahora y el ultimo envio fue hace '.$minutos.' minutos.'];

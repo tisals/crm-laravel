@@ -56,6 +56,7 @@ class PlanificadorEnviosService
 
     public function __construct(
         private readonly CalendarioLaboralService $calendario,
+        private readonly PlanCampanaService $plan,
     ) {}
 
     /**
@@ -347,30 +348,54 @@ class PlanificadorEnviosService
      * the account on 2026-12-07, when the engine came back from a window
      * that had already run for 106 minutes. A round sends what the window
      * allowed in the minute that went by: one or two.
+     *
+     * @param  CarbonInterface|null  $desde  The instant of the last round. The
+     *                                       allowance that grew SINCE then is
+     *                                       what this round may send.
      */
-    public function permitidosPorMinuto(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
-    {
+    public function permitidosPorRonda(
+        FrioCuentaCorreo $cuenta,
+        ?CarbonInterface $desde = null,
+        ?CarbonInterface $momento = null,
+    ): int {
         $momento = $this->calendario->local($momento ?? now());
 
         // The GROWTH of the allowance (without the cap of the day), and not
         // the capped allowance: when the allowance reached the cap of the
         // mailbox, the difference between "now" and "a minute ago" became
         // zero and the engine went silent for the rest of the day.
-        $ahora = $this->crecimiento($cuenta, $momento);
-        $haceUnMinuto = $this->crecimiento($cuenta, $momento->copy()->subMinute());
-
-        // The growth of the allowance in the minute that just went by: that
-        // IS the pace of the account (12/h -> one email every five
-        // minutes, 30/h -> one every two).
         //
-        // It CAN be zero, and it has to be: a round that waits does not stop
-        // the day, because the allowance keeps growing and the next round
-        // that finds growth sends. Forcing one email per round (the old
-        // `max(1, ...)`) turned the pace into 60/h no matter what the
-        // account was set to, and that is what burned the daily budget of
-        // the provider in a single burst: on 2026-12-09 the engine sent 57
-        // emails in five minutes when the worker came back from a stop.
-        return max(0, $ahora - $haceUnMinuto);
+        // The reference is the LAST ROUND, not the last minute: the rounds
+        // come every three minutes (the scheduler drifts), and measuring
+        // against a single minute threw away half of the pace (30/hour
+        // configured, 10/hour real). A campaign that had to close in a
+        // window could not finish inside it.
+        $desde = $desde
+            ? $this->calendario->local($desde)
+            : $momento->copy()->subMinute();
+
+        $ahora = $this->crecimiento($cuenta, $momento);
+        $antes = $this->crecimiento($cuenta, $desde);
+
+        $crecido = max(0, $ahora - $antes);
+
+        // The burst guard: after an outage the growth of many minutes comes
+        // at once, and the provider refuses the account ("451 Ratelimit
+        // exceeded" on 2026-12-07, with 187 emails in one burst). A round
+        // never sends more than the hourly rate of the account.
+        $porHora = (int) floor($this->tasaPorHora($cuenta, $this->minutosDeVentana($cuenta)));
+
+        return (int) min($crecido, $porHora);
+    }
+
+    /**
+     * How many emails a round may send, measured against the last minute.
+     *
+     * Kept for the callers that do not know when the last round was.
+     */
+    public function permitidosPorMinuto(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
+    {
+        return $this->permitidosPorRonda($cuenta, null, $momento);
     }
 
     /**
@@ -517,6 +542,37 @@ class PlanificadorEnviosService
         $paso = $this->pasoPendiente($campania, $suscriptor);
 
         if ($paso === null) {
+            return null;
+        }
+
+        // A campaign with a plan of its own sends its steps on the dates
+        // of its ladder: that is what the acceleration means. Without a
+        // plan, the wait of the step is what counts.
+        $delPlan = $this->plan->fechaDelPasoEnPlan($campania, $paso);
+
+        if ($delPlan !== null) {
+            return $delPlan;
+        }
+
+        return $this->fechaDelPasoDe($inicioGrupo, (int) $paso->espera_dias);
+    }
+
+    /**
+     * When a step goes out: the ladder of the campaign when it has a plan,
+     * the wait of the step otherwise.
+     */
+    public function fechaDelSiguientePaso(
+        FrioCampania $campania,
+        FrioPaso $paso,
+        ?CarbonInterface $inicioGrupo = null,
+    ): ?CarbonInterface {
+        $delPlan = $this->plan->fechaDelPasoEnPlan($campania, $paso);
+
+        if ($delPlan !== null) {
+            return $delPlan;
+        }
+
+        if ($inicioGrupo === null) {
             return null;
         }
 

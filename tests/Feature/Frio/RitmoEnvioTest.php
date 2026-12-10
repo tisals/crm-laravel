@@ -343,6 +343,36 @@ class RitmoEnvioTest extends TestCase
     }
 
     /**
+     * A round sends what the allowance GREW since the last round.
+     *
+     * The rounds come every three minutes (the scheduler drifts), and the
+     * engine measured the allowance against a single minute: half of the
+     * pace was lost (30/hour configured, 10/hour real) and a campaign that
+     * had to close inside its window could not finish in it.
+     */
+    #[Test]
+    public function la_ronda_manda_lo_que_crecio_desde_la_ultima_ronda(): void
+    {
+        Carbon::setTestNow(now()->parse('2026-12-10 11:00:30', 'America/Bogota'));
+
+        $cuenta = $this->cuenta([
+            'tope_diario' => 100,
+            'envios_por_hora' => 30,
+            'jornada_inicio' => 7,
+            'jornada_inicio_min' => 30,
+            'jornada_fin' => 16,
+        ]);
+
+        // Three minutes since the last round: the allowance grew by 1.5.
+        $this->assertSame(2, $this->planificador->permitidosPorRonda($cuenta, now()->subMinutes(3)));
+
+        // A round that comes after a long outage does NOT dump the day: the
+        // provider refuses the account past ~100/hour (the 451 of the
+        // 2026-12-07, with 187 emails in one burst).
+        $this->assertSame(30, $this->planificador->permitidosPorRonda($cuenta, now()->subHours(3)));
+    }
+
+    /**
      * The cap of the day is the CEILING, not the end of the sending.
      *
      * On 2026-12-09 the engine went silent at 10:24 and stayed silent

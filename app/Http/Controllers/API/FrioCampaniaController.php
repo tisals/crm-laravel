@@ -6,8 +6,11 @@ use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Services\PlanCampanaService;
+use App\Frio\Services\ProyeccionEnviosService;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -68,6 +71,67 @@ class FrioCampaniaController extends Controller
             // each number belongs to, and that is the question the screen
             // is asked ("how did step 2 go?").
             'metricas_paso' => $this->metricasPorPaso($campania),
+            // The rhythm of the campaign: how fast its steps go out.
+            'plan' => $this->planDe($campania),
+        ]);
+    }
+
+    /**
+     * The rhythm of the campaign: the working days between its steps, the
+     * anchor and the ladder that comes out of them.
+     *
+     * @return array<string, mixed>
+     */
+    private function planDe(FrioCampania $campania): array
+    {
+        $servicio = app(PlanCampanaService::class);
+
+        return [
+            'activo' => $servicio->planActivo($campania),
+            'intervalo_dias' => $campania->intervalo_dias,
+            'fecha_inicio' => $campania->plan_fecha_inicio?->format('Y-m-d'),
+            'orden_inicio' => $campania->plan_orden_inicio,
+            'escalera' => $servicio->escalera($campania),
+            // The volume of every day: what goes out and how many.
+            'proyeccion' => app(ProyeccionEnviosService::class)->proyectar($campania),
+        ];
+    }
+
+    /**
+     * Sets the rhythm of the campaign.
+     *
+     * A pilot that has to close in days instead of weeks needs its steps
+     * to go out faster. The plan says how many working days between them
+     * and in which date the first step that still has people waiting goes
+     * out; from there the ladder follows, one step at a time.
+     *
+     * Turning the plan off (`cada: null`) gives the campaign back the
+     * wait of each step.
+     */
+    public function plan(Request $request, FrioCampania $campania): JsonResponse
+    {
+        $datos = $request->validate([
+            'cada' => ['nullable', 'integer', 'min:1', 'max:30'],
+            'inicio' => ['nullable', 'date'],
+            'orden_ancla' => ['nullable', 'integer', 'min:1', 'max:99'],
+        ]);
+
+        $servicio = app(PlanCampanaService::class);
+
+        if ($datos['cada'] === null) {
+            $escalera = $servicio->desactivar($campania);
+        } else {
+            $escalera = $servicio->activar(
+                $campania,
+                (int) $datos['cada'],
+                isset($datos['inicio']) ? Carbon::parse($datos['inicio']) : null,
+                $datos['orden_ancla'] ?? null,
+            );
+        }
+
+        return $this->successResponse([
+            'plan' => $this->planDe($campania->fresh()),
+            'escalera' => $escalera,
         ]);
     }
 
