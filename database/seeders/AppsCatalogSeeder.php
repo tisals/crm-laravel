@@ -53,7 +53,9 @@ class AppsCatalogSeeder extends Seeder
             ],
             [
                 'slug' => 'gestor-proyectos',
-                'nombre' => 'Gestor de Proyectos',
+                // El slug es el `aud` del token SSO: se mantiene estable.
+                // Lo que ve el usuario (la card del hub) es `nombre`.
+                'nombre' => 'Hecate',
                 'descripcion' => 'Gestion de proyectos multiconexion.',
                 // El destino del SSO lo declara el CATALOGO (una fila por
                 // ambiente): Mercury arma el redirect desde aca
