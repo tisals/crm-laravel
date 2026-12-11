@@ -3,6 +3,7 @@
 namespace App\Application\UseCases\Entidad;
 
 use App\Domain\Repositories\EntidadRepositoryInterface;
+use App\Infrastructure\Webhook\EntidadesSnapshotEmitter;
 use App\Traits\DispatchesEnrichment;
 
 /**
@@ -22,11 +23,18 @@ class UpdateEntidadUseCase
 
     public function __construct(
         private EntidadRepositoryInterface $repository,
+        private EntidadesSnapshotEmitter $snapshotEmitter,
     ) {}
 
     public function execute(int $id, array $data): mixed
     {
         $entidad = $this->repository->update($id, $data);
+
+        // Push to Mercurio's CQRS mirror (Contract B). The emitter is
+        // fail-soft: a webhook problem never blocks the write.
+        if ($entidad !== null) {
+            $this->snapshotEmitter->emit((int) $entidad->id, 'updated');
+        }
 
         // The lookup term: the domain when the payload carries one, the
         // legal name otherwise. The national registry matches companies by
