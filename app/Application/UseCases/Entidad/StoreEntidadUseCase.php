@@ -3,6 +3,7 @@
 namespace App\Application\UseCases\Entidad;
 
 use App\Domain\Repositories\EntidadRepositoryInterface;
+use App\Infrastructure\Webhook\EntidadesSnapshotEmitter;
 use App\Traits\DispatchesEnrichment;
 
 /**
@@ -16,11 +17,16 @@ class StoreEntidadUseCase
 
     public function __construct(
         private EntidadRepositoryInterface $repository,
+        private EntidadesSnapshotEmitter $snapshotEmitter,
     ) {}
 
     public function execute(array $data): mixed
     {
         $entidad = $this->repository->create($data);
+
+        // Push to Mercurio's CQRS mirror (Contract B). The emitter is
+        // fail-soft: a webhook problem never blocks the write.
+        $this->snapshotEmitter->emit((int) $entidad->id, 'created');
 
         $this->dispatchEnrichment($entidad);
 
