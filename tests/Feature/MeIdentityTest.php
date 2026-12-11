@@ -15,8 +15,14 @@ use Tests\TestCase;
 /**
  * Smoke test for janus-apps-canonicalization.
  *
- * Verifies that after the seed, the identity use case returns exactly 11
- * canonical apps for the admin user.
+ * Verifies that after the seed, the identity use case returns EXACTLY the
+ * apps of the catalog: one per app, no more and no fewer.
+ *
+ * The number of apps is NOT written down here: the catalog grows (FARO,
+ * the project manager, Sailus...) and a test with the count in it goes red
+ * every time an app is added, which is not a bug of the canonicalization
+ * but of the test. The contract is the EXACTNESS: what the identity
+ * returns is what the catalog holds, and nothing else.
  */
 class MeIdentityTest extends TestCase
 {
@@ -28,8 +34,18 @@ class MeIdentityTest extends TestCase
         $this->seed(DatabaseSeeder::class);
     }
 
+    /**
+     * The apps of the catalog, in order.
+     *
+     * @return array<int, string>
+     */
+    private function appsDelCatalogo(): array
+    {
+        return App::whereNull('deleted_at')->orderBy('slug')->pluck('slug')->all();
+    }
+
     #[Test]
-    public function identity_bundle_contains_11_canonical_apps_for_admin(): void
+    public function identity_bundle_contains_every_canonical_app_for_admin(): void
     {
         // Clear caches so we get a fresh compute.
         Cache::flush();
@@ -40,17 +56,39 @@ class MeIdentityTest extends TestCase
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
 
+        $apps = $this->appsDelCatalogo();
+        $total = count($apps);
+
+        $this->assertGreaterThan(0, $total, 'The catalog of apps must be seeded');
+
         // Verify AC1-AC4 via direct DB queries.
-        $this->assertEquals(11, App::whereNull('deleted_at')->count(), 'AC1: 11 active apps');
         $this->assertEquals(
-            11,
-            UsuarioAppPermiso::where('usuario_id', $admin->id)->whereNull('deleted_at')->count(),
-            'AC4: 11 app perms for admin'
+            $total,
+            App::whereNull('deleted_at')->count(),
+            'AC1: one active app per app of the catalog'
         );
         $this->assertEquals(
-            22,
-            DB::table('app_entidad')->whereNull('deleted_at')->count(),
-            'AC3: 22 app_entidad rows'
+            $total,
+            UsuarioAppPermiso::where('usuario_id', $admin->id)->whereNull('deleted_at')->count(),
+            'AC4: one app permission per app of the catalog'
+        );
+
+        // AC3: every app of the catalog has its two entities.
+        $entidadesPorApp = DB::table('app_entidad')
+            ->whereNull('deleted_at')
+            ->selectRaw('app_id, COUNT(*) as total')
+            ->groupBy('app_id')
+            ->pluck('total');
+
+        $this->assertCount(
+            $total,
+            $entidadesPorApp,
+            'AC3: every app of the catalog has its entities'
+        );
+        $this->assertSame(
+            [2],
+            $entidadesPorApp->unique()->values()->all(),
+            'AC3: every app of the catalog has two entities'
         );
 
         // Verify the identity bundle via use case.
@@ -59,22 +97,19 @@ class MeIdentityTest extends TestCase
 
         $this->assertNotNull($payload, 'Use case must return a payload');
         $this->assertArrayHasKey('apps', $payload);
-        $this->assertCount(11, $payload['apps'], 'Should have 11 apps in identity bundle');
+        $this->assertCount($total, $payload['apps'], 'One app per app of the catalog');
 
         $actualSlugs = array_column($payload['apps'], 'slug');
         sort($actualSlugs);
 
-        $expectedSlugs = [
-            'concordia', 'fama', 'janus', 'mercurio', 'minerva',
-            'numeria', 'safe-health', 'tempus', 'tis', 'vesta', 'vigil',
-        ];
+        $expectedSlugs = $apps;
         sort($expectedSlugs);
 
-        $this->assertSame($expectedSlugs, $actualSlugs, 'All 11 canonical slugs must be present');
+        $this->assertSame($expectedSlugs, $actualSlugs, 'The identity returns exactly the apps of the catalog');
     }
 
     #[Test]
-    public function http_endpoint_returns_11_canonical_apps_for_admin(): void
+    public function http_endpoint_returns_every_canonical_app_for_admin(): void
     {
         // Clear caches so we get a fresh compute.
         Cache::flush();
@@ -96,16 +131,12 @@ class MeIdentityTest extends TestCase
 
         $apps = $response->json('data.apps');
         $this->assertIsArray($apps, 'data.apps must be an array');
-        $this->assertCount(11, $apps, 'HTTP endpoint must return 11 canonical apps');
 
+        $expectedSlugs = collect($this->appsDelCatalogo())->sort()->values()->toArray();
         $actualSlugs = collect($apps)->pluck('slug')->sort()->values()->toArray();
 
-        $expectedSlugs = collect([
-            'concordia', 'fama', 'janus', 'mercurio', 'minerva',
-            'numeria', 'safe-health', 'tempus', 'tis', 'vesta', 'vigil',
-        ])->sort()->values()->toArray();
-
-        $this->assertSame($expectedSlugs, $actualSlugs, 'HTTP endpoint must return the 11 canonical slugs');
+        $this->assertCount(count($expectedSlugs), $apps, 'One app per app of the catalog');
+        $this->assertSame($expectedSlugs, $actualSlugs, 'The endpoint returns exactly the apps of the catalog');
     }
 
     #[Test]
@@ -137,11 +168,17 @@ class MeIdentityTest extends TestCase
 
         $this->assertGreaterThanOrEqual(1, $rows->count(), 'T1.2: at least one user.updated event must be enqueued for the admin');
 
-        // Payload must include the 11 canonical slugs and wildcard permission.
+        // Payload must include the apps of the catalog and wildcard permission.
         $payload = json_decode($rows->first()->payload_json, true);
         $this->assertArrayHasKey('apps', $payload, 'E7 payload must include apps array');
         $this->assertArrayHasKey('permissions', $payload, 'E7 payload must include permissions array');
-        $this->assertCount(11, $payload['apps'], 'E7 payload must include 11 apps');
+
+        $expectedSlugs = collect($this->appsDelCatalogo())->sort()->values()->all();
+        // The payload carries the apps as objects (id, slug, nombre).
+        $payloadSlugs = collect($payload['apps'])->pluck('slug')->sort()->values()->all();
+
+        $this->assertCount(count($expectedSlugs), $payload['apps'], 'E7 payload includes every app of the catalog');
+        $this->assertSame($expectedSlugs, $payloadSlugs, 'E7 payload carries exactly the apps of the catalog');
         $this->assertSame(['*'], $payload['permissions'], 'E7 payload must include wildcard permission');
         $this->assertSame($admin->id, $payload['user_id'], 'E7 payload user_id must match the admin');
         $this->assertSame('admin@tecnoinnsoft.dev', $payload['email'], 'E7 payload email must match');
