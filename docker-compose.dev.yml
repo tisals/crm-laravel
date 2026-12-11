@@ -13,6 +13,11 @@ services:
     container_name: minerva-backend
     ports:
       - "8001:80"
+    # opcache necesita SHM real: con el default de Docker (64 MB) no puede
+    # cachear el autoload (pide 256 MB) y CADA request recompila la app
+    # entera sobre el bind mount de Windows -> 15 s por request, que supera
+    # el timeout de 5 s del broker (Mercury) y tumba el login.
+    shm_size: 1gb
     environment:
       - APP_ENV=local
       - APP_DEBUG=true

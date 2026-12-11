@@ -33,6 +33,9 @@ class FrioCampania extends Model
         'activa',
         'created_by',
         'updated_by',
+        'intervalo_dias',
+        'plan_fecha_inicio',
+        'plan_orden_inicio',
     ];
 
     protected $casts = [
@@ -40,6 +43,9 @@ class FrioCampania extends Model
         'requiere_autorizacion' => 'boolean',
         'criterios' => 'array',
         'tope_diario' => 'integer',
+        'intervalo_dias' => 'integer',
+        'plan_fecha_inicio' => 'date',
+        'plan_orden_inicio' => 'integer',
     ];
 
     public function pasos()
