@@ -50,8 +50,11 @@ class MeIdentityTest extends TestCase
         // Clear caches so we get a fresh compute.
         Cache::flush();
 
+        // The admin is found by its email, NOT by its role id: the seeder
+        // resolves the SuperAdmin role by NAME (its id depends on the order
+        // of the seed), so a test that asks for rol_id = 1 finds nothing in
+        // a database seeded in another order.
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
@@ -115,8 +118,11 @@ class MeIdentityTest extends TestCase
         Cache::flush();
 
         // Resolve the admin by email (more robust than hardcoded id).
+        // The admin is found by its email, NOT by its role id: the seeder
+        // resolves the SuperAdmin role by NAME (its id depends on the order
+        // of the seed), so a test that asks for rol_id = 1 finds nothing in
+        // a database seeded in another order.
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
@@ -147,8 +153,11 @@ class MeIdentityTest extends TestCase
         // so mercurio_users_snapshot populates immediately (no need to
         // wait for the 60s periodic loop).
 
+        // The admin is found by its email, NOT by its role id: the seeder
+        // resolves the SuperAdmin role by NAME (its id depends on the order
+        // of the seed), so a test that asks for rol_id = 1 finds nothing in
+        // a database seeded in another order.
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
