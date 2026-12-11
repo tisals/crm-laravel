@@ -8,6 +8,7 @@ use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Services\LatidoMotorFrio;
 use App\Frio\Services\PlanificadorEnviosService;
+use App\Frio\Services\ReparadorEstadoFrioService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 
@@ -39,6 +40,7 @@ class EnviarComunicadosFrioCommand extends Command
     public function __construct(
         private readonly PlanificadorEnviosService $planificador,
         private readonly LatidoMotorFrio $latido,
+        private readonly ReparadorEstadoFrioService $reparador,
     ) {
         parent::__construct();
     }
@@ -116,6 +118,19 @@ class EnviarComunicadosFrioCommand extends Command
             : $momento->copy()->subMinute();
 
         foreach ($campanias as $campania) {
+            // The subscribers whose sequence stopped half-way (a job that
+            // died between the send and the advance): the engine finds them
+            // due and sends the SAME email again, one day later, to a
+            // person who already got it. The repair completes the advance
+            // that the job could not do.
+            if (! $this->option('simular')) {
+                $reparados = $this->reparador->reparar($campania);
+
+                if ($reparados !== []) {
+                    $this->line("  {$campania->codigo}: ".count($reparados).' suscriptor(es) a medias reparados.');
+                }
+            }
+
             // The ceiling of the day is the CAMPAIGN's (900 when there are
             // nine mailboxes); each mailbox has its own (100/day).
             $quedaCampana = (int) $campania->tope_diario - $this->enviadosHoy($campania);
