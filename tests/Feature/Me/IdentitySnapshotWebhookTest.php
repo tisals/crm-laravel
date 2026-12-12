@@ -4,7 +4,7 @@ namespace Tests\Feature\Me;
 
 use App\Application\UseCases\Me\RefreshUserIdentitySnapshotUseCase;
 use App\Infrastructure\Webhook\DispatchOutboundWebhookJob;
-use Database\Seeders\DatabaseSeeder;
+
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -34,18 +34,23 @@ class IdentitySnapshotWebhookTest extends TestCase
     {
         parent::setUp();
 
-        // The seeder only provides the reference data the bundle reads
-        // (roles, permisos, the app catalog). The subject itself is built
-        // in `makeUserWithEntity()`.
-        $this->seed(DatabaseSeeder::class);
+        // No seeder here on purpose. The seeded reference data is NOT
+        // reliably present when this class runs - the suite is
+        // order-sensitive, the CSV seeders merge instead of recreating, and
+        // the canonical `MeIdentityTest` fails on `origin/main` for exactly
+        // that reason. Everything this test needs is built in
+        // `makeUserWithEntity()`.
         Cache::flush();
     }
 
     /**
      * Build a user that reaches one app through one entity.
      *
-     * rol_id 2 (not 1): for an administrator the bundle carries EVERY app
-     * of the catalog, which would make the assertions depend on the seed.
+     * The rol is created too: `usuarios.rol_id` has a foreign key to
+     * `roles.id`, and `roles` can be empty when this class runs.
+     *
+     * rol_id != 1: for an administrator the bundle carries EVERY app of
+     * the catalog, which would make the assertions depend on the seed.
      * For a regular role the apps come from `entidad_usuario` ->
      * `app_entidad` -> `apps`, which is exactly what this fixture wires.
      *
@@ -53,6 +58,11 @@ class IdentitySnapshotWebhookTest extends TestCase
      */
     private function makeUserWithEntity(): array
     {
+        $rolId = DB::table('roles')->insertGetId([
+            'nombre' => 'Snapshot Probe Rol',
+            'estado' => 'Activo',
+        ]);
+
         $appId = DB::table('apps')->insertGetId([
             'slug' => 'snapshot-probe',
             'nombre' => 'Snapshot Probe',
@@ -79,7 +89,7 @@ class IdentitySnapshotWebhookTest extends TestCase
             'email' => 'snapshot-probe@example.com',
             // NOT NULL without a default; the test never authenticates.
             'password_hash' => bcrypt('snapshot-probe'),
-            'rol_id' => 2,
+            'rol_id' => $rolId,
             'estado' => 'Activo',
         ]);
 
