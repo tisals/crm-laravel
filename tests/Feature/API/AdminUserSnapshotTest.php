@@ -77,7 +77,12 @@ class AdminUserSnapshotTest extends TestCase
     public function non_admin_user_gets_403(): void
     {
         // The Comercial rol is created by UsuariosTableSeeder
-        $comercial = Usuario::where('rol_id', '!=', 1)->first();
+        // The non-admin is identified by NOT being the SuperAdmin ROLE.
+        // Comparing `rol_id != 1` would mean "not the first role id",
+        // which stops being true as soon as the roles were seeded more
+        // than once (the auto-increment moves the ids) - and the test
+        // would end up authenticating AS the admin.
+        $comercial = Usuario::where('rol_id', '!=', $this->rolId())->first();
         if (! $comercial) {
             $this->markTestSkipped('No non-admin user in seed');
         }
