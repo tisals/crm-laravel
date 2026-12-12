@@ -115,35 +115,44 @@ class PipelineEtapaMigrationTest extends TestCase
 
     /**
      * Seed COTIZACION and RECUPERACION pipelines with their etapas.
+     *
+     * IDEMPOTENT on purpose: the migrations
+     * `2026_06_04_192500_migrate_existing_opportunities_to_pipelines_and_stages`
+     * and `2026_06_25_000000_refactor_cotizacion_pipeline_etapas` already
+     * create these pipelines during `migrate:fresh`, so a raw INSERT
+     * collides with `pipelines_codigo_unique`. We reuse whatever is there
+     * and add only what is missing.
      */
     private function seedPipelines(): void
     {
-        $this->cotizacionId = DB::table('pipelines')->insertGetId([
-            'nombre' => 'Cotización',
-            'codigo' => 'COTIZACION',
-            'habilitado' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        DB::table('pipelines')->updateOrInsert(
+            ['codigo' => 'COTIZACION'],
+            ['nombre' => 'Cotización', 'habilitado' => true, 'created_at' => now(), 'updated_at' => now()]
+        );
+        $this->cotizacionId = (int) DB::table('pipelines')
+            ->where('codigo', 'COTIZACION')
+            ->value('id');
 
         $etapas = [
-            ['nombre' => 'Borrador',        'orden' => 1],
-            ['nombre' => 'Enviada',         'orden' => 2],
-            ['nombre' => 'Aceptada',        'orden' => 3],
-            ['nombre' => 'Rechazada',       'orden' => 4],
-            ['nombre' => 'Ganada',          'orden' => 5],
-            ['nombre' => 'Perdida',         'orden' => 6],
+            ['nombre' => 'Borrador', 'orden' => 1],
+            ['nombre' => 'Enviada', 'orden' => 2],
+            ['nombre' => 'Aceptada', 'orden' => 3],
+            ['nombre' => 'Rechazada', 'orden' => 4],
+            ['nombre' => 'Ganada', 'orden' => 5],
+            ['nombre' => 'Perdida', 'orden' => 6],
         ];
 
         foreach ($etapas as $i => $etapa) {
-            $id = DB::table('pipeline_etapas')->insertGetId([
-                'pipeline_id' => $this->cotizacionId,
-                'nombre' => $etapa['nombre'],
-                'orden' => $etapa['orden'],
-                'habilitado' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            DB::table('pipeline_etapas')->updateOrInsert(
+                ['pipeline_id' => $this->cotizacionId, 'nombre' => $etapa['nombre']],
+                ['orden' => $etapa['orden'], 'habilitado' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+
+            $id = (int) DB::table('pipeline_etapas')
+                ->where('pipeline_id', $this->cotizacionId)
+                ->where('nombre', $etapa['nombre'])
+                ->value('id');
+
             if ($i === 0) {
                 $this->borradorEtapaId = $id;
                 $this->firstEtapaId = $id;
@@ -151,13 +160,13 @@ class PipelineEtapaMigrationTest extends TestCase
         }
 
         // Seed RECUPERACION pipeline with etapas
-        $recuperacionId = DB::table('pipelines')->insertGetId([
-            'nombre' => 'Recuperación',
-            'codigo' => 'RECUPERACION',
-            'habilitado' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        DB::table('pipelines')->updateOrInsert(
+            ['codigo' => 'RECUPERACION'],
+            ['nombre' => 'Recuperación', 'habilitado' => true, 'created_at' => now(), 'updated_at' => now()]
+        );
+        $recuperacionId = (int) DB::table('pipelines')
+            ->where('codigo', 'RECUPERACION')
+            ->value('id');
 
         $recuperacionEtapas = [
             ['nombre' => 'Inicio',              'orden' => 1],
@@ -168,14 +177,10 @@ class PipelineEtapaMigrationTest extends TestCase
         ];
 
         foreach ($recuperacionEtapas as $etapa) {
-            DB::table('pipeline_etapas')->insertGetId([
-                'pipeline_id' => $recuperacionId,
-                'nombre' => $etapa['nombre'],
-                'orden' => $etapa['orden'],
-                'habilitado' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            DB::table('pipeline_etapas')->updateOrInsert(
+                ['pipeline_id' => $recuperacionId, 'nombre' => $etapa['nombre']],
+                ['orden' => $etapa['orden'], 'habilitado' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
         }
     }
 
