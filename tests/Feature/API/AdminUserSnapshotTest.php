@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\API;
 
+use App\Models\Rol;
 use App\Models\Usuario;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,7 +56,14 @@ class AdminUserSnapshotTest extends TestCase
         $adminRow = collect($users)->firstWhere('id', $admin->id);
         $this->assertNotNull($adminRow, 'Admin must be in the snapshot list');
         $this->assertSame('admin@tecnoinnsoft.dev', $adminRow['email']);
-        $this->assertSame(1, $adminRow['rol_id']);
+        // The admin is the SuperAdmin ROLE. Asserting the role NAME and not
+        // its id: the roles are seeded with auto-increment ids, so the id
+        // moves as soon as the suite seeds them more than once.
+        $this->assertSame($this->rolId(), $adminRow['rol_id']);
+        $this->assertSame(
+            'SuperAdmin',
+            Rol::where('id', $adminRow['rol_id'])->value('nombre')
+        );
         $this->assertSame('Activo', $adminRow['estado']);
 
         // Admin should have 11 apps (the canonical 11)
