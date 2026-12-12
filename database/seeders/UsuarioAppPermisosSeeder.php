@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Rol;
 use App\Models\Usuario;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -21,14 +22,23 @@ class UsuarioAppPermisosSeeder extends Seeder
      */
     public function run(): void
     {
-        // Resolve admin by canonical email + SuperAdmin rol.
+        // Resolve the admin by canonical email.
+        //
+        // The role id is NOT stable: the roles are seeded with
+        // auto-increment ids and the test transaction rolls those rows back
+        // without rolling back the counter, so the next test class seeds
+        // SuperAdmin with a different id. Resolving the role BY NAME (the
+        // way BrandPermissionsSeeder does) is what keeps this lookup
+        // working across the suite.
+        $superAdminRolId = Rol::where('nombre', 'SuperAdmin')->value('id');
+
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
+            ->when($superAdminRolId, fn ($query) => $query->where('rol_id', $superAdminRolId))
             ->first();
 
         if (! $admin) {
             // Fallback: any user with SuperAdmin rol (per BrandPermissionsSeeder
-            // there is also innovacionydesarrollo.tis@gmail.com with rol_id=1).
+            // there is also innovacionydesarrollo.tis@gmail.com with rol SuperAdmin).
             $this->command?->warn(
                 'UsuarioAppPermisosSeeder: admin@tecnoinnsoft.dev not found; skipping wildcard grant.'
             );

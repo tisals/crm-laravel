@@ -33,7 +33,7 @@ class LicenseIntegrationTest extends TestCase
             'nombre' => 'SAIlus Agent',
             'email' => 'agent@sailus.dev',
             'password_hash' => bcrypt('password'),
-            'rol_id' => 1,
+            'rol_id' => $this->rolId(),
             'estado' => 'Activo',
         ]);
         $this->token = $user->createToken('sailus')->plainTextToken;

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Rol;
 use App\Models\Usuario;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -30,11 +31,17 @@ class AdminUserUpdatedWebhookSeeder extends Seeder
             return;
         }
 
-        // Resolve admin by canonical email + SuperAdmin rol. The spec
-        // hardcodes usuario_id = 5 but lookup by email is more robust
-        // against reordering of prior seeders (RealDataSeeder, etc.).
+        // Resolve admin by canonical email.
+        //
+        // The role id is NOT stable across the suite: the roles are seeded
+        // with auto-increment ids and the test transaction rolls the rows
+        // back without rolling back the counter, so the next test class
+        // seeds SuperAdmin with a different id. Resolving the role BY NAME
+        // (the way BrandPermissionsSeeder does) keeps this working.
+        $superAdminRolId = Rol::where('nombre', 'SuperAdmin')->value('id');
+
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
+            ->when($superAdminRolId, fn ($query) => $query->where('rol_id', $superAdminRolId))
             ->first();
 
         if (! $admin) {

@@ -28,7 +28,7 @@ class AdminUserSnapshotTest extends TestCase
     #[Test]
     public function admin_endpoint_returns_flat_user_list_for_mercurio(): void
     {
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
+        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', $this->rolId())->first();
         $this->assertNotNull($admin, 'Admin user must exist after seed');
 
         $token = $admin->createToken('test-token')->plainTextToken;
