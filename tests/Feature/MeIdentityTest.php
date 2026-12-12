@@ -35,7 +35,7 @@ class MeIdentityTest extends TestCase
         Cache::flush();
 
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
+            ->where('rol_id', $this->rolId())
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
@@ -81,7 +81,7 @@ class MeIdentityTest extends TestCase
 
         // Resolve the admin by email (more robust than hardcoded id).
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
+            ->where('rol_id', $this->rolId())
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');
@@ -117,7 +117,7 @@ class MeIdentityTest extends TestCase
         // wait for the 60s periodic loop).
 
         $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')
-            ->where('rol_id', 1)
+            ->where('rol_id', $this->rolId())
             ->first();
 
         $this->assertNotNull($admin, 'Admin user must exist after seed');

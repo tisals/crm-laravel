@@ -4,6 +4,7 @@ namespace Tests\Feature\Seeders;
 
 use App\Application\UseCases\Oportunidad\OportunidadCsvImportUseCase;
 use App\Models\Producto;
+use Database\Seeders\PipelineSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
@@ -24,17 +25,40 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * The user the imported opportunities are stamped with. Created in
+     * setUp because a freshly migrated database has no user id 1.
+     */
+    private int $usuarioId;
+
     protected function setUp(): void
     {
         parent::setUp();
 
-        DB::table('maestros')->insert([
+        // The estado->stage mapping lands on `pipeline_etapas.codigo`, so
+        // the pipeline and its 5 canonical stages MUST exist. The migration
+        // `2026_06_04_192500_migrate_existing_opportunities_to_pipelines_and_stages`
+        // creates the pipelines but NOT the stages, and `RefreshDatabase`
+        // gives us an unseeded database. `PipelineSeeder` is idempotent
+        // (updateOrInsert), so it is safe either way.
+        $this->seed(PipelineSeeder::class);
+
+        // The import stamps the created opportunity with a user id. There
+        // is no user id 1 in a freshly migrated database, so the row was
+        // created with a null user and the import reported 0 created.
+        $auth = $this->actingAsUsuario();
+        $this->usuarioId = (int) $auth['usuario']->id;
+
+        // Upsert, not insert: the ids 19-23 may already exist (another
+        // test seeded them, or a migration did) and a raw INSERT would
+        // abort the whole setUp with a duplicate-key error.
+        DB::table('maestros')->upsert([
             ['id' => 19, 'nombre' => 'Borrador', 'campo' => 'Estado oportunidad', 'habilitado' => 'Y', 'created_at' => now(), 'updated_at' => now()],
             ['id' => 20, 'nombre' => 'Enviado', 'campo' => 'Estado oportunidad', 'habilitado' => 'Y', 'created_at' => now(), 'updated_at' => now()],
             ['id' => 21, 'nombre' => 'En negociación', 'campo' => 'Estado oportunidad', 'habilitado' => 'Y', 'created_at' => now(), 'updated_at' => now()],
             ['id' => 22, 'nombre' => 'Ganado', 'campo' => 'Estado oportunidad', 'habilitado' => 'Y', 'created_at' => now(), 'updated_at' => now()],
             ['id' => 23, 'nombre' => 'Perdido', 'campo' => 'Estado oportunidad', 'habilitado' => 'Y', 'created_at' => now(), 'updated_at' => now()],
-        ]);
+        ], ['id'], ['nombre', 'campo', 'habilitado', 'updated_at']);
 
         Producto::create([
             'nombre' => 'Test Product',
@@ -53,7 +77,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
             ->setContactDedup([])
             ->setProductMap(Producto::all()->all())
             ->setFallbackProduct(Producto::first())
-            ->setDefaultUserId(1)
+            ->setDefaultUserId($this->usuarioId)
             ->setEstadoMap(DB::table('maestros')
                 ->where('campo', 'Estado oportunidad')
                 ->pluck('nombre', 'id')
@@ -67,7 +91,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
     public function it_maps_estado_22_ganado_to_aceptada_stage(): void
     {
         $result = $this->importRow([
-            'codigo' => 'TEST-001',
+            'codigo' => 'GC-01-2026-001',
             'fecha' => '15/06/2026',
             'estado' => '22',
             'empresa' => 'Test Corp',
@@ -79,7 +103,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
         $this->assertSame(1, $result['created']);
         $this->assertSame(0, $result['errors']);
 
-        $opp = DB::table('oportunidad')->where('codigo', 'TEST-001')->first();
+        $opp = DB::table('oportunidad')->where('codigo', 'GC-01-2026-001')->first();
         $this->assertNotNull($opp);
 
         $stageCodigo = DB::table('pipeline_etapas')->where('id', $opp->pipeline_etapa_id)->value('codigo');
@@ -90,7 +114,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
     public function it_maps_estado_23_perdido_to_rechazada_stage(): void
     {
         $this->importRow([
-            'codigo' => 'TEST-002',
+            'codigo' => 'GC-01-2026-002',
             'fecha' => '15/06/2026',
             'estado' => '23',
             'empresa' => 'Test Corp 2',
@@ -99,7 +123,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
             'contacto' => 'Test User 2',
         ]);
 
-        $opp = DB::table('oportunidad')->where('codigo', 'TEST-002')->first();
+        $opp = DB::table('oportunidad')->where('codigo', 'GC-01-2026-002')->first();
         $stageCodigo = DB::table('pipeline_etapas')->where('id', $opp->pipeline_etapa_id)->value('codigo');
 
         $this->assertSame('RECHAZADA', $stageCodigo);
@@ -109,7 +133,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
     public function it_maps_text_Generada_to_enviada_stage(): void
     {
         $this->importRow([
-            'codigo' => 'TEST-003',
+            'codigo' => 'GC-01-2026-003',
             'fecha' => '15/06/2026',
             'estado' => 'Generada',
             'empresa' => 'Test Corp 3',
@@ -118,7 +142,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
             'contacto' => 'Test User 3',
         ]);
 
-        $opp = DB::table('oportunidad')->where('codigo', 'TEST-003')->first();
+        $opp = DB::table('oportunidad')->where('codigo', 'GC-01-2026-003')->first();
         $stageCodigo = DB::table('pipeline_etapas')->where('id', $opp->pipeline_etapa_id)->value('codigo');
 
         $this->assertSame('ENVIADA', $stageCodigo);
@@ -128,7 +152,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
     public function it_maps_estado_20_enviado_to_enviada_stage(): void
     {
         $this->importRow([
-            'codigo' => 'TEST-004',
+            'codigo' => 'GC-01-2026-004',
             'fecha' => '15/06/2026',
             'estado' => '20',
             'empresa' => 'Test Corp 4',
@@ -137,7 +161,7 @@ class OportunidadEstadoMappingIntegrationTest extends TestCase
             'contacto' => 'Test User 4',
         ]);
 
-        $opp = DB::table('oportunidad')->where('codigo', 'TEST-004')->first();
+        $opp = DB::table('oportunidad')->where('codigo', 'GC-01-2026-004')->first();
         $stageCodigo = DB::table('pipeline_etapas')->where('id', $opp->pipeline_etapa_id)->value('codigo');
 
         $this->assertSame('ENVIADA', $stageCodigo);

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\API;
 
+use App\Models\Rol;
 use App\Models\Usuario;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,7 +29,7 @@ class AdminUserSnapshotTest extends TestCase
     #[Test]
     public function admin_endpoint_returns_flat_user_list_for_mercurio(): void
     {
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
+        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', $this->rolId())->first();
         $this->assertNotNull($admin, 'Admin user must exist after seed');
 
         $token = $admin->createToken('test-token')->plainTextToken;
@@ -55,7 +56,14 @@ class AdminUserSnapshotTest extends TestCase
         $adminRow = collect($users)->firstWhere('id', $admin->id);
         $this->assertNotNull($adminRow, 'Admin must be in the snapshot list');
         $this->assertSame('admin@tecnoinnsoft.dev', $adminRow['email']);
-        $this->assertSame(1, $adminRow['rol_id']);
+        // The admin is the SuperAdmin ROLE. Asserting the role NAME and not
+        // its id: the roles are seeded with auto-increment ids, so the id
+        // moves as soon as the suite seeds them more than once.
+        $this->assertSame($this->rolId(), $adminRow['rol_id']);
+        $this->assertSame(
+            'SuperAdmin',
+            Rol::where('id', $adminRow['rol_id'])->value('nombre')
+        );
         $this->assertSame('Activo', $adminRow['estado']);
 
         // Admin should have 11 apps (the canonical 11)
@@ -77,7 +85,12 @@ class AdminUserSnapshotTest extends TestCase
     public function non_admin_user_gets_403(): void
     {
         // The Comercial rol is created by UsuariosTableSeeder
-        $comercial = Usuario::where('rol_id', '!=', 1)->first();
+        // The non-admin is identified by NOT being the SuperAdmin ROLE.
+        // Comparing `rol_id != 1` would mean "not the first role id",
+        // which stops being true as soon as the roles were seeded more
+        // than once (the auto-increment moves the ids) - and the test
+        // would end up authenticating AS the admin.
+        $comercial = Usuario::where('rol_id', '!=', $this->rolId())->first();
         if (! $comercial) {
             $this->markTestSkipped('No non-admin user in seed');
         }

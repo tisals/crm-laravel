@@ -36,10 +36,18 @@ class AdminUserSnapshotController extends Controller
             return $this->errorResponse('Unauthenticated.', 401);
         }
 
-        // For now only SuperAdmin (rol_id=1) is allowed. When
-        // crm-laravel adds the `mercurio-sync` rol, accept either.
-        $allowedRolIds = [1];
-        if (! in_array((int) $user->rol_id, $allowedRolIds, true)) {
+        // Only the SuperAdmin ROLE is allowed.
+        //
+        // Resolve it BY NAME, never by a hardcoded id: the roles are seeded
+        // with auto-increment ids, so "SuperAdmin" is only id 1 on a
+        // pristine database. Hardcoding `rol_id = 1` made this endpoint
+        // answer 403 to the admin in every environment where the roles had
+        // been created before (a re-seed, a restored dump, another app
+        // creating roles first). FiltroTenantService::esSuperAdmin already
+        // resolves the role by name; this is the same rule.
+        $user->loadMissing('rol');
+
+        if ($user->rol?->nombre !== 'SuperAdmin') {
             return $this->errorResponse('Forbidden: requires SuperAdmin.', 403);
         }
 
