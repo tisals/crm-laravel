@@ -46,8 +46,18 @@ class MaestroSeeder extends Seeder
             return;
         }
 
-        // Truncate fuera de la transacción (MySQL: TRUNCATE es DDL, commitea implícitamente)
-        DB::table('maestros')->truncate();
+        // DELETE, not TRUNCATE.
+        //
+        // TRUNCATE is DDL in MySQL: it commits the open transaction
+        // implicitly. Inside a test (RefreshDatabase opens a transaction
+        // around every test) that commits the test's own writes, so the
+        // seed's changes survive the rollback and leak into the NEXT test
+        // class. That is what made the suite order-dependent: a class that
+        // seeds could see the leftovers of the class before it.
+        //
+        // DELETE is transactional in InnoDB, so the seed rolls back with
+        // the test and the isolation the suite assumes is preserved.
+        DB::table('maestros')->delete();
         DB::table('maestros')->insert($rows);
 
         // Group by campo for summary
