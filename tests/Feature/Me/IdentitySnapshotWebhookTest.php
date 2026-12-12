@@ -4,21 +4,27 @@ namespace Tests\Feature\Me;
 
 use App\Application\UseCases\Me\RefreshUserIdentitySnapshotUseCase;
 use App\Infrastructure\Webhook\DispatchOutboundWebhookJob;
-use App\Models\Usuario;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
- * Contract A (`personas.snapshot.sync`) — refreshing a user's identity
+ * Contract A (`personas.snapshot.sync`) - refreshing a user's identity
  * must push the mirror webhook.
  *
- * The refresh writes the identity bundle into `user_identity_snapshot`
- * and then hands the same bundle to the emitter, which builds the flat
- * body Mercurio's receiver parses.
+ * The receiver (`fastapi-backend/services/personas_snapshot_sync.py`)
+ * reads the fields at the TOP LEVEL of the body.
+ *
+ * The subject user is built HERE instead of being taken from the seed.
+ * The seeded admin is not reliably present when this class runs - the
+ * suite is order-sensitive and the CSV seeders merge rather than
+ * recreate - and the canonical `MeIdentityTest` fails for exactly that
+ * reason on `origin/main`. A fixture of our own keeps this test
+ * deterministic wherever it runs.
  */
 class IdentitySnapshotWebhookTest extends TestCase
 {
@@ -27,8 +33,66 @@ class IdentitySnapshotWebhookTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // The seeder only provides the reference data the bundle reads
+        // (roles, permisos, the app catalog). The subject itself is built
+        // in `makeUserWithEntity()`.
         $this->seed(DatabaseSeeder::class);
         Cache::flush();
+    }
+
+    /**
+     * Build a user that reaches one app through one entity.
+     *
+     * rol_id 2 (not 1): for an administrator the bundle carries EVERY app
+     * of the catalog, which would make the assertions depend on the seed.
+     * For a regular role the apps come from `entidad_usuario` ->
+     * `app_entidad` -> `apps`, which is exactly what this fixture wires.
+     *
+     * @return array{usuario_id: int, entidad_id: int, app_slug: string}
+     */
+    private function makeUserWithEntity(): array
+    {
+        $appId = DB::table('apps')->insertGetId([
+            'slug' => 'snapshot-probe',
+            'nombre' => 'Snapshot Probe',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+        ]);
+
+        $entidadId = DB::table('entidad')->insertGetId([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '900987654',
+            'nombre' => 'Entidad Snapshot Probe',
+            'estado' => 'Activo',
+        ]);
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $appId,
+            'entidad_id' => $entidadId,
+            'estado' => 'Activo',
+        ]);
+
+        $usuarioId = DB::table('usuarios')->insertGetId([
+            'nombre' => 'Usuario Snapshot Probe',
+            'email' => 'snapshot-probe@example.com',
+            // NOT NULL without a default; the test never authenticates.
+            'password_hash' => bcrypt('snapshot-probe'),
+            'rol_id' => 2,
+            'estado' => 'Activo',
+        ]);
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuarioId,
+            'entidad_id' => $entidadId,
+        ]);
+
+        return [
+            'usuario_id' => (int) $usuarioId,
+            'entidad_id' => (int) $entidadId,
+            'app_slug' => 'snapshot-probe',
+        ];
     }
 
     /**
@@ -48,10 +112,9 @@ class IdentitySnapshotWebhookTest extends TestCase
     {
         Queue::fake();
 
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
-        $this->assertNotNull($admin, 'Admin user must exist after seed');
+        $fixture = $this->makeUserWithEntity();
 
-        app(RefreshUserIdentitySnapshotUseCase::class)->execute((int) $admin->id);
+        app(RefreshUserIdentitySnapshotUseCase::class)->execute($fixture['usuario_id']);
 
         $job = $this->pushedJob();
         $body = $job->data;
@@ -60,7 +123,7 @@ class IdentitySnapshotWebhookTest extends TestCase
         $this->assertTrue($job->flat, 'The body must be sent AS-IS, without the legacy envelope');
         $this->assertSame('personas.snapshot.sync', $body['event']);
         $this->assertSame('updated', $body['action']);
-        $this->assertSame((int) $admin->id, $body['persona_id']);
+        $this->assertSame($fixture['usuario_id'], $body['persona_id']);
         $this->assertArrayNotHasKey('data', $body, 'The body must be flat');
     }
 
@@ -69,18 +132,24 @@ class IdentitySnapshotWebhookTest extends TestCase
     {
         Queue::fake();
 
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
+        $fixture = $this->makeUserWithEntity();
 
-        app(RefreshUserIdentitySnapshotUseCase::class)->execute((int) $admin->id);
+        app(RefreshUserIdentitySnapshotUseCase::class)->execute($fixture['usuario_id']);
 
-        $body = $this->pushedJob()->data;
-        $snapshot = $body['snapshot'];
+        $snapshot = $this->pushedJob()->data['snapshot'];
 
-        $this->assertSame('admin@tecnoinnsoft.dev', $snapshot['email']);
-        $this->assertNotSame('', $snapshot['nombre']);
-        $this->assertNotEmpty($snapshot['apps'], 'The bundle apps must reach the mirror');
-        $this->assertNotEmpty($snapshot['entities']);
-        $this->assertContains('*', $snapshot['permisos']);
+        $this->assertSame('snapshot-probe@example.com', $snapshot['email']);
+        $this->assertSame('Usuario Snapshot Probe', $snapshot['nombre']);
+        $this->assertSame('', $snapshot['identificacion']);
+        $this->assertSame('', $snapshot['telefono']);
+
+        $slugs = array_column($snapshot['apps'], 'slug');
+        $this->assertContains($fixture['app_slug'], $slugs, 'The bundle apps must reach the mirror');
+
+        $entityIds = array_column($snapshot['entities'], 'id');
+        $this->assertContains($fixture['entidad_id'], $entityIds);
+
+        $this->assertIsArray($snapshot['permisos']);
     }
 
     #[Test]
@@ -88,16 +157,15 @@ class IdentitySnapshotWebhookTest extends TestCase
     {
         Queue::fake();
 
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
+        $fixture = $this->makeUserWithEntity();
 
-        app(RefreshUserIdentitySnapshotUseCase::class)->execute((int) $admin->id);
+        app(RefreshUserIdentitySnapshotUseCase::class)->execute($fixture['usuario_id']);
 
         $body = $this->pushedJob()->data;
 
         // Without an entity the receiver fails closed with 503
         // TENANT_UNRESOLVABLE and writes nothing.
-        $this->assertIsInt($body['entidad_id']);
-        $this->assertGreaterThan(0, $body['entidad_id']);
+        $this->assertSame($fixture['entidad_id'], $body['entidad_id']);
     }
 
     #[Test]
@@ -106,10 +174,10 @@ class IdentitySnapshotWebhookTest extends TestCase
         config(['webhook.personas_snapshot.enabled' => false]);
         Queue::fake();
 
-        $admin = Usuario::where('email', 'admin@tecnoinnsoft.dev')->where('rol_id', 1)->first();
+        $fixture = $this->makeUserWithEntity();
 
-        app(RefreshUserIdentitySnapshotUseCase::class)->execute((int) $admin->id);
+        app(RefreshUserIdentitySnapshotUseCase::class)->execute($fixture['usuario_id']);
 
-        Queue::assertNothingPushed();
+        Queue::assertNotPushed(DispatchOutboundWebhookJob::class);
     }
 }
