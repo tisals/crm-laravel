@@ -16,7 +16,7 @@ class EntidadUsuarioTest extends TestCase
 
     private function createAdminUser(): array
     {
-        $rol = Rol::create(['nombre' => 'Admin', 'estado' => 'Activo']);
+        $rol = Rol::create(['nombre' => 'SuperAdmin', 'estado' => 'Activo']);
         Permiso::create(['rol_id' => $rol->id, 'vista' => '*']);
 
         $usuario = Usuario::create([
@@ -35,7 +35,7 @@ class EntidadUsuarioTest extends TestCase
 
     private function createVentasUser(): array
     {
-        $rol = Rol::create(['nombre' => 'Ventas', 'estado' => 'Activo']);
+        $rol = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
         Permiso::create(['rol_id' => $rol->id, 'vista' => '*']);
 
         $usuario = Usuario::create([
