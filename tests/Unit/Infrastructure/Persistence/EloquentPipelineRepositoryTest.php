@@ -29,9 +29,11 @@ class EloquentPipelineRepositoryTest extends TestCase
     #[Test]
     public function it_can_find_pipeline_by_id(): void
     {
+        // The factory generates a unique `codigo` on purpose: the
+        // migrations already create the COTIZACION pipeline, so forcing
+        // that code here collided with `pipelines_codigo_unique`.
         $eloquent = Pipeline::factory()->create([
             'nombre' => 'Cotización',
-            'codigo' => 'COTIZACION',
         ]);
 
         $entity = $this->repository->find($eloquent->id);
@@ -39,7 +41,7 @@ class EloquentPipelineRepositoryTest extends TestCase
         $this->assertInstanceOf(PipelineEntity::class, $entity);
         $this->assertEquals($eloquent->id, $entity->id);
         $this->assertEquals('Cotización', $entity->nombre);
-        $this->assertEquals('COTIZACION', $entity->codigo);
+        $this->assertEquals($eloquent->codigo, $entity->codigo);
         $this->assertTrue($entity->habilitado);
     }
 

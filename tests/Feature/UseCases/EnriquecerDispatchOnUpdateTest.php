@@ -54,7 +54,12 @@ class EnriquecerDispatchOnUpdateTest extends TestCase
         $useCase = app(UpdateEntidadUseCase::class);
         $useCase->execute($entidad->id, ['estado' => 'Prospecto']);
 
-        Queue::assertNothingPushed();
+        // The registry lookup must not run again. The Mercurio mirror
+        // webhook is a different channel and IS expected on this write, so
+        // the assertion targets the enrichment job instead of "no job at
+        // all" — the previous wording only held because no other channel
+        // pushed from this use case.
+        Queue::assertNotPushed(EnriquecerEmpresaJob::class);
     }
 
     #[Test]

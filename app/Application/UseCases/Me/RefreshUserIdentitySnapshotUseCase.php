@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Me;
 
+use App\Infrastructure\Webhook\IdentitySnapshotEmitter;
 use App\Models\UserIdentitySnapshot;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,7 @@ class RefreshUserIdentitySnapshotUseCase
 {
     public function __construct(
         private GetMyIdentityUseCase $getMyIdentityUseCase,
+        private IdentitySnapshotEmitter $identitySnapshotEmitter,
     ) {}
 
     /**
@@ -62,6 +64,12 @@ class RefreshUserIdentitySnapshotUseCase
                     'is_stale' => false,
                 ]
             );
+
+            // Push the bundle to Mercurio's CQRS mirror (Contract A). The
+            // emitter is fail-soft: a webhook problem never blocks the
+            // local refresh.
+            $this->identitySnapshotEmitter->emit($payload);
+
             $refreshed++;
             $userIds[] = (int) $uid;
         }

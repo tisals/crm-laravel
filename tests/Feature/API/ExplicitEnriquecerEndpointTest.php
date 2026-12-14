@@ -106,16 +106,43 @@ class ExplicitEnriquecerEndpointTest extends TestCase
             ->assertJsonPath('data.queued', true);
 
         Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
-            return $job->entidadId === $entidad->id && $job->dominio === 'tecnoinnsoft.com';
+            return $job->entidadId === $entidad->id && $job->termino === 'tecnoinnsoft.com';
         });
     }
 
     #[Test]
-    public function it_rejects_an_entity_without_a_domain(): void
+    public function it_queues_the_enrichment_when_only_the_legal_name_is_known(): void
     {
+        // The domain is only a HINT for the registry: the legal name is
+        // what the registry answers to, and only 69% of the entities carry
+        // a domain. An entity without one is still enrichable, so the
+        // endpoint queues the job with the legal name as the term.
         Queue::fake();
         $token = $this->authenticate();
         $entidad = $this->makeEntidad(null);
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson("/api/v1/entidad/{$entidad->id}/enriquecer");
+
+        $response->assertStatus(202)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.entidad_id', $entidad->id)
+            ->assertJsonPath('data.enrichment_status', 'pending');
+
+        Queue::assertPushed(EnriquecerEmpresaJob::class, function (EnriquecerEmpresaJob $job) use ($entidad) {
+            return $job->entidadId === $entidad->id && $job->termino === $entidad->nombre;
+        });
+    }
+
+    #[Test]
+    public function it_rejects_an_entity_with_neither_a_domain_nor_a_legal_name(): void
+    {
+        // No domain, no razon_social_or_nit in the body and no legal name:
+        // there is nothing for the registry to answer to.
+        Queue::fake();
+        $token = $this->authenticate();
+        $entidad = $this->makeEntidad(null);
+        $entidad->forceFill(['nombre' => ''])->save();
 
         $response = $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson("/api/v1/entidad/{$entidad->id}/enriquecer");
