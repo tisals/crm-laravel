@@ -39,6 +39,10 @@ class EntidadSnapshotBuilder
             'telefono_principal' => $entidad->telefono,
             'direccion_principal' => $entidad->direccion,
             'dominio' => $entidad->dominio,
+            // The business status travels as-is: 'is_active' is a lossy
+            // projection of it ('Prospecto' -> 0, everything else -> 1), so
+            // the receiver cannot rebuild the exact value from it.
+            'estado' => (string) ($entidad->estado ?? ''),
             'is_active' => $this->isActive($entidad),
             // There is no `relaciones` relation or table in this schema, so
             // the counter stays at zero rather than being guessed.
