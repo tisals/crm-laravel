@@ -80,6 +80,41 @@ class PreflightFrioTest extends TestCase
     }
 
     /**
+     * The gate reads the hour of the last email the way the app writes it.
+     *
+     * The `ts` is stored with the local hour of Bogota and the connection
+     * reads it as UTC: the five hours of the difference turned an email
+     * sent five minutes ago into one sent five hours ago, and the gate
+     * said "NO mandes la campana" while the engine was sending.
+     */
+    #[Test]
+    public function el_preflight_no_da_el_envio_por_antiguo_por_la_zona_horaria(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-10 09:00:00'));
+
+        $campania = $this->montarCampana();
+
+        // Another one waiting: the engine does not send twice to the same
+        // person on the same day, so the one that received the email five
+        // minutes ago is out of the pool.
+        $this->suscriptor($campania, 'contacto2@empresa.com');
+
+        // The email went out five minutes ago.
+        FrioEvento::create([
+            'campania_id' => $campania->id,
+            'suscriptor_id' => $campania->suscriptores()->first()->id,
+            'evento' => FrioEvento::CORREO_ENVIADO,
+            'ts' => now()->subMinutes(5),
+        ]);
+
+        Cache::put(LatidoMotorFrio::CLAVE, now()->getTimestamp(), 3600);
+
+        $this->artisan('crm:frio-preflight', ['--campana' => 'TIS-200', '--omitir-publico' => true])
+            ->expectsOutputToContain('La campana esta enviando')
+            ->assertSuccessful();
+    }
+
+    /**
      * Without a heartbeat there is no proof of anything: the engine may be
      * dead and nobody would know.
      */

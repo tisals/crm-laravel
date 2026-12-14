@@ -5,6 +5,7 @@ namespace App\Frio\Services;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioCuentaCorreo;
 use App\Frio\Models\FrioEnvioDiario;
+use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioGrupo;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
@@ -37,12 +38,25 @@ use Illuminate\Support\Facades\DB;
 class PlanificadorEnviosService
 {
     /**
+     * How many times a day the engine tries a subscriber whose copy has a
+     * hole (the contact has no name, it has no address).
+     *
+     * The message does not go out and the subscriber stays in the pool, so
+     * without a limit the engine queues a job for it every round (every
+     * two minutes) for the rest of the day, and the queue grows for
+     * nothing. Three attempts: enough for the data to be fixed while the
+     * campaign runs, and not a job every two minutes.
+     */
+    public const INTENTOS_MAXIMOS_POR_DIA = 3;
+
+    /**
      * The origin of the day index used by the rotation.
      */
     private const ORIGEN_ROTACION = '2020-01-01';
 
     public function __construct(
         private readonly CalendarioLaboralService $calendario,
+        private readonly PlanCampanaService $plan,
     ) {}
 
     /**
@@ -132,7 +146,7 @@ class PlanificadorEnviosService
             return [];
         }
 
-        $inicio = ($inicio ?? now())->startOfDay();
+        $inicio = ($inicio ?? now())->copy()->startOfDay();
         $grupos = [];
 
         foreach ($pendientes->chunk($tamano) as $indice => $lote) {
@@ -213,6 +227,25 @@ class PlanificadorEnviosService
                         $sub->select('email')->from('email_rebote');
                     });
             })
+            // The ones whose copy has a hole (the contact has no name, it
+            // has no address): the message does not go out, so the
+            // subscriber stays in the pool and the engine would queue a job
+            // for it EVERY ROUND (on 2026-12-09 one lead of TIS-200 was
+            // tried 19 times in a day, and the queue grew for nothing).
+            //
+            // Three attempts per day: enough for the data to be fixed
+            // while the campaign runs, and not a job every two minutes for
+            // the rest of the day.
+            ->whereNotExists(function ($query) use ($hoy) {
+                $query->select(DB::raw(1))
+                    ->from('frio_evento as e')
+                    ->whereColumn('e.suscriptor_id', 'frio_suscriptor.id')
+                    ->whereColumn('e.paso_id', 'frio_suscriptor.proximo_paso_id')
+                    ->where('e.evento', FrioEvento::CONTENIDO_INCOMPLETO)
+                    ->where('e.ts', '>=', $hoy)
+                    ->groupBy('e.suscriptor_id', 'e.paso_id')
+                    ->havingRaw('count(*) >= ?', [self::INTENTOS_MAXIMOS_POR_DIA]);
+            })
             ->inRandomOrder()
             ->limit(max(0, $limite))
             ->get();
@@ -250,6 +283,24 @@ class PlanificadorEnviosService
      */
     public function permitidosAhora(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
     {
+        return min((int) $cuenta->tope_diario, $this->crecimiento($cuenta, $momento));
+    }
+
+    /**
+     * How many emails the window of the account ALLOWS by this moment.
+     *
+     * It is the allowance of the day WITHOUT the cap of the day: the pace
+     * of the account is read from here, and the pace must NOT stop when the
+     * allowance reaches the cap.
+     *
+     * It matters because the cap is the ceiling of the WHOLE day (100 for
+     * a mailbox), not the end of the sending: when the allowance reached
+     * the cap, the difference between "now" and "a minute ago" became
+     * zero and the engine went silent for the rest of the day (that is
+     * what stopped the campaign on 2026-12-09 at 10:24).
+     */
+    private function crecimiento(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
+    {
         $momento = $this->calendario->local($momento ?? now());
 
         if (! $this->calendario->esHabil($momento)) {
@@ -263,21 +314,29 @@ class PlanificadorEnviosService
             return 0;
         }
 
-        $tope = (int) $cuenta->tope_diario;
-
         // The elapsed minutes of the window. The difference is computed
         // with the timestamps because Carbon 3's `diffIn*` returns the
         // SIGNED difference from this to the other date, and the sign
         // changes between versions.
         $minutos = max(1, (int) round(($fin->getTimestamp() - $inicio->getTimestamp()) / 60));
+
+        // The elapsed minutes are FLOORED, not rounded: the allowance has to
+        // grow on the minute mark, never in the middle of the minute.
+        //
+        // It matters because the engine runs at a fixed second of every
+        // minute: with the rounding, the instant the allowance flips
+        // landed in the same second the engine wakes up, and the first
+        // account of the round read one side of the flip while the second
+        // read the other one (only the first mailbox of the day sent).
+        // Flooring puts the flip at the minute mark, away from the engine.
         $transcurridos = min(
-            (int) round(($momento->getTimestamp() - $inicio->getTimestamp()) / 60),
+            (int) floor(($momento->getTimestamp() - $inicio->getTimestamp()) / 60),
             $minutos,
         );
 
         $porHora = $this->tasaPorHora($cuenta, $minutos);
 
-        return max(0, min($tope, (int) floor($porHora * ($transcurridos / 60))));
+        return max(0, (int) floor($porHora * ($transcurridos / 60)));
     }
 
     /**
@@ -287,18 +346,63 @@ class PlanificadorEnviosService
      * the mail provider has a limit of its own (Hostinger answers 451
      * "Ratelimit exceeded" past ~100 per hour) and a batch of 187 burned
      * the account on 2026-12-07, when the engine came back from a window
-     * that had already run for 106 minutes. A round sends what the window
-     * allowed in the minute that went by: one or two.
+     * that had already run for 106 minutes.
+     *
+     * A round sends what the allowance GREW since the LAST ROUND. The
+     * reference is the last round and not the last minute: the rounds come
+     * every three minutes (the scheduler drifts) and measuring against a
+     * single minute lost half of the pace (30/hour configured, 10/hour
+     * real), so a campaign that had to close inside its window could not
+     * finish in it.
+     *
+     * @param  CarbonInterface|null  $desde  The instant of the last round.
+     */
+    public function permitidosPorRonda(
+        FrioCuentaCorreo $cuenta,
+        ?CarbonInterface $desde = null,
+        ?CarbonInterface $momento = null,
+    ): int {
+        $momento = $this->calendario->local($momento ?? now());
+
+        // The GROWTH of the allowance (without the cap of the day), and not
+        // the capped allowance: when the allowance reached the cap of the
+        // mailbox, the difference between "now" and "a minute ago" became
+        // zero and the engine went silent for the rest of the day.
+        $desde = $desde
+            ? $this->calendario->local($desde)
+            : $momento->copy()->subMinute();
+
+        $ahora = $this->crecimiento($cuenta, $momento);
+        $antes = $this->crecimiento($cuenta, $desde);
+
+        $crecido = max(0, $ahora - $antes);
+
+        // The pace of the minutes that went by: a round sends what the
+        // account could send in that time (and one more, because the
+        // allowance grows in whole numbers and the floor jitters). Without
+        // this, a round that caught up after ten quiet minutes dumped
+        // fifteen emails per mailbox at once, and the provider counts the
+        // burst against its hourly limit ("451 Ratelimit exceeded").
+        $minutos = max(0, (int) floor(($momento->getTimestamp() - $desde->getTimestamp()) / 60));
+        $porHora = (int) floor($this->tasaPorHora($cuenta, $this->minutosDeVentana($cuenta)));
+        $tope = (int) floor($porHora * ($minutos / 60)) + 1;
+
+        // And never more than the hourly rate of the account: after an
+        // outage the growth of many minutes comes at once, and the provider
+        // refuses the account ("451 Ratelimit exceeded" on 2026-12-07, with
+        // 187 emails in one burst).
+        return (int) min($crecido, $tope, $porHora);
+    }
+
+    /**
+     * How many emails a round may send, measured against the last minute.
+     *
+     * The pace of the account in the minute that just went by (12/h -> one
+     * email every five minutes, 30/h -> one every two).
      */
     public function permitidosPorMinuto(FrioCuentaCorreo $cuenta, ?CarbonInterface $momento = null): int
     {
-        $momento = $this->calendario->local($momento ?? now());
-
-        $ahora = $this->permitidosAhora($cuenta, $momento);
-        $haceUnMinuto = $this->permitidosAhora($cuenta, $momento->copy()->subMinute());
-
-        // At least one: a round that sends nothing never advances the day.
-        return max(1, $ahora - $haceUnMinuto);
+        return $this->permitidosPorRonda($cuenta, null, $momento);
     }
 
     /**
@@ -370,7 +474,11 @@ class PlanificadorEnviosService
      */
     public function cuotaUsada(FrioCuentaCorreo $cuenta, ?CarbonInterface $fecha = null): int
     {
-        $fecha = ($fecha ?? now())->startOfDay();
+        // The COPY matters: `startOfDay()` mutates the Carbon it is called
+        // on, and this moment can be the one the whole round shares. Without
+        // the copy, the first account of the round left the shared moment
+        // at midnight and the second one read "fuera de la jornada".
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         return (int) FrioEnvioDiario::where('cuenta_correo_id', $cuenta->id)
             ->where('fecha', $fecha->toDateString())
@@ -382,7 +490,7 @@ class PlanificadorEnviosService
      */
     public function contarEnvio(FrioCuentaCorreo $cuenta, ?CarbonInterface $fecha = null): void
     {
-        $fecha = ($fecha ?? now())->startOfDay();
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         DB::table('frio_envio_diario')->updateOrInsert(
             ['cuenta_correo_id' => $cuenta->id, 'fecha' => $fecha->toDateString()],
@@ -406,7 +514,7 @@ class PlanificadorEnviosService
             return true;
         }
 
-        $fecha = ($fecha ?? now())->startOfDay();
+        $fecha = ($fecha ?? now())->copy()->startOfDay();
 
         return ($this->indiceDia($fecha) % $totalCuentas) === (int) $cuenta->rotacion;
     }
@@ -441,6 +549,37 @@ class PlanificadorEnviosService
         $paso = $this->pasoPendiente($campania, $suscriptor);
 
         if ($paso === null) {
+            return null;
+        }
+
+        // A campaign with a plan of its own sends its steps on the dates
+        // of its ladder: that is what the acceleration means. Without a
+        // plan, the wait of the step is what counts.
+        $delPlan = $this->plan->fechaDelPasoEnPlan($campania, $paso);
+
+        if ($delPlan !== null) {
+            return $delPlan;
+        }
+
+        return $this->fechaDelPasoDe($inicioGrupo, (int) $paso->espera_dias);
+    }
+
+    /**
+     * When a step goes out: the ladder of the campaign when it has a plan,
+     * the wait of the step otherwise.
+     */
+    public function fechaDelSiguientePaso(
+        FrioCampania $campania,
+        FrioPaso $paso,
+        ?CarbonInterface $inicioGrupo = null,
+    ): ?CarbonInterface {
+        $delPlan = $this->plan->fechaDelPasoEnPlan($campania, $paso);
+
+        if ($delPlan !== null) {
+            return $delPlan;
+        }
+
+        if ($inicioGrupo === null) {
             return null;
         }
 

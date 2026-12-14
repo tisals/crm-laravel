@@ -211,4 +211,87 @@ class ContenidoIncompletoTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.suscriptores.sin_autoevaluacion', 1);
     }
+
+    /**
+     * A contact without a name is a contact of the company.
+     *
+     * The importer writes "Sin nombre" when it has no name at all, and the
+     * copy needs a name in TWO places: the salutation ("Cordial saludo,
+     * {{nombre}}:") and the legal notice ("este mensaje se envía a
+     * {{nombre}} ({{email}})"). With an empty name the copy had a hole and
+     * the message did not go out at all: on 2026-12-09 that left one lead
+     * of TIS-200 without its email of the day, and 15 contacts of the
+     * platform have no name.
+     *
+     * The mailbox IS the company's, so the company is the recipient.
+     */
+    #[Test]
+    public function un_contacto_sin_nombre_recibe_el_correo_con_el_nombre_de_la_empresa(): void
+    {
+        Mail::fake();
+
+        [, $paso, $suscriptor] = $this->escenario(true);
+
+        // The importer's way of saying "there is no name here".
+        $suscriptor->contacto->nombres = 'Sin nombre';
+        $suscriptor->contacto->apellidos = null;
+        $suscriptor->contacto->save();
+
+        $paso->asunto = 'Le escribo';
+        $paso->cuerpo = 'Cordial saludo, {{nombre}}: le escribo.';
+        $paso->save();
+
+        $this->enviar($suscriptor->id, $paso->id);
+
+        Mail::assertSent(ComunicadoFrioMail::class, function (ComunicadoFrioMail $mail): bool {
+            // The company is the recipient, with its corporate suffix in
+            // caps: "Cordial saludo, Sin Registro S.A.S.:"
+            return str_contains($mail->cuerpo, 'Cordial saludo, Sin Registro S.A.S.:');
+        });
+
+        $this->assertSame(0, FrioEvento::where('suscriptor_id', $suscriptor->id)
+            ->where('evento', FrioEvento::CONTENIDO_INCOMPLETO)->count());
+    }
+
+    /**
+     * A subscriber whose copy has a hole is not retried forever.
+     *
+     * The message does not go out and the subscriber stays in the pool, so
+     * the engine queued a job for it every round (every two minutes) for
+     * the rest of the day: on 2026-12-09 one lead of TIS-200 was tried 19
+     * times and the queue grew for nothing.
+     */
+    #[Test]
+    public function un_suscriptor_con_la_copia_rota_no_se_reintenta_todo_el_dia(): void
+    {
+        [, $paso, $suscriptor] = $this->escenario(false);
+
+        $planificador = app(PlanificadorEnviosService::class);
+
+        $suscriptor->proximo_envio_at = now()->subHour();
+        $suscriptor->proximo_paso_id = $paso->id;
+        $suscriptor->save();
+
+        $campania = $suscriptor->campania;
+
+        // Before the attempts: the subscriber is in the pool.
+        $this->assertTrue($planificador->elegibles($campania, 50)->contains($suscriptor));
+
+        // Three failed attempts (the copy has a hole: no autoevaluation).
+        for ($i = 0; $i < PlanificadorEnviosService::INTENTOS_MAXIMOS_POR_DIA; $i++) {
+            FrioEvento::create([
+                'campania_id' => $campania->id,
+                'suscriptor_id' => $suscriptor->id,
+                'entidad_id' => $suscriptor->entidad_id,
+                'paso_id' => $paso->id,
+                'evento' => FrioEvento::CONTENIDO_INCOMPLETO,
+                'ts' => now(),
+                'meta' => ['placeholders' => ['{{calificacion}}']],
+            ]);
+        }
+
+        // And now it is out of the pool: the engine stops wasting jobs on
+        // it (tomorrow it is tried again, with the day in zero).
+        $this->assertFalse($planificador->elegibles($campania, 50)->contains($suscriptor));
+    }
 }

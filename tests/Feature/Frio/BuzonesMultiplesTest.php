@@ -55,8 +55,13 @@ class BuzonesMultiplesTest extends TestCase
     #[Test]
     public function el_dia_se_reparte_entre_varios_buzones(): void
     {
-        // Monday 2026-12-07, 9:16 in Bogota (inside the sending window).
-        Carbon::setTestNow(now()->parse('2026-12-07 09:16:00', 'America/Bogota'));
+        // Monday 2026-12-07, 9:15:30 in Bogota (inside the sending window).
+        //
+        // The second matters: the engine sends in the minute the allowance
+        // GREW, and with 12/hour that happens every five minutes (at
+        // 9:15, not at 9:16). A round that finds no growth waits for the
+        // next one: that is the pace of the mailbox, not a bug.
+        Carbon::setTestNow(now()->parse('2026-12-07 09:15:30', 'America/Bogota'));
 
         $buzon1 = $this->buzon('buzon uno', 0);
         $buzon2 = $this->buzon('buzon dos', 1);

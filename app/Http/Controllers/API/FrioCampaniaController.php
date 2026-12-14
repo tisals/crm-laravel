@@ -6,8 +6,11 @@ use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioEvento;
 use App\Frio\Models\FrioPaso;
 use App\Frio\Models\FrioSuscriptor;
+use App\Frio\Services\PlanCampanaService;
+use App\Frio\Services\ProyeccionEnviosService;
 use App\Http\Controllers\API\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -64,6 +67,207 @@ class FrioCampaniaController extends Controller
                 'sin_autoevaluacion' => $this->sinAutoevaluacion($campania),
             ],
             'eventos' => $this->resumenEventos($campania),
+            // The funnel BY STEP: the campaign totals do not say which step
+            // each number belongs to, and that is the question the screen
+            // is asked ("how did step 2 go?").
+            'metricas_paso' => $this->metricasPorPaso($campania),
+            // The rhythm of the campaign: how fast its steps go out.
+            'plan' => $this->planDe($campania),
+        ]);
+    }
+
+    /**
+     * The rhythm of the campaign: the working days between its steps, the
+     * anchor and the ladder that comes out of them.
+     *
+     * @return array<string, mixed>
+     */
+    private function planDe(FrioCampania $campania): array
+    {
+        $servicio = app(PlanCampanaService::class);
+
+        return [
+            'activo' => $servicio->planActivo($campania),
+            'intervalo_dias' => $campania->intervalo_dias,
+            'fecha_inicio' => $campania->plan_fecha_inicio?->format('Y-m-d'),
+            'orden_inicio' => $campania->plan_orden_inicio,
+            'escalera' => $servicio->escalera($campania),
+            // The volume of every day: what goes out and how many.
+            'proyeccion' => app(ProyeccionEnviosService::class)->proyectar($campania),
+        ];
+    }
+
+    /**
+     * Sets the rhythm of the campaign.
+     *
+     * A pilot that has to close in days instead of weeks needs its steps
+     * to go out faster. The plan says how many working days between them
+     * and in which date the first step that still has people waiting goes
+     * out; from there the ladder follows, one step at a time.
+     *
+     * Turning the plan off (`cada: null`) gives the campaign back the
+     * wait of each step.
+     */
+    public function plan(Request $request, FrioCampania $campania): JsonResponse
+    {
+        $datos = $request->validate([
+            'cada' => ['nullable', 'integer', 'min:1', 'max:30'],
+            'inicio' => ['nullable', 'date'],
+            'orden_ancla' => ['nullable', 'integer', 'min:1', 'max:99'],
+        ]);
+
+        $servicio = app(PlanCampanaService::class);
+
+        if ($datos['cada'] === null) {
+            $escalera = $servicio->desactivar($campania);
+        } else {
+            $escalera = $servicio->activar(
+                $campania,
+                (int) $datos['cada'],
+                isset($datos['inicio']) ? Carbon::parse($datos['inicio']) : null,
+                $datos['orden_ancla'] ?? null,
+            );
+        }
+
+        return $this->successResponse([
+            'plan' => $this->planDe($campania->fresh()),
+            'escalera' => $escalera,
+        ]);
+    }
+
+    /**
+     * The funnel of each step: what went out, what was opened, what left.
+     *
+     * The campaign totals are one number for everything; a step that fails
+     * (a copy with a hole, a mailbox that got rejected) is invisible in
+     * them. Here every step says its own story.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function metricasPorPaso(FrioCampania $campania): array
+    {
+        $conteo = FrioEvento::query()
+            ->where('campania_id', $campania->id)
+            ->whereNotNull('paso_id')
+            ->selectRaw('paso_id, evento, COUNT(*) as total')
+            ->groupBy('paso_id', 'evento')
+            ->get()
+            // Indexed by step AND by event: the metric of a step reads the
+            // number of each event of that step.
+            ->groupBy('paso_id')
+            ->map(fn ($eventos) => $eventos->pluck('total', 'evento'));
+
+        // The subscribers that are WAITING for each step: the ones that
+        // already got the previous step and have this one scheduled.
+        //
+        // The comparison uses the NOW OF THE APP, not SQL `NOW()`: the
+        // database lives in UTC and the app in Bogota, five hours apart, so
+        // asking SQL marked as ready the subscribers that still had hours of
+        // wait. A step with 0 sent then looked broken instead of on schedule.
+        $ahora = now();
+
+        $pendientes = FrioSuscriptor::query()
+            ->where('campania_id', $campania->id)
+            ->where('estado', FrioSuscriptor::ESTADO_ACTIVO)
+            ->whereNotNull('proximo_paso_id')
+            ->selectRaw(
+                'proximo_paso_id, COUNT(*) as total, '
+                .'SUM(CASE WHEN proximo_envio_at IS NULL OR proximo_envio_at <= ? THEN 1 ELSE 0 END) as listos, '
+                .'MIN(CASE WHEN proximo_envio_at > ? THEN proximo_envio_at END) as proximo',
+                [$ahora, $ahora]
+            )
+            ->groupBy('proximo_paso_id')
+            ->get()
+            ->keyBy('proximo_paso_id');
+
+        return $campania->pasos->map(function (FrioPaso $paso) use ($conteo, $pendientes): array {
+            $del = $conteo[$paso->id] ?? collect();
+            $espera = $pendientes[$paso->id] ?? null;
+
+            return [
+                'paso_id' => $paso->id,
+                'orden' => $paso->orden,
+                'asunto' => $paso->asunto,
+                'estado' => $paso->estado,
+                'enviados' => (int) ($del[FrioEvento::CORREO_ENVIADO] ?? 0),
+                'aperturas' => (int) ($del[FrioEvento::APERTURA] ?? 0),
+                'clics' => (int) ($del[FrioEvento::CLIC] ?? 0),
+                'respuestas' => (int) ($del[FrioEvento::RESPUESTA] ?? 0),
+                'bajas' => (int) ($del[FrioEvento::BAJA] ?? 0),
+                'rebotes' => (int) ($del[FrioEvento::REBOTE] ?? 0),
+                'contenido_incompleto' => (int) ($del[FrioEvento::CONTENIDO_INCOMPLETO] ?? 0),
+                // The ones that are waiting for this step, and how many of
+                // them could already go out (the others have a date).
+                'pendientes' => (int) ($espera?->total ?? 0),
+                'listos' => (int) ($espera?->listos ?? 0),
+                // WHEN the ones that are not ready go out: the screen says
+                // "105 · 17 dic" instead of a bare number.
+                'proximo' => $espera?->proximo ? (string) $espera->proximo : null,
+            ];
+        })->all();
+    }
+
+    /**
+     * WHO: the subscribers behind a number of the funnel.
+     *
+     * The screen shows totals and the owner asks the next question: who
+     * are those? The bounces carry the reason in the event, the rest carry
+     * the address and the company.
+     */
+    public function detalle(Request $request, FrioCampania $campania): JsonResponse
+    {
+        $datos = $request->validate([
+            'tipo' => ['required', 'string', 'in:correo_enviado,apertura,clic,respuesta,baja,rebote,contenido_incompleto'],
+            'paso_id' => ['nullable', 'integer'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:200'],
+        ]);
+
+        $limite = (int) ($datos['limit'] ?? 50);
+
+        $eventos = FrioEvento::query()
+            ->where('campania_id', $campania->id)
+            ->where('evento', $datos['tipo'])
+            ->when(! empty($datos['paso_id']), fn ($query) => $query->where('paso_id', $datos['paso_id']))
+            ->orderByDesc('ts')
+            ->limit($limite)
+            ->get();
+
+        $suscriptores = FrioSuscriptor::with(['contacto', 'entidad'])
+            ->whereIn('id', $eventos->pluck('suscriptor_id')->filter()->unique())
+            ->get()
+            ->keyBy('id');
+
+        $pasos = FrioPaso::whereIn('id', $eventos->pluck('paso_id')->filter()->unique())
+            ->get()
+            ->keyBy('id');
+
+        return $this->successResponse([
+            'tipo' => $datos['tipo'],
+            'total' => FrioEvento::where('campania_id', $campania->id)
+                ->where('evento', $datos['tipo'])
+                ->when(! empty($datos['paso_id']), fn ($query) => $query->where('paso_id', $datos['paso_id']))
+                ->count(),
+            'items' => $eventos->map(function (FrioEvento $evento) use ($suscriptores, $pasos): array {
+                $suscriptor = $suscriptores[$evento->suscriptor_id] ?? null;
+                $meta = is_array($evento->meta) ? $evento->meta : [];
+
+                return [
+                    'evento_id' => $evento->id,
+                    'suscriptor_id' => $evento->suscriptor_id,
+                    'email' => $suscriptor?->contacto?->email_contacto
+                        ?? ($meta['email'] ?? null),
+                    'empresa' => $suscriptor?->entidad?->nombre
+                        ?? ($meta['empresa'] ?? null),
+                    'paso_id' => $evento->paso_id,
+                    'paso' => $pasos[$evento->paso_id]?->orden ?? null,
+                    'asunto' => $pasos[$evento->paso_id]?->asunto ?? null,
+                    'ts' => (string) $evento->ts,
+                    // The bounce carries the SMTP answer, the rest say why.
+                    'motivo' => $meta['motivo'] ?? null,
+                    'codigo' => $meta['codigo'] ?? null,
+                    'meta' => $meta,
+                ];
+            })->all(),
         ]);
     }
 

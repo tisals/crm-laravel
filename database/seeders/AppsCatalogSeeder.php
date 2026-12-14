@@ -10,11 +10,22 @@ use Illuminate\Support\Facades\Schema;
 class AppsCatalogSeeder extends Seeder
 {
     /**
-     * Seed the canonical apps catalog (11 slugs).
+     * Seed the canonical apps catalog (13 slugs).
      *
-     * Source: module-manifest.json (9 modules) + janus + mercurio = 11 total.
-     * Legacy slugs (brp, crm, marketing, wp-plugin, la-llave, sailus,
+     * Source: module-manifest.json (9 modules) + janus + mercurio + sailus
+     * + faro = 13 total.
+     * Legacy slugs (brp, crm, marketing, wp-plugin, la-llave,
      * mercurio-dual-write) are soft-deleted for traceability.
+     *
+     * `sailus` is NO LONGER a legacy slug: the name was reclaimed for the
+     * SST manuals module (the pantheon of the hub's apps, read as
+     * "bienestar y salud"). It used to be the platform's own former name,
+     * whose successor is `mercurio` — so the old `sailus -> mercurio`
+     * alias is gone with it.
+     *
+     * `faro` is the board of six indicators: it is an app of the pantheon
+     * like the others, and it needs its destination declared for the SSO
+     * canje to work.
      *
      * See: janus-apps-canonicalization SDD change.
      */
@@ -23,6 +34,41 @@ class AppsCatalogSeeder extends Seeder
         $canonical = [
             ['slug' => 'concordia',    'nombre' => 'Concordia'],
             ['slug' => 'fama',         'nombre' => 'Marketing Manager (Fama)'],
+            [
+                'slug' => 'faro',
+                'nombre' => 'FARO',
+                'descripcion' => 'Tablero de gestion de seis indicadores.',
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente), como el de Sailus: Mercury arma el redirect
+                // desde aca (`{launch_url}/login?code=...`), asi que sin
+                // destino no hay canje y el broker responde 401
+                // APP_SLUG_MISMATCH.
+                //   dev  -> http://localhost:8006
+                //   prod -> https://faro.tecnoinnsoft.com/
+                // El operador lo declara con FARO_LAUNCH_URL; sin esa
+                // variable la app queda SIN destino (la columna es
+                // nullable y asi sigue funcionando: solo no hay a donde
+                // redirigir el canje).
+                'launch_url' => env('FARO_LAUNCH_URL'),
+            ],
+            [
+                'slug' => 'gestor-proyectos',
+                // El slug es el `aud` del token SSO: se mantiene estable.
+                // Lo que ve el usuario (la card del hub) es `nombre`.
+                'nombre' => 'Hecate',
+                'descripcion' => 'Gestion de proyectos multiconexion.',
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente): Mercury arma el redirect desde aca
+                // (`{launch_url}/login?code=...`), asi que sin destino no hay
+                // canje y el broker responde 401 APP_SLUG_MISMATCH.
+                //   dev  -> http://localhost:5173
+                //   prod -> https://<host-del-gestor>
+                // El operador lo declara con GESTOR_PROYECTOS_LAUNCH_URL; sin
+                // esa variable la app queda SIN destino (la columna es
+                // nullable y asi sigue funcionando: solo no hay a donde
+                // redirigir el canje).
+                'launch_url' => env('GESTOR_PROYECTOS_LAUNCH_URL'),
+            ],
             ['slug' => 'minerva',      'nombre' => 'Minerva CRM'],
             ['slug' => 'numeria',      'nombre' => 'Numeria'],
             ['slug' => 'safe-health',  'nombre' => 'Safe-Health'],
@@ -32,24 +78,53 @@ class AppsCatalogSeeder extends Seeder
             ['slug' => 'vigil',        'nombre' => 'Vigil'],
             ['slug' => 'janus',        'nombre' => 'Janus Shell (infraestructura)'],
             ['slug' => 'mercurio',     'nombre' => 'Mercurio Gateway (infraestructura)'],
+            [
+                'slug' => 'sailus',
+                'nombre' => 'Sailus (Manuales SST)',
+                'descripcion' => 'Manuales SST: matriz de riesgos GTC 45, plan de trabajo y set documental del SG-SST.',
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente): el hub deriva el manifiesto y Mercury arma el
+                // redirect_uri desde aca. Es por ambiente porque el modulo
+                // se sirve en otro host en cada uno:
+                //   dev  -> http://localhost:8005/sso/callback
+                //   prod -> https://sailus.tecnoinnsoft.com/sso/callback
+                // El operador lo declara con SAILUS_LAUNCH_URL; sin esa
+                // variable la app queda SIN destino (la columna es
+                // nullable y asi sigue funcionando: solo no hay a donde
+                // redirigir el canje).
+                'launch_url' => env('SAILUS_LAUNCH_URL'),
+            ],
         ];
 
         $now = now();
 
         DB::transaction(function () use ($canonical, $now) {
-            // Upsert 11 canonical rows using Eloquent (handles soft-deletes correctly).
+            // Upsert the canonical rows using Eloquent (handles soft-deletes correctly).
             foreach ($canonical as $row) {
-                App::updateOrCreate(
-                    ['slug' => $row['slug']],
-                    [
-                        'nombre' => $row['nombre'],
-                        'tipo' => 'internal',
-                        'auth_type' => 'sanctum',
-                        'activo' => true,
-                        'descripcion' => null,
-                        'deleted_at' => null,
-                    ]
-                );
+                $payload = [
+                    'nombre' => $row['nombre'],
+                    'tipo' => 'internal',
+                    'auth_type' => 'sanctum',
+                    'activo' => true,
+                    'descripcion' => $row['descripcion'] ?? null,
+                    'deleted_at' => null,
+                ];
+
+                // A reclaimed slug must not keep the alias of its former
+                // owner (the column may not exist on older databases).
+                if (Schema::hasColumn('apps', 'replaced_by')) {
+                    $payload['replaced_by'] = null;
+                }
+
+                // The launch destination lives in the catalog, per
+                // environment. `null` means "not declared here" - and it
+                // must NOT overwrite a destination an operator already
+                // set by hand (the column is nullable on purpose).
+                if (Schema::hasColumn('apps', 'launch_url') && ($row['launch_url'] ?? null) !== null) {
+                    $payload['launch_url'] = $row['launch_url'];
+                }
+
+                App::updateOrCreate(['slug' => $row['slug']], $payload);
 
                 // Insert outbox event for each upserted app (guard: table may not exist yet).
                 $this->insertOutboxEvent('app.upserted', [
@@ -58,9 +133,12 @@ class AppsCatalogSeeder extends Seeder
                 ]);
             }
 
-            // Soft-delete 7 legacy slugs.
+            // Soft-delete the legacy slugs. `sailus` is NOT one of them
+            // anymore: it was reclaimed for the SST manuals module, and a
+            // legacy soft-delete here would take the live app down on
+            // every seed.
             $legacy = [
-                'brp', 'crm', 'marketing', 'wp-plugin', 'la-llave', 'sailus',
+                'brp', 'crm', 'marketing', 'wp-plugin', 'la-llave',
             ];
             foreach ($legacy as $slug) {
                 DB::table('apps')
@@ -90,7 +168,6 @@ class AppsCatalogSeeder extends Seeder
                     'marketing'  => 'fama',
                     'wp-plugin'  => 'tis',
                     'la-llave'   => 'concordia',
-                    'sailus'     => 'mercurio',
                 ];
                 foreach ($aliases as $legacy => $canon) {
                     DB::table('apps')
