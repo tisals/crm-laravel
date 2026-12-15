@@ -378,7 +378,11 @@ class FrioCampaniaController extends Controller
     {
         $consulta = FrioSuscriptor::query()
             ->where('campania_id', $campania->id)
-            ->with(['entidad:id,nombre,identificacion', 'contacto:id,nombres,apellidos,email_contacto']);
+            ->with([
+                'entidad:id,nombre,identificacion',
+                'contacto:id,nombres,apellidos,email_contacto',
+                'contacto.etiquetas:id,nombre,estado',
+            ]);
 
         if ($estado = $request->query('estado')) {
             $consulta->where('estado', $estado);
@@ -392,7 +396,24 @@ class FrioCampaniaController extends Controller
             $consulta->where('banda', $banda);
         }
 
-        return $this->successResponse($consulta->orderBy('id')->paginate(50));
+        // The segment: the ones whose contact carries a label (the area
+        // that answered the email). It is how a campaign picks the group
+        // to write to next.
+        if ($etiqueta = $request->query('etiqueta')) {
+            $consulta->whereHas('contacto.etiquetas', function ($q) use ($etiqueta) {
+                $q->where('etiquetas.nombre', $etiqueta);
+            });
+        }
+
+        $paginador = $consulta->orderBy('id')->paginate(50)->through(function ($suscriptor) {
+            // The labels at eye level: the screen shows them next to the
+            // person without having to open the contact.
+            $suscriptor->setAttribute('etiquetas', $suscriptor->contacto?->etiquetas ?? collect());
+
+            return $suscriptor;
+        });
+
+        return $this->successResponse($paginador);
     }
 
     /**

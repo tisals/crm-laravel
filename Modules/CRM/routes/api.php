@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\API\ContactoAccionController;
+use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\MeController;
 use App\Http\Controllers\API\UsuarioPermisoController;
 use Illuminate\Support\Facades\Route;
 use Modules\CRM\Http\Controllers\AppController;
 use Modules\CRM\Http\Controllers\BulkMoveOportunidadesController;
 use Modules\CRM\Http\Controllers\ContactoController;
+use Modules\CRM\Http\Controllers\ContactoEtiquetaController;
 use Modules\CRM\Http\Controllers\PersonaController;
 use Modules\CRM\Http\Controllers\PipelineController;
 use Modules\CRM\Http\Controllers\PipelineEtapaController;
@@ -68,6 +70,14 @@ Route::prefix('v1')->group(function () {
             Route::delete('/contacto/{id}', [ContactoController::class, 'destroy'])->name('contacto.destroy');
             Route::post('/contacto/{id}/reasignar', [ContactoController::class, 'reasignar'])->name('contacto.reasignar');
             Route::post('/contacto/{contactoId}/acciones', [ContactoAccionController::class, 'acciones'])->name('contacto.acciones');
+
+            // Etiquetas: el catalogo (las areas de la campana) y las que se
+            // le colocan a un contacto a mano (la palabra que respondio).
+            Route::get('/etiquetas', [EtiquetaController::class, 'index'])->name('etiquetas.index');
+            Route::post('/etiquetas', [EtiquetaController::class, 'store'])->name('etiquetas.store');
+            Route::get('/contacto/{id}/etiquetas', [ContactoEtiquetaController::class, 'index'])->name('contacto.etiquetas.index');
+            Route::post('/contacto/{id}/etiquetas', [ContactoEtiquetaController::class, 'store'])->name('contacto.etiquetas.store');
+            Route::delete('/contacto/{id}/etiquetas/{etiqueta}', [ContactoEtiquetaController::class, 'destroy'])->name('contacto.etiquetas.destroy');
 
             // Persona CRUD (Party Model — administrative full CRUD)
             Route::get('/personas', [PersonaController::class, 'index'])->name('personas.index');
