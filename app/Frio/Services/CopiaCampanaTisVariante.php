@@ -87,7 +87,7 @@ Como esto no se arregla con una llamada de cuarenta minutos, le hago una pregunt
 
 Con una palabra le digo si el diagnóstico digital de {{SENDER_NAME}} le sirve o no. Si me dice que ninguna, también es una respuesta válida: se lo agradezco y no le escribo más.
 
-El diagnóstico es gratis y toma unos veinte minutos: {{DIAGNOSTICO_LINK}}
+Responda con una sola palabra y le contesto: {{CONTESTAR_LINK}}
 
 Un cordial saludo,
 
@@ -101,7 +101,11 @@ Puede darse de baja de estos mensajes con este enlace: {{UNSUBSCRIBE_LINK}}
 Este mensaje se envía a {{nombre}} ({{email}}) porque {{empresa}} aparece en el registro público de autoevaluación de estándares mínimos SG-SST del Ministerio de Trabajo o se registro a alguna de nuestras listas de correo (deseguridad.net o Tecnoinnsoft.com). Tecnoinnsoft trata sus datos personales para enviarle este mensaje y, si usted lo autoriza, comunicaciones sobre el diagnóstico digital. El diagnóstico es gratuito y al registrarse en {{DIAGNOSTICO_LINK}} queda registrado su consentimiento. Puede pedir la supresión de sus datos en cualquier momento con el enlace de baja o respondiendo con la palabra BAJA. Remitente: {{remitente_email}}
 TXT,
                 'cta_etiqueta' => 'Contestar con una palabra',
-                'cta_url' => '{{DIAGNOSTICO_LINK}}',
+                // The FIRST ask is a word, not a 31-step form: the button
+                // opens the mail client with the subject ready. The answer
+                // arrives at the manual mailbox and is placed as a label
+                // (Captar, Contestar, Seguimiento o Presupuestos).
+                'cta_url' => '{{CONTESTAR_LINK}}',
                 'etapa_destino' => 'Enviado',
             ],
             [

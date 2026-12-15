@@ -48,6 +48,12 @@ class ResolverPlantillasService
             '{{banda}}' => (string) ($suscriptor->banda ?? ''),
             '{{diagnostico_url}}' => (string) ($entidad?->sgrst_url ?? ''),
             '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
+            // The FIRST ask of the campaign is ONE WORD: the button opens the
+            // mail client with the subject ready and the answer lands in the
+            // manual mailbox (the "Responder a" of the message). It is not a
+            // link the site can measure: the word is what the owner reads
+            // and places as a label.
+            '{{CONTESTAR_LINK}}' => $this->mailtoDeRespuesta($cuenta),
             '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
             '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
             '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
@@ -225,5 +231,27 @@ class ResolverPlantillasService
     private function veces(int $cantidad): string
     {
         return $cantidad === 1 ? 'una vez' : $cantidad.' veces';
+    }
+
+    /**
+     * The mailto of the FIRST ask: the campaign asks for ONE WORD and the
+     * button opens the mail client with the subject ready.
+     *
+     * The address is the "Responder a" of the message (the manual mailbox):
+     * the answer has to arrive where a person reads it, because a word is
+     * not something a link can measure. The subject says what to write
+     * after it, so the person does not have to remember the instruction.
+     */
+    private function mailtoDeRespuesta($cuenta): string
+    {
+        $destino = (string) ($cuenta?->reply_to ?: $cuenta?->remitente_email ?: '');
+
+        if ($destino === '') {
+            return '';
+        }
+
+        $asunto = 'Contestar: Captar, Contestar, Seguimiento o Presupuestos';
+
+        return 'mailto:'.$destino.'?subject='.rawurlencode($asunto);
     }
 }

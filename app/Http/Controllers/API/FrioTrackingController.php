@@ -213,11 +213,30 @@ class FrioTrackingController extends Controller
             return strtr($paso->cta_url, [
                 '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
                 '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
+                '{{CONTESTAR_LINK}}' => $this->mailtoDeRespuesta($campania),
                 '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
                 '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
             ]);
         }
 
         return $campania->diagnostico_url;
+    }
+
+    /**
+     * The mailto of the FIRST ask: the campaign asks for ONE WORD and the
+     * button opens the mail client with the subject ready.
+     */
+    private function mailtoDeRespuesta(FrioCampania $campania): string
+    {
+        $cuenta = $campania->cuentaCorreo;
+        $destino = (string) ($cuenta?->reply_to ?: $cuenta?->remitente_email ?: '');
+
+        if ($destino === '') {
+            return '';
+        }
+
+        $asunto = 'Contestar: Captar, Contestar, Seguimiento o Presupuestos';
+
+        return 'mailto:'.$destino.'?subject='.rawurlencode($asunto);
     }
 }
