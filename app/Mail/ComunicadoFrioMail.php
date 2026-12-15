@@ -5,6 +5,7 @@ namespace App\Mail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
+use Symfony\Component\Mime\Email as Message;
 
 /**
  * The informative email of the cold campaigns.
@@ -38,6 +39,10 @@ class ComunicadoFrioMail extends Mailable
         // It is NOT called `replyTo`: the Mailable already has that
         // property (an array of addresses) and PHP refuses to shadow it.
         public ?string $responderA = null,
+        // Where the person leaves the list. It is NOT only a link in the
+        // body: it is also the address that the MAIL CLIENT uses for its
+        // native "Unsubscribe" button (the one-click, a POST).
+        public ?string $urlBaja = null,
     ) {}
 
     public function build(): self
@@ -59,6 +64,23 @@ class ComunicadoFrioMail extends Mailable
 
         if ($this->responderA !== null && $this->responderA !== '') {
             $correo->replyTo($this->responderA);
+        }
+
+        // The headers of the one-click unsubscribe.
+        //
+        // The footer offers a link, but a person who never wants to hear
+        // from us again should not have to find it: Gmail and Outlook
+        // show a native button that works WITHOUT opening the message.
+        // The client sends a POST to this address. Google requires it
+        // from anyone who sends in volume, and it is also the honest
+        // thing: leaving takes one click and the complaint never arrives.
+        if ($this->urlBaja !== null && $this->urlBaja !== '') {
+            $urlBaja = $this->urlBaja;
+
+            $correo->withSymfonyMessage(function (Message $mensaje) use ($urlBaja): void {
+                $mensaje->getHeaders()->addTextHeader('List-Unsubscribe', '<'.$urlBaja.'>');
+                $mensaje->getHeaders()->addTextHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click');
+            });
         }
 
         return $correo;

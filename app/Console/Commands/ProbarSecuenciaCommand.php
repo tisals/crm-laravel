@@ -38,6 +38,7 @@ class ProbarSecuenciaCommand extends Command
                             {email : La direccion donde llega la prueba}
                             {--campana=TIS-200 : La campana de la que se copia la secuencia}
                             {--desde=0 : Solo los pasos desde este numero (para reanudar una prueba a medias)}
+                            {--hasta=0 : Solo los pasos hasta este numero (0 = todos)}
                             {--mostrar : Ademas de mandar, imprime el cuerpo resuelto}';
 
     protected $description = 'Manda la secuencia completa a una direccion para revisar las variables';
@@ -74,6 +75,14 @@ class ProbarSecuenciaCommand extends Command
 
         foreach ($pasos as $paso) {
             if ((int) $paso->orden < (int) $this->option('desde')) {
+                continue;
+            }
+
+            // El rango: para mandar UN solo paso (el primero, que es el
+            // que ve una persona de verdad) sin inundar la bandeja.
+            $hasta = (int) $this->option('hasta');
+
+            if ($hasta > 0 && (int) $paso->orden > $hasta) {
                 continue;
             }
 
@@ -115,6 +124,14 @@ class ProbarSecuenciaCommand extends Command
                     $cuenta->remitente_nombre ?: $campania->marca,
                     $pixel,
                     $cuenta->reply_to,
+                    // The same header that the real send carries: a test
+                    // that goes out without it would not prove that the
+                    // native unsubscribe button of the client works.
+                    app(TokenTrackingService::class)->url(
+                        $suscriptor,
+                        TokenTrackingService::TIPO_BAJA,
+                        (string) $campania->dominio,
+                    ),
                 ));
 
                 $this->info(sprintf('  paso %d | enviado | %s', $paso->orden, $contenido['asunto']));
