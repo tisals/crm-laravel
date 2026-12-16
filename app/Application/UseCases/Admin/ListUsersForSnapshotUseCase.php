@@ -106,12 +106,12 @@ class ListUsersForSnapshotUseCase
         // works with, each one with ITS apps (the slugs). Mercury scopes
         // its snapshot of users by tenant.
         $apps = $this->identidad->appsDe($userId, (int) $user->rol_id);
-        $tenants = $this->identidad->tenantsDe($userId);
+        $tenants = $this->identidad->tenantsDe($userId, (int) $user->rol_id);
 
         // Permissions: deduped union of core rol permisos + scoped user-app permisos.
         $corePermisos = $conn
             ->table('permisos')
-            ->where('rol_id', $userId)
+            ->where('rol_id', $user->rol_id)
             ->whereNull('deleted_at')
             ->orderBy('vista')
             ->pluck('vista')

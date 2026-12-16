@@ -2,8 +2,8 @@
 
 namespace App\Application\UseCases\Me;
 
+use App\Application\Services\IdentidadTenantService;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Returns the apps the authenticated user has access to, derived
@@ -13,6 +13,10 @@ use Illuminate\Support\Facades\DB;
  *        -> apps
  *
  * The deduped union across all the user's entities.
+ *
+ * The super administrator reaches EVERY app of the catalog: his reach
+ * does not depend on rows in `entidad_usuario` (the same rule the
+ * identity bundle applies, so both endpoints tell the same story).
  *
  * Cached 5min per (user_id, app-set-version) so that mass-assign ops
  * eventually propagate. The version segment is opaque ("v1") so we
@@ -24,9 +28,13 @@ class GetMyAppsUseCase
 
     private const CACHE_PREFIX = 'auth:me:apps:';
 
+    public function __construct(
+        private IdentidadTenantService $identidad,
+    ) {}
+
     public function execute(int $userId): array
     {
-        $cacheKey = self::CACHE_PREFIX."{$userId}:v1";
+        $cacheKey = self::CACHE_PREFIX."{$userId}:v2";
 
         return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($userId) {
             return $this->fetch($userId);
@@ -35,34 +43,32 @@ class GetMyAppsUseCase
 
     private function fetch(int $userId): array
     {
-        $rows = DB::connection('mysql_read')
-            ->table('entidad_usuario')
-            ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-            ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
-            ->where('entidad_usuario.usuario_id', $userId)
-            ->where('app_entidad.estado', 'Activo')
-            ->whereNull('apps.deleted_at')
-            ->groupBy(
-                'apps.id',
-                'apps.slug',
-                'apps.nombre',
-                'apps.tipo',
-                'apps.auth_type',
-                'apps.activo'
-            )
-            ->select(
-                'apps.id',
-                'apps.slug',
-                'apps.nombre',
-                'apps.tipo',
-                'apps.auth_type',
-                'apps.activo',
-                DB::raw('COUNT(DISTINCT entidad_usuario.entidad_id) as entidades_count')
-            )
-            ->orderBy('apps.nombre')
-            ->get()
-            ->map(fn ($r) => (array) $r)
-            ->toArray();
+        // The same connection the identity bundle reads from: the master
+        // unless `mysql_read` is a REAL replica. Reading from another
+        // session of the same database answered with an empty view of
+        // the data (the rows written in the transaction of the test were
+        // not committed yet).
+        $conn = $this->identidad->readConnection();
+
+        $rolId = (int) $conn
+            ->table('usuarios')
+            ->where('id', $userId)
+            ->value('rol_id');
+
+        // The permissions per app are not part of this answer, so they
+        // are not resolved (the endpoint publishes the apps, not their
+        // permisos).
+        $apps = $this->identidad->appsDe($userId, $rolId, conPermisos: false);
+
+        $rows = array_map(fn ($app) => [
+            'id' => $app['id'],
+            'slug' => $app['slug'],
+            'nombre' => $app['nombre'],
+            'tipo' => $app['tipo'],
+            'auth_type' => $app['auth_type'],
+            'activo' => $app['activo'],
+            'entidades_count' => $app['entidades_count'],
+        ], $apps);
 
         return [
             'apps' => $rows,

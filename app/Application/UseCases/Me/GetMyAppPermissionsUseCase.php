@@ -2,8 +2,8 @@
 
 namespace App\Application\UseCases\Me;
 
+use App\Application\Services\IdentidadTenantService;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Returns the entities where the user has access to a specific app,
@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Used by:
  *   GET /api/v1/me/apps/{slug}/permisos
+ *
+ * The super administrator reaches EVERY entity that has the app
+ * contracted: his reach does not depend on rows in `entidad_usuario`.
  *
  * Returns null if the user has no access to the app at all.
  */
@@ -20,9 +23,13 @@ class GetMyAppPermissionsUseCase
 
     private const CACHE_PREFIX = 'auth:me:apps:perms:';
 
+    public function __construct(
+        private IdentidadTenantService $identidad,
+    ) {}
+
     public function execute(int $userId, string $appSlug): ?array
     {
-        $cacheKey = self::CACHE_PREFIX."{$userId}:{$appSlug}:v1";
+        $cacheKey = self::CACHE_PREFIX."{$userId}:{$appSlug}:v2";
 
         return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($userId, $appSlug) {
             return $this->fetch($userId, $appSlug);
@@ -31,7 +38,13 @@ class GetMyAppPermissionsUseCase
 
     private function fetch(int $userId, string $appSlug): ?array
     {
-        $app = DB::connection('mysql_read')
+        // The same connection the identity bundle reads from: the master
+        // unless `mysql_read` is a REAL replica. Reading from another
+        // session of the same database answered with an empty view of
+        // the data.
+        $conn = $this->identidad->readConnection();
+
+        $app = $conn
             ->table('apps')
             ->where('slug', $appSlug)
             ->whereNull('deleted_at')
@@ -41,27 +54,45 @@ class GetMyAppPermissionsUseCase
             return null;
         }
 
-        $entities = DB::connection('mysql_read')
-            ->table('entidad_usuario')
-            ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-            ->join('entidad', 'entidad_usuario.entidad_id', '=', 'entidad.id')
-            ->where('entidad_usuario.usuario_id', $userId)
-            ->where('app_entidad.app_id', $app->id)
-            ->where('app_entidad.estado', 'Activo')
-            ->whereNull('entidad.deleted_at')
-            ->select(
-                'entidad.id as entidad_id',
-                'entidad.nombre as entidad_nombre',
-                'entidad.identificacion',
-                'app_entidad.estado',
-                'app_entidad.fecha_contrato',
-                'app_entidad.fecha_vencimiento',
-                'app_entidad.notas'
-            )
-            ->orderBy('entidad.nombre')
-            ->get()
-            ->map(fn ($r) => (array) $r)
-            ->toArray();
+        $columns = [
+            'entidad.id as entidad_id',
+            'entidad.nombre as entidad_nombre',
+            'entidad.identificacion',
+            'app_entidad.estado',
+            'app_entidad.fecha_contrato',
+            'app_entidad.fecha_vencimiento',
+            'app_entidad.notas',
+        ];
+
+        $rolId = (int) $conn->table('usuarios')->where('id', $userId)->value('rol_id');
+
+        if ($this->identidad->esSuperAdmin($rolId)) {
+            $entities = $conn
+                ->table('app_entidad')
+                ->join('entidad', 'entidad.id', '=', 'app_entidad.entidad_id')
+                ->where('app_entidad.app_id', $app->id)
+                ->where('app_entidad.estado', 'Activo')
+                ->whereNull('entidad.deleted_at')
+                ->select($columns)
+                ->orderBy('entidad.nombre')
+                ->get()
+                ->map(fn ($r) => (array) $r)
+                ->toArray();
+        } else {
+            $entities = $conn
+                ->table('entidad_usuario')
+                ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
+                ->join('entidad', 'entidad_usuario.entidad_id', '=', 'entidad.id')
+                ->where('entidad_usuario.usuario_id', $userId)
+                ->where('app_entidad.app_id', $app->id)
+                ->where('app_entidad.estado', 'Activo')
+                ->whereNull('entidad.deleted_at')
+                ->select($columns)
+                ->orderBy('entidad.nombre')
+                ->get()
+                ->map(fn ($r) => (array) $r)
+                ->toArray();
+        }
 
         return [
             'app' => [

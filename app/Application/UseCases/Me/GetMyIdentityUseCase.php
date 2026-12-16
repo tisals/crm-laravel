@@ -95,6 +95,25 @@ class GetMyIdentityUseCase
         return $payload;
     }
 
+    /**
+     * Forget the cached bundle of a user.
+     *
+     * The cache lives 5 minutes: a change of the rules must not be masked
+     * by it (the refresh of the snapshot recomputes, but a cached bundle
+     * would be served instead).
+     */
+    public function forgetCached(int $userId): void
+    {
+        try {
+            Cache::forget(self::CACHE_KEY_PREFIX."{$userId}:".self::SCOPE_LABEL);
+        } catch (Throwable $e) {
+            Log::warning('identity.cache.forget_failed', [
+                'user_id' => $userId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
     private function isSnapshotFresh(?UserIdentitySnapshot $row): bool
     {
         if (! $row) {
@@ -152,7 +171,7 @@ class GetMyIdentityUseCase
         // one with its apps): the same answer the login of Mercury gets,
         // from the same place.
         $apps = $this->identidad->appsDe($userId, (int) $user->rol_id);
-        $tenants = $this->identidad->tenantsDe($userId);
+        $tenants = $this->identidad->tenantsDe($userId, (int) $user->rol_id);
 
         // The entities of the bundle ARE the tenants of the user. They
         // used to be filtered by state ('Propia'/'Activo', never a CRM
