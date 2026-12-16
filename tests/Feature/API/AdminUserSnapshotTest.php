@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\API;
 
+use App\Models\App;
 use App\Models\Rol;
 use App\Models\Usuario;
 use Database\Seeders\DatabaseSeeder;
@@ -66,11 +67,20 @@ class AdminUserSnapshotTest extends TestCase
         );
         $this->assertSame('Activo', $adminRow['estado']);
 
-        // Admin should have 11 apps (the canonical 11)
-        $this->assertCount(11, $adminRow['apps'], 'Admin should have 11 apps');
-        $slugs = collect($adminRow['apps'])->pluck('slug')->sort()->values()->toArray();
+        // The admin has ONE app per app of the catalog. The count is NOT
+        // written down: the catalog grows (FARO, the project manager,
+        // Sailus...) and a test with the number in it goes red every time
+        // an app is added. The contract is the EXACTNESS.
+        $appsDelCatalogo = App::whereNull('deleted_at')->orderBy('slug')->pluck('slug')->all();
+
+        $this->assertCount(
+            count($appsDelCatalogo),
+            $adminRow['apps'],
+            'Admin has one app per app of the catalog'
+        );
+        $slugs = collect($adminRow['apps'])->pluck('slug')->sort()->values()->all();
         $this->assertSame(
-            ['concordia', 'fama', 'janus', 'mercurio', 'minerva', 'numeria', 'safe-health', 'tempus', 'tis', 'vesta', 'vigil'],
+            collect($appsDelCatalogo)->sort()->values()->all(),
             $slugs
         );
 
