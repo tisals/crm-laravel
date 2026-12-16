@@ -50,6 +50,18 @@ class RefreshUserIdentitySnapshotUseCase
         $ids = $query->pluck('id')->all();
 
         foreach ($ids as $uid) {
+            // A refresh that serves the snapshot it is supposed to refresh
+            // is not a refresh: the fresh snapshot (26 h) and the cached
+            // bundle (5 min) were served as they were, and the command
+            // re-persisted the very payload it was asked to recompute.
+            // That made it useless for applying a change of the rules
+            // (the reach of the super administrator, for instance).
+            $this->getMyIdentityUseCase->forgetCached((int) $uid);
+
+            DB::table('user_identity_snapshot')
+                ->where('user_id', $uid)
+                ->update(['is_stale' => true]);
+
             $payload = $this->getMyIdentityUseCase->execute((int) $uid);
             if ($payload === null) {
                 continue;
