@@ -344,6 +344,30 @@ class SuperAdminAlcanceTest extends TestCase
     }
 
     // ── Los permisos base son los del ROL ─────────────────────────────────
+
+    #[Test]
+    public function el_preview_de_un_super_admin_muestra_todas_las_apps(): void
+    {
+        $adminId = $this->usuarioSinVinculos(
+            'super.preview@tecnoinnsoft.dev',
+            $this->rolId('SuperAdmin')
+        );
+
+        $bundle = app(\App\Application\UseCases\Usuario\GetUserIdentityUseCase::class)
+            ->execute($adminId);
+
+        $this->assertNotNull($bundle, 'El preview debe devolver el bundle');
+
+        $catalogo = DB::table('apps')->whereNull('deleted_at')->orderBy('slug')->pluck('slug')->all();
+        $obtenidos = array_column($bundle['apps'], 'slug');
+        sort($obtenidos);
+
+        $this->assertSame(
+            $catalogo,
+            $obtenidos,
+            'El preview de un super admin muestra TODAS las apps del catalogo'
+        );
+    }
     #[Test]
     public function los_permisos_base_del_snapshot_son_los_del_rol_del_usuario(): void
     {

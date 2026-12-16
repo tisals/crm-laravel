@@ -2,7 +2,7 @@
 
 namespace App\Application\UseCases\Usuario;
 
-use App\Models\Usuario;
+use App\Application\Services\IdentidadTenantService;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -27,9 +27,13 @@ class GetUserIdentityUseCase
 
     private const CACHE_PREFIX = 'auth:user:identity:';
 
+    public function __construct(
+        private IdentidadTenantService $identidad,
+    ) {}
+
     public function execute(int $targetUserId, ?int $requestingUserId = null): ?array
     {
-        $cacheKey = self::CACHE_PREFIX."{$targetUserId}:{$requestingUserId}:v1";
+        $cacheKey = self::CACHE_PREFIX."{$targetUserId}:{$requestingUserId}:v2";
 
         return cache()->remember($cacheKey, self::CACHE_TTL, function () use ($targetUserId) {
             return $this->compute($targetUserId);
@@ -63,32 +67,9 @@ class GetUserIdentityUseCase
             return null;
         }
 
-        // 2. Apps transitively assigned (user -> entidad_usuario -> app_entidad)
-        $apps = DB::connection($conn)
-            ->table('entidad_usuario')
-            ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-            ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
-            ->where('entidad_usuario.usuario_id', $targetUserId)
-            ->where('app_entidad.estado', 'Activo')
-            ->whereNull('apps.deleted_at')
-            ->groupBy(
-                'apps.id', 'apps.slug', 'apps.nombre', 'apps.tipo', 'apps.auth_type', 'apps.activo'
-            )
-            ->select(
-                'apps.id',
-                'apps.slug',
-                'apps.nombre',
-                'apps.tipo',
-                'apps.auth_type',
-                'apps.activo',
-                DB::raw('COUNT(DISTINCT entidad_usuario.entidad_id) as entidades_count')
-            )
-            ->orderBy('apps.nombre')
-            ->get()
-            ->map(fn ($a) => (array) $a)
-            ->toArray();
-
-        // 3. Scoped permissions per app (user_app_permisos)
+        // 2. Apps: the super administrator reaches EVERY app of the catalog
+        //    (the same rule the identity bundle applies); the rest reach
+        //    the apps of the tenants they belong to.
         $scoped = DB::connection($conn)
             ->table('usuario_app_permisos')
             ->where('usuario_id', $targetUserId)
@@ -96,7 +77,7 @@ class GetUserIdentityUseCase
             ->select('app_id', 'vista')
             ->get();
 
-        // 4. Rol default permissions (including `vista='*'` wildcard if present)
+        // 3. Rol default permissions (including `vista='*'` wildcard if present)
         $rolDefaults = DB::connection($conn)
             ->table('permisos')
             ->where('rol_id', $user->rol_id)
@@ -106,29 +87,30 @@ class GetUserIdentityUseCase
 
         $rolEsSuperAdmin = in_array('*', $rolDefaults, true);
 
-        // 5. Compose scoped per app
-        $scopedByApp = [];
-        foreach ($apps as $a) {
-            $scopedByApp[$a['slug']] = [];
-        }
-        foreach ($scoped as $s) {
-            $slug = collect($apps)->firstWhere('id', $s->app_id)['slug'] ?? null;
-            if ($slug) {
-                $scopedByApp[$slug][] = $s->vista;
-            }
-        }
+        // 4. Compose scoped per app + effective permissions
+        $apps = array_map(function (array $a) use ($scoped, $rolDefaults) {
+            $scopedSet = collect($scoped)
+                ->where('app_id', $a['id'])
+                ->pluck('vista')
+                ->unique()
+                ->sort()
+                ->values()
+                ->toArray();
 
-        // 6. Effective permissions = scoped ∪ rol_defaults (sans '*')
-        $effective = collect($apps)->map(function ($a) use ($scopedByApp, $rolDefaults) {
-            $slug = $a['slug'];
-            $scopedSet = collect($scopedByApp[$slug] ?? [])->unique()->sort()->values();
-            $effSet = $scopedSet->merge($rolDefaults)->unique()->sort()->values();
+            $effSet = collect($scopedSet)->merge($rolDefaults)->unique()->sort()->values();
 
-            return array_merge($a, [
-                'permisos_scoped' => $scopedSet->toArray(),
+            return [
+                'id' => $a['id'],
+                'slug' => $a['slug'],
+                'nombre' => $a['nombre'],
+                'tipo' => $a['tipo'],
+                'auth_type' => $a['auth_type'],
+                'activo' => $a['activo'],
+                'entidades_count' => $a['entidades_count'],
+                'permisos_scoped' => $scopedSet,
                 'permisos_efectivos' => $effSet->toArray(),
-            ]);
-        })->toArray();
+            ];
+        }, $this->identidad->appsDe($targetUserId, (int) $user->rol_id));
 
         return [
             'user' => [
@@ -143,7 +125,7 @@ class GetUserIdentityUseCase
                 ],
             ],
             'rol_defaults' => collect($rolDefaults)->filter(fn ($v) => $v !== '*')->unique()->sort()->values()->toArray(),
-            'apps' => $effective,
+            'apps' => $apps,
             'scope_label' => 'v1',
             'computed_at' => now()->toIso8601String(),
             'cache_ttl_seconds' => self::CACHE_TTL,
