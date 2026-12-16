@@ -10,10 +10,10 @@ use Illuminate\Support\Facades\Schema;
 class AppsCatalogSeeder extends Seeder
 {
     /**
-     * Seed the canonical apps catalog (13 slugs).
+     * Seed the canonical apps catalog (15 slugs).
      *
-     * Source: module-manifest.json (9 modules) + janus + mercurio + sailus
-     * + faro = 13 total.
+     * Source: hub module manifests (13 modules, including sailus, faro,
+     * gestor-proyectos and asistencia) + janus + mercurio = 15 total.
      * Legacy slugs (brp, crm, marketing, wp-plugin, la-llave,
      * mercurio-dual-write) are soft-deleted for traceability.
      *
@@ -26,6 +26,11 @@ class AppsCatalogSeeder extends Seeder
      * `faro` is the board of six indicators: it is an app of the pantheon
      * like the others, and it needs its destination declared for the SSO
      * canje to work.
+     *
+     * `asistencia` is the staff attendance module. An app OUTSIDE this
+     * canonical list is soft-deleted by the next `db:seed` (that is how
+     * `sailus` was nearly lost), so registering it here is what makes the
+     * registration durable.
      *
      * See: janus-apps-canonicalization SDD change.
      */
@@ -68,6 +73,18 @@ class AppsCatalogSeeder extends Seeder
                 // nullable y asi sigue funcionando: solo no hay a donde
                 // redirigir el canje).
                 'launch_url' => env('GESTOR_PROYECTOS_LAUNCH_URL'),
+            ],
+            [
+                'slug' => 'asistencia',
+                'nombre' => 'Asistencia',
+                'descripcion' => 'Gestion de asistencia del personal.',
+                // El destino del SSO lo declara el catalogo (una fila por
+                // ambiente). El manifiesto del hub
+                // (app/Modules/asistencia/module.json) declara
+                // https://asistencia.tecnoinnsoft.com/sso/callback; el
+                // operador lo declara con ASISTENCIA_LAUNCH_URL. Sin esa
+                // variable la app queda sin destino (la columna es nullable).
+                'launch_url' => env('ASISTENCIA_LAUNCH_URL'),
             ],
             ['slug' => 'minerva',      'nombre' => 'Minerva CRM'],
             ['slug' => 'numeria',      'nombre' => 'Numeria'],
