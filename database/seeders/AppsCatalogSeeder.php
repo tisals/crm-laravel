@@ -74,24 +74,29 @@ class AppsCatalogSeeder extends Seeder
                 // redirigir el canje).
                 'launch_url' => env('GESTOR_PROYECTOS_LAUNCH_URL'),
             ],
-            [
-                'slug' => 'asistencia',
-                'nombre' => 'Asistencia',
-                'descripcion' => 'Gestion de asistencia del personal.',
-                // El destino del SSO lo declara el catalogo (una fila por
-                // ambiente). El manifiesto del hub
-                // (app/Modules/asistencia/module.json) declara
-                // https://asistencia.tecnoinnsoft.com/sso/callback; el
-                // operador lo declara con ASISTENCIA_LAUNCH_URL. Sin esa
-                // variable la app queda sin destino (la columna es nullable).
-                'launch_url' => env('ASISTENCIA_LAUNCH_URL'),
-            ],
             ['slug' => 'minerva',      'nombre' => 'Minerva CRM'],
             ['slug' => 'numeria',      'nombre' => 'Numeria'],
             ['slug' => 'safe-health',  'nombre' => 'Safe-Health'],
             ['slug' => 'tempus',       'nombre' => 'Tempus'],
             ['slug' => 'tis',          'nombre' => 'TIS'],
-            ['slug' => 'vesta',        'nombre' => 'Vesta (Asistencia BRP)'],
+            [
+                'slug' => 'vesta',
+                'nombre' => 'Vesta (Asistencia BRP)',
+                'descripcion' => 'Gestion de asistencia del personal.',
+                // Vesta ES la app de asistencia BRP: el slug `asistencia`
+                // quedo duplicado y fue retirado del catalogo (queda en la
+                // lista legacy de abajo, con `replaced_by = vesta`).
+                //
+                // El destino del SSO lo declara el CATALOGO (una fila por
+                // ambiente): Mercury arma el redirect desde aca y el hub
+                // deriva el manifiesto.
+                //   dev  -> el mismo destino de prod (no hay stack local)
+                //   prod -> https://vesta.tecnoinnsoft.com/sso/callback
+                // El operador lo declara con VESTA_LAUNCH_URL; sin esa
+                // variable la app conserva el destino que ya tenga (la
+                // columna es nullable).
+                'launch_url' => env('VESTA_LAUNCH_URL'),
+            ],
             ['slug' => 'vigil',        'nombre' => 'Vigil'],
             ['slug' => 'janus',        'nombre' => 'Janus Shell (infraestructura)'],
             ['slug' => 'mercurio',     'nombre' => 'Mercurio Gateway (infraestructura)'],
@@ -154,8 +159,14 @@ class AppsCatalogSeeder extends Seeder
             // anymore: it was reclaimed for the SST manuals module, and a
             // legacy soft-delete here would take the live app down on
             // every seed.
+            //
+            // `asistencia` IS one of them: it duplicated `vesta` (same
+            // app, same entities). While it stayed in the canonical list
+            // above, every `db:seed` resurrected it with `deleted_at =>
+            // null` — and the hub's manifest derived a card for it again.
             $legacy = [
                 'brp', 'crm', 'marketing', 'wp-plugin', 'la-llave',
+                'asistencia',
             ];
             foreach ($legacy as $slug) {
                 DB::table('apps')
@@ -185,6 +196,9 @@ class AppsCatalogSeeder extends Seeder
                     'marketing'  => 'fama',
                     'wp-plugin'  => 'tis',
                     'la-llave'   => 'concordia',
+                    // `asistencia` duplicaba la app de asistencia BRP, que
+                    // vive bajo el slug canonico `vesta`.
+                    'asistencia' => 'vesta',
                 ];
                 foreach ($aliases as $legacy => $canon) {
                     DB::table('apps')
