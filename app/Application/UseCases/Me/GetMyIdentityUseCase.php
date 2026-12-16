@@ -152,7 +152,7 @@ class GetMyIdentityUseCase
         // one with its apps): the same answer the login of Mercury gets,
         // from the same place.
         $apps = $this->identidad->appsDe($userId, (int) $user->rol_id);
-        $tenants = $this->identidad->tenantsDe($userId);
+        $tenants = $this->identidad->tenantsDe($userId, (int) $user->rol_id);
 
         // The entities of the bundle ARE the tenants of the user. They
         // used to be filtered by state ('Propia'/'Activo', never a CRM

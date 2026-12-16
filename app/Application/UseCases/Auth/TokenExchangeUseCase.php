@@ -81,7 +81,7 @@ class TokenExchangeUseCase
         // one with its apps): the scope of the user, in the shape the
         // SSO broker reads.
         $apps = $this->identidad->appsDe((int) $user->id, (int) $user->rol_id);
-        $tenants = $this->identidad->tenantsDe((int) $user->id);
+        $tenants = $this->identidad->tenantsDe((int) $user->id, (int) $user->rol_id);
 
         $this->audit->log('token_exchange.success', (int) $user->id, $ip, $userAgent, $requestId, [
             'app_count' => count($apps),
