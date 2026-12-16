@@ -27,20 +27,47 @@ use Illuminate\Support\Facades\DB;
 class IdentidadTenantService
 {
     /**
+     * Whether the role is the super administrator.
+     *
+     * The `roles` table has no `es_super_admin` column: the super
+     * administrator is the role NAMED `SuperAdmin`. Its id is NOT 1 by
+     * contract — it depends on the order the roles were seeded (the
+     * seeders resolve it by NAME for that very reason). Asking for
+     * `rol_id = 1` handed the whole catalog to a role that was not the
+     * administrator, and left the administrator with nothing.
+     */
+    public function esSuperAdmin(int $rolId): bool
+    {
+        if ($rolId <= 0) {
+            return false;
+        }
+
+        return $this->readConnection()
+            ->table('roles')
+            ->where('id', $rolId)
+            ->where('nombre', 'SuperAdmin')
+            ->exists();
+    }
+
+    /**
      * The apps the user has access to, with the permissions of each one.
      *
      * Two access models:
-     *   - the administrator (rol_id 1): every app of the catalog.
+     *   - the administrator (the role named `SuperAdmin`): every app of
+     *     the catalog.
      *   - the rest: the apps reachable through the tenant membership
      *     (entidad_usuario -> app_entidad -> apps).
      *
-     * @return array<int, array{id:int, slug:string, nombre:string, tipo:string, auth_type:string, entidades_count:int, permisos:array<int,string>}>
+     * @param  bool  $conPermisos  when false, the per-app permissions are
+     *                              not resolved (the callers that do not
+     *                              publish them do not pay for them).
+     * @return array<int, array{id:int, slug:string, nombre:string, tipo:string, auth_type:string, activo:int, entidades_count:int, permisos?:array<int,string>}>
      */
-    public function appsDe(int $userId, int $rolId): array
+    public function appsDe(int $userId, int $rolId, bool $conPermisos = true): array
     {
         $conn = $this->readConnection();
 
-        if ($rolId === 1) {
+        if ($this->esSuperAdmin($rolId)) {
             $appsQuery = $conn
                 ->table('apps')
                 ->leftJoin('app_entidad', function ($join) {
@@ -59,36 +86,47 @@ class IdentidadTenantService
         }
 
         return $appsQuery
-            ->groupBy('apps.id', 'apps.slug', 'apps.nombre', 'apps.tipo', 'apps.auth_type')
+            ->groupBy('apps.id', 'apps.slug', 'apps.nombre', 'apps.tipo', 'apps.auth_type', 'apps.activo')
             ->select(
                 'apps.id',
                 'apps.slug',
                 'apps.nombre',
                 'apps.tipo',
                 'apps.auth_type',
+                'apps.activo',
                 DB::raw('COUNT(DISTINCT app_entidad.entidad_id) as entidades_count')
             )
             ->orderBy('apps.nombre')
             ->get()
-            ->map(function ($row) use ($userId, $conn) {
-                $permisos = $conn
-                    ->table('usuario_app_permisos')
-                    ->where('usuario_id', $userId)
-                    ->where('app_id', $row->id)
-                    ->whereNull('deleted_at')
-                    ->orderBy('vista')
-                    ->pluck('vista')
-                    ->all();
+            ->map(function ($row) use ($userId, $conn, $conPermisos) {
+                $permisos = [];
 
-                return [
+                if ($conPermisos) {
+                    $permisos = $conn
+                        ->table('usuario_app_permisos')
+                        ->where('usuario_id', $userId)
+                        ->where('app_id', $row->id)
+                        ->whereNull('deleted_at')
+                        ->orderBy('vista')
+                        ->pluck('vista')
+                        ->all();
+                }
+
+                $app = [
                     'id' => (int) $row->id,
                     'slug' => $row->slug,
                     'nombre' => $row->nombre,
                     'tipo' => $row->tipo,
                     'auth_type' => $row->auth_type,
+                    'activo' => (int) $row->activo,
                     'entidades_count' => (int) $row->entidades_count,
-                    'permisos' => $permisos,
                 ];
+
+                if ($conPermisos) {
+                    $app['permisos'] = $permisos;
+                }
+
+                return $app;
             })
             ->all();
     }
@@ -99,24 +137,44 @@ class IdentidadTenantService
      * The apps come as SLUGS: that is what the SSO membership check of
      * Mercury reads (`app_slug in tenants[].apps`).
      *
+     * The super administrator reaches EVERY tenant of the house (the
+     * entities with at least one active app). His reach does NOT depend
+     * on rows in `entidad_usuario`: without them the bundle came back
+     * with zero tenants and the SSO gate denied him every app.
+     *
      * @return array<int, array{id:int, nombre:string, dominio:?string, linea:?string, apps:array<int,string>}>
      */
-    public function tenantsDe(int $userId): array
+    public function tenantsDe(int $userId, int $rolId): array
     {
         $conn = $this->readConnection();
 
-        return $conn
-            ->table('entidad_usuario as eu')
-            ->join('entidad as e', 'e.id', '=', 'eu.entidad_id')
-            ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
-            ->join('apps as a', 'a.id', '=', 'ae.app_id')
-            ->where('eu.usuario_id', $userId)
-            ->where('ae.estado', 'Activo')
-            ->whereNull('a.deleted_at')
-            ->whereNull('e.deleted_at')
-            ->groupBy('e.id', 'e.nombre', 'e.dominio')
-            ->orderBy('e.nombre')
-            ->get(['e.id', 'e.nombre', 'e.dominio'])
+        if ($this->esSuperAdmin($rolId)) {
+            $tenants = $conn
+                ->table('entidad as e')
+                ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
+                ->join('apps as a', 'a.id', '=', 'ae.app_id')
+                ->where('ae.estado', 'Activo')
+                ->whereNull('a.deleted_at')
+                ->whereNull('e.deleted_at')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->orderBy('e.nombre')
+                ->get(['e.id', 'e.nombre', 'e.dominio']);
+        } else {
+            $tenants = $conn
+                ->table('entidad_usuario as eu')
+                ->join('entidad as e', 'e.id', '=', 'eu.entidad_id')
+                ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
+                ->join('apps as a', 'a.id', '=', 'ae.app_id')
+                ->where('eu.usuario_id', $userId)
+                ->where('ae.estado', 'Activo')
+                ->whereNull('a.deleted_at')
+                ->whereNull('e.deleted_at')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->orderBy('e.nombre')
+                ->get(['e.id', 'e.nombre', 'e.dominio']);
+        }
+
+        return $tenants
             ->map(function ($row) use ($conn) {
                 $apps = $conn
                     ->table('app_entidad as ae')
@@ -160,8 +218,13 @@ class IdentidadTenantService
      * `mysql` connection (the dev / test / single-instance case), it falls
      * back to the master: the queries have to run inside the same
      * transaction as the writes of the test.
+     *
+     * Public: the endpoints that read the same data as the identity
+     * bundle (`/me/apps`, `/me/apps/{slug}/permisos`) must read it from
+     * the SAME place, or they answer with a different (empty, in a test
+     * transaction) view of it.
      */
-    private function readConnection(): \Illuminate\Database\Connection
+    public function readConnection(): \Illuminate\Database\Connection
     {
         $readName = 'mysql_read';
         $readConfig = config("database.connections.{$readName}");
