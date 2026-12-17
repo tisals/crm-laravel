@@ -125,6 +125,24 @@ trait ScopeCarteraComercial
             return;
         }
 
+        // The CLIENT of a brand is not a commercial of ours.
+        //
+        // Its scope is the entity it is linked to (its own company), and
+        // nothing else. The brand scope below does NOT apply to it (a
+        // client of Vesta is linked to a tenant that is not one of our two
+        // house brands, so the brand scope would not limit anything), and
+        // the role is not "Comercial", so without this branch NOTHING
+        // limited the query and the client saw the whole directory.
+        if ($usuario->rol?->nombre === 'Cliente') {
+            $query->whereIn($columna, function ($q) use ($usuario) {
+                $q->select('entidad_id')
+                    ->from('entidad_usuario')
+                    ->where('usuario_id', $usuario->id);
+            });
+
+            return;
+        }
+
         $marca = $this->marcaDelUsuario();
 
         if ($marca !== null) {

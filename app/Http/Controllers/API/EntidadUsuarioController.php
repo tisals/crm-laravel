@@ -47,11 +47,16 @@ class EntidadUsuarioController extends Controller
         // SuperAdmin, Comercial, Operaciones, Finanzas. Without this fix,
         // the endpoint rejected every assignment with 403.)
         $rolNombre = $usuario->rol?->nombre;
-        $allowedRoles = ['Comercial', 'SuperAdmin'];
+        // "Cliente" is in the list because the link IS how a client
+        // reaches its brand's app (Vesta): the apps of a user are the
+        // apps of the entities it is linked to (IdentidadTenantService).
+        // Without it, a client could never be linked to anything and
+        // would reach no app at all.
+        $allowedRoles = ['Comercial', 'SuperAdmin', 'Cliente'];
 
         if (! in_array($rolNombre, $allowedRoles)) {
             return $this->errorResponse(
-                "Solo usuarios con roles Comercial o SuperAdmin pueden ser asignados a entidades (rol recibido: {$rolNombre}).",
+                "Solo usuarios con roles Comercial, SuperAdmin o Cliente pueden ser asignados a entidades (rol recibido: {$rolNombre}).",
                 403
             );
         }

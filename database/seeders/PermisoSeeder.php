@@ -57,8 +57,36 @@ class PermisoSeeder extends Seeder
 
         $roles = Rol::whereNotIn('nombre', ['SuperAdmin', 'Admin'])->get();
 
+        // The CLIENT of a brand: it CONSULTS, it does not operate. It
+        // gets the screens of reading and nothing that writes, and it
+        // does not get the administration of the CRM (users, roles, the
+        // permission matrix) nor the cold campaigns, which are ours.
+        $vistasCliente = [
+            'me' => ['index'],
+            'me.apps' => ['index'],
+            'me.apps.permisos' => ['index'],
+            'me.identity' => ['index'],
+            'me.permisos' => ['index'],
+            'entidad' => ['index', 'show'],
+            'contacto' => ['index', 'show'],
+            'personas' => ['index', 'show'],
+            'oportunidades' => ['index', 'show'],
+            'seguimientos' => ['index', 'show'],
+            'servicios' => ['index', 'show'],
+            'cuentas' => ['index', 'show'],
+            'productos' => ['index', 'show'],
+            'maestros' => ['index', 'show'],
+            'ciudades' => ['index', 'show'],
+            'etiquetas' => ['index', 'show'],
+            'apps' => ['index', 'show'],
+            'apps.entidades' => ['index'],
+            'entidad.apps' => ['index'],
+        ];
+
         foreach ($roles as $rol) {
-            foreach ($vistas as $vista => $acciones) {
+            $vistasDelRol = $rol->nombre === 'Cliente' ? $vistasCliente : $vistas;
+
+            foreach ($vistasDelRol as $vista => $acciones) {
                 foreach ($acciones as $accion) {
                     Permiso::firstOrCreate([
                         'rol_id' => $rol->id,

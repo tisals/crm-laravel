@@ -35,6 +35,28 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         }
 
         $entidad->nit = $data->nit;
+
+        // The NIT the CRM SHOWS (and validates) is `identificacion`, not
+        // `nit`: the enrichment was writing the number where nobody reads
+        // it, so the owner had to type it by hand in every company.
+        //
+        // When the registry resolves a NIT and the entity carries none, the
+        // company gets it. An identification that already exists is NOT
+        // touched: it may be another company's number, and the unique index
+        // would reject it anyway.
+        //
+        // The identification is unique, so a NIT that already belongs to
+        // another entity is left out: those two entities are a homonymy,
+        // and the merge is what resolves it.
+        $nit = trim((string) $data->nit);
+
+        if ($nit !== '' && blank($entidad->identificacion) && $this->identificacionLibre($nit, $entidad->id)) {
+            $entidad->identificacion = $nit;
+
+            if (blank($entidad->tipo_id)) {
+                $entidad->tipo_id = 'NIT';
+            }
+        }
         $entidad->ciiu_codigo = $data->ciiu_codigo;
         $entidad->ciiu_codigos = $data->ciiu_codigos;
         $entidad->clase_riesgo_ul_num = $data->clase_riesgo_num;
@@ -61,6 +83,21 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
         $entidad->save();
 
         $this->upsertRepresentanteLegal($entidadId, $data);
+    }
+
+    /**
+     * Whether the identification is free.
+     *
+     * The identification is unique, so a NIT that another entity already
+     * carries cannot be taken. The deleted ones count: the unique index
+     * does not care whether the row is alive.
+     */
+    private function identificacionLibre(string $identificacion, int $entidadId): bool
+    {
+        return ! Entidad::withTrashed()
+            ->where('identificacion', $identificacion)
+            ->where('id', '<>', $entidadId)
+            ->exists();
     }
 
     public function findByEntidadId(int $entidadId): ?Entidad
