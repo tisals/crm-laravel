@@ -171,6 +171,10 @@ Route::prefix('v1')->group(function () {
             Route::put('/usuarios/{id}', [UsuarioController::class, 'update'])->name('usuarios.update');
             Route::delete('/usuarios/{id}', [UsuarioController::class, 'destroy'])->name('usuarios.destroy');
             Route::put('/usuarios/{id}/status', [UsuarioController::class, 'toggleStatus'])->name('usuarios.toggle-status');
+            // The entities a user is assigned to: the form of the user has
+            // to show the links it is going to change (and a client reaches
+            // the apps of its brand through them).
+            Route::get('/usuarios/{id}/entidades', [EntidadUsuarioController::class, 'porUsuario'])->name('usuarios.entidades');
         });
 
         // Seguridad Dashboard

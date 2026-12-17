@@ -121,6 +121,104 @@ class ClienteRolTest extends TestCase
         );
     }
 
+    #[Test]
+    public function se_ven_las_entidades_de_un_usuario(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$usuario] = $this->cliente('cliente3@avalvc.com.co');
+
+        $entidad = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+        $otra = $this->entidad('OTRA EMPRESA S.A.S.', 'otra.com.co');
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuario->id,
+            'entidad_id' => $entidad->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        [$admin, $tokenAdmin] = $this->usuario('SuperAdmin');
+
+        $r = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->getJson('/api/v1/usuarios/'.$usuario->id.'/entidades');
+
+        $r->assertOk();
+
+        $ids = collect($r->json('data'))->pluck('id');
+
+        $this->assertTrue($ids->contains($entidad->id), 'La entidad vinculada tiene que aparecer.');
+        $this->assertFalse($ids->contains($otra->id), 'Las que no estan vinculadas, no.');
+    }
+
+    #[Test]
+    public function la_responsable_de_una_app_ve_los_clientes_de_esa_app(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$usuario, $token] = $this->usuario('Asistencia BRP');
+
+        $appId = DB::table('apps')->insertGetId([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta (Asistencia BRP)',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $conVesta = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+        $otra = $this->entidad('OTRA EMPRESA S.A.S.', 'otra.com.co');
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $appId,
+            'entidad_id' => $conVesta->id,
+            'estado' => 'Activo',
+            'fecha_contrato' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $r = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/entidad?per_page=50');
+
+        $r->assertOk();
+
+        $ids = collect($r->json('data.data'))->pluck('id');
+
+        $this->assertTrue($ids->contains($conVesta->id), 'El cliente de la app tiene que aparecer.');
+        $this->assertFalse($ids->contains($otra->id), 'Y solo el: no el directorio entero.');
+
+        // Y lo mismo con sus oportunidades: el alcance no es solo del
+        // listado de empresas, o la responsable veria el pipeline entero.
+        $oportunidades = [];
+
+        foreach ([$conVesta, $otra] as $entidad) {
+            $oportunidades[$entidad->id] = DB::table('oportunidad')->insertGetId([
+                'codigo' => 'OP-'.uniqid(),
+                'entidad_id' => $entidad->id,
+                'fecha' => now()->toDateString(),
+                'estado' => 'Activa',
+                'is_latest' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $r2 = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/oportunidades?per_page=50');
+
+        $r2->assertOk();
+
+        $ops = collect($r2->json('data.data') ?? $r2->json('data'))->pluck('id');
+
+        $this->assertTrue($ops->contains($oportunidades[$conVesta->id]), 'La oportunidad del cliente de la app tiene que aparecer.');
+        $this->assertFalse($ops->contains($oportunidades[$otra->id]), 'La de la otra empresa, no.');
+    }
+
     /**
      * @return array{0: Usuario, 1: string}
      */

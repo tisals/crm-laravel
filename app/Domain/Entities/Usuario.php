@@ -15,6 +15,10 @@ class Usuario
         public ?int $updated_by = null,
         public ?string $created_at = null,
         public ?string $updated_at = null,
+        // The NAME of the role. The screens show it ("Comercial",
+        // "Cliente") and without it every user looks like the same thing:
+        // the picker of the entity used to label them all "Comercial".
+        public ?string $rol_nombre = null,
     ) {}
 
     public static function fromArray(array $data): self
@@ -30,6 +34,7 @@ class Usuario
             updated_by: $data['updated_by'] ?? null,
             created_at: $data['created_at'] ?? null,
             updated_at: $data['updated_at'] ?? null,
+            rol_nombre: $data['rol_nombre'] ?? null,
         );
     }
 
@@ -41,6 +46,7 @@ class Usuario
             'email' => $this->email,
             'password_hash' => $this->password_hash,
             'rol_id' => $this->rol_id,
+            'rol_nombre' => $this->rol_nombre,
             'estado' => $this->estado,
             'created_by' => $this->created_by,
             'updated_by' => $this->updated_by,

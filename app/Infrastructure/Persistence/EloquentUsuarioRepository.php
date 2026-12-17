@@ -16,7 +16,25 @@ class EloquentUsuarioRepository extends BaseRepository implements UsuarioReposit
 
     protected function mapModelToEntity(Model $model): mixed
     {
-        return UsuarioEntity::fromArray($model->toArray());
+        $data = $model->toArray();
+
+        // The name of the role travels with the user: the screens show it
+        // and the picker of the entity used to label every one of them
+        // "Comercial" (because the field did not come).
+        $data['rol_nombre'] = $model->relationLoaded('rol')
+            ? $model->rol?->nombre
+            : $model->rol()->first()?->nombre;
+
+        return UsuarioEntity::fromArray($data);
+    }
+
+    /**
+     * The role comes with the user: it is shown in the list and in the
+     * picker of the entity.
+     */
+    protected function newQuery()
+    {
+        return parent::newQuery()->with('rol');
     }
 
     public function findByEmail(string $email): mixed

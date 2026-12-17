@@ -28,6 +28,30 @@ class EntidadUsuarioController extends Controller
     }
 
     /**
+     * GET /api/v1/usuarios/{id}/entidades
+     * The entities a user is assigned to.
+     *
+     * The other side of `GET /entidad/{id}/usuarios`: the form of the
+     * user has to show the links it is going to change, and a client
+     * reaches the apps of its brand THROUGH this link.
+     */
+    public function porUsuario(int $usuarioId): JsonResponse
+    {
+        if (! Usuario::find($usuarioId)) {
+            return $this->errorResponse('Usuario no encontrado.', 404);
+        }
+
+        $entidades = Entidad::query()
+            ->join('entidad_usuario', 'entidad_usuario.entidad_id', '=', 'entidad.id')
+            ->where('entidad_usuario.usuario_id', $usuarioId)
+            ->whereNull('entidad.deleted_at')
+            ->orderBy('entidad.nombre')
+            ->get(['entidad.id', 'entidad.nombre', 'entidad.identificacion', 'entidad.dominio', 'entidad.estado']);
+
+        return $this->successResponse($entidades);
+    }
+
+    /**
      * POST /api/v1/entidad-usuario
      * Assign a user to an entity. Only super_admin (Admin) or ventas users can be assigned.
      * Body: { usuario_id, entidad_id }

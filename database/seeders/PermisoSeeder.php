@@ -57,11 +57,13 @@ class PermisoSeeder extends Seeder
 
         $roles = Rol::whereNotIn('nombre', ['SuperAdmin', 'Admin'])->get();
 
-        // The CLIENT of a brand: it CONSULTS, it does not operate. It
-        // gets the screens of reading and nothing that writes, and it
-        // does not get the administration of the CRM (users, roles, the
-        // permission matrix) nor the cold campaigns, which are ours.
-        $vistasCliente = [
+        // The roles that CONSULT: the client of a brand (it sees its own
+        // company) and the person of the house who assists the clients of
+        // an app (the psychologist of the BRP program). They get the
+        // screens of reading and nothing that writes, and they do not get
+        // the administration of the CRM (users, roles, the permission
+        // matrix) nor the cold campaigns, which are ours.
+        $vistasDeConsulta = [
             'me' => ['index'],
             'me.apps' => ['index'],
             'me.apps.permisos' => ['index'],
@@ -84,7 +86,7 @@ class PermisoSeeder extends Seeder
         ];
 
         foreach ($roles as $rol) {
-            $vistasDelRol = $rol->nombre === 'Cliente' ? $vistasCliente : $vistas;
+            $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Asistencia BRP'], true) ? $vistasDeConsulta : $vistas;
 
             foreach ($vistasDelRol as $vista => $acciones) {
                 foreach ($acciones as $accion) {

@@ -125,21 +125,7 @@ trait ScopeCarteraComercial
             return;
         }
 
-        // The CLIENT of a brand is not a commercial of ours.
-        //
-        // Its scope is the entity it is linked to (its own company), and
-        // nothing else. The brand scope below does NOT apply to it (a
-        // client of Vesta is linked to a tenant that is not one of our two
-        // house brands, so the brand scope would not limit anything), and
-        // the role is not "Comercial", so without this branch NOTHING
-        // limited the query and the client saw the whole directory.
-        if ($usuario->rol?->nombre === 'Cliente') {
-            $query->whereIn($columna, function ($q) use ($usuario) {
-                $q->select('entidad_id')
-                    ->from('entidad_usuario')
-                    ->where('usuario_id', $usuario->id);
-            });
-
+        if ($this->aplicarAlcanceDelRol($query, $columna, $usuario)) {
             return;
         }
 
@@ -182,6 +168,10 @@ trait ScopeCarteraComercial
             return;
         }
 
+        if ($this->aplicarAlcanceDelRol($query, $columnaEntidad, $usuario)) {
+            return;
+        }
+
         $marca = $this->marcaDelUsuario();
 
         if ($marca !== null) {
@@ -199,5 +189,57 @@ trait ScopeCarteraComercial
                 ->from('entidad_usuario')
                 ->where('usuario_id', $usuario->id);
         });
+    }
+
+    /**
+     * The scope that comes from the ROLE itself, not from the brand.
+     *
+     * Returns true when it already limited the query (the caller must
+     * return without applying the brand scope).
+     *
+     *   - "Cliente": the CLIENT of a brand. It is not a commercial of
+     *     ours. Its scope is the entity it is linked to (its own
+     *     company) and nothing else. The brand scope does NOT apply (a
+     *     client of Vesta is linked to a tenant that is not one of our
+     *     two house brands, so the brand scope would not limit anything)
+     *     and the role is not "Comercial", so without this branch
+     *     NOTHING limited the query and the client saw the whole
+     *     directory.
+     *
+     *   - The role that manages an APP (the leader of the BRP
+     *     assistance): its scope is the clients of THAT app and nothing
+     *     else (see config/alcance.php). Without this rule the
+     *     psychologist of the program (who sees the companies that have
+     *     Vesta) would have seen the whole directory.
+     */
+    protected function aplicarAlcanceDelRol($query, string $columna, $usuario): bool
+    {
+        $rol = $usuario->rol?->nombre;
+
+        if ($rol === 'Cliente') {
+            $query->whereIn($columna, function ($q) use ($usuario) {
+                $q->select('entidad_id')
+                    ->from('entidad_usuario')
+                    ->where('usuario_id', $usuario->id);
+            });
+
+            return true;
+        }
+
+        $slugDeApp = config('alcance.app_por_rol.'.($rol ?? ''));
+
+        if (! empty($slugDeApp)) {
+            $query->whereIn($columna, function ($q) use ($slugDeApp) {
+                $q->select('app_entidad.entidad_id')
+                    ->from('app_entidad')
+                    ->join('apps', 'apps.id', '=', 'app_entidad.app_id')
+                    ->where('apps.slug', $slugDeApp)
+                    ->where('app_entidad.estado', 'Activo');
+            });
+
+            return true;
+        }
+
+        return false;
     }
 }
