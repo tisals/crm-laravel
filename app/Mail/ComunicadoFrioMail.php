@@ -43,11 +43,21 @@ class ComunicadoFrioMail extends Mailable
         // body: it is also the address that the MAIL CLIENT uses for its
         // native "Unsubscribe" button (the one-click, a POST).
         public ?string $urlBaja = null,
+        // The address of the CTA of the step and the label of its button.
+        //
+        // The copy carries the ADDRESS (a `mailto:` for the first ask), but
+        // the body leaves escaped: an address in the text is not a button,
+        // it is a line of noise. So the button is painted here, exactly
+        // where the address was.
+        public ?string $ctaUrl = null,
+        public ?string $ctaEtiqueta = null,
     ) {}
 
     public function build(): self
     {
         $html = nl2br(e($this->cuerpo));
+
+        $html = $this->conBoton($html);
 
         // The pixel of the open. Without it the campaign cannot know that
         // the message was even read: the copy carries the click, the
@@ -84,5 +94,41 @@ class ComunicadoFrioMail extends Mailable
         }
 
         return $correo;
+    }
+
+    /**
+     * The button of the step, painted where the address was.
+     *
+     * The body leaves escaped (`e()`), because the copy is DATA that comes
+     * from the database: a name with a `<` in it cannot become a tag. The
+     * price of that is that the `mailto:` of the first ask leaves the
+     * message as plain text, and nobody clicks a line of noise.
+     *
+     * So the address is looked up in the escaped body and replaced by the
+     * button. The address is the one the resolver put there, so the match
+     * is exact.
+     */
+    private function conBoton(string $html): string
+    {
+        if ($this->ctaUrl === null || $this->ctaUrl === '') {
+            return $html;
+        }
+
+        $etiqueta = trim((string) $this->ctaEtiqueta);
+
+        if ($etiqueta === '') {
+            // Without a label there is nothing to write on the button: it
+            // stays a link, but a real one.
+            $boton = '<a href="'.e($this->ctaUrl).'" style="color:#0B5CAB;">'.e($this->ctaUrl).'</a>';
+        } else {
+            $boton = '<a href="'.e($this->ctaUrl).'"'
+                .' style="display:inline-block;padding:12px 24px;background-color:#0B5CAB;color:#FFFFFF;'
+                .'border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;'
+                .'font-size:16px;font-weight:bold;line-height:1.2;">'
+                .e($etiqueta)
+                .'</a>';
+        }
+
+        return str_replace(e($this->ctaUrl), $boton, $html);
     }
 }

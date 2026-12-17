@@ -39,6 +39,10 @@ class ResolverPlantillasService
         // that will go out.
         $enviados = $enviosPrevios ?? (int) $suscriptor->envios_total;
 
+        // The address of the answer: the copy carries it and the mailable
+        // paints the button with it.
+        $mailto = $this->mailtoDeRespuesta($cuenta);
+
         $valores = [
             '{{nombre}}' => $this->nombreDelDestinatario($contacto, $entidad),
             '{{email}}' => (string) ($contacto?->email_contacto ?? ''),
@@ -53,7 +57,7 @@ class ResolverPlantillasService
             // manual mailbox (the "Responder a" of the message). It is not a
             // link the site can measure: the word is what the owner reads
             // and places as a label.
-            '{{CONTESTAR_LINK}}' => $this->mailtoDeRespuesta($cuenta),
+            '{{CONTESTAR_LINK}}' => $mailto,
             '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
             '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
             '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
@@ -85,6 +89,12 @@ class ResolverPlantillasService
             'preheader' => $preheader,
             'cuerpo' => $cuerpo,
             'variante' => $variante,
+            // The CTA of the step: the address it points to and the label
+            // of the button. The mailable paints the button where the copy
+            // put the address (the body leaves escaped, so a `mailto:` in
+            // the text is not a button).
+            'cta_url' => $mailto,
+            'cta_etiqueta' => (string) ($paso->cta_etiqueta ?? ''),
             // The placeholders that the copy needs and the subscriber does
             // NOT have (its qualification, for example). A message with a
             // hole in it does not go out: "su autoevaluacion dio " says

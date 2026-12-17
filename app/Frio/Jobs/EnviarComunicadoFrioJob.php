@@ -237,6 +237,11 @@ class EnviarComunicadoFrioJob implements ShouldQueue
                     TokenTrackingService::TIPO_BAJA,
                     (string) $campania->dominio,
                 ),
+                // The CTA of the step and the label of its button: the
+                // copy carries the address, the mailable paints the
+                // button (the body leaves escaped).
+                $contenido['cta_url'] ?? null,
+                $contenido['cta_etiqueta'] ?? null,
             ));
 
         return true;

@@ -132,6 +132,10 @@ class ProbarSecuenciaCommand extends Command
                         TokenTrackingService::TIPO_BAJA,
                         (string) $campania->dominio,
                     ),
+                    // The same CTA the real send carries: a test that goes
+                    // out without it would not show the button.
+                    $contenido['cta_url'] ?? null,
+                    $contenido['cta_etiqueta'] ?? null,
                 ));
 
                 $this->info(sprintf('  paso %d | enviado | %s', $paso->orden, $contenido['asunto']));
