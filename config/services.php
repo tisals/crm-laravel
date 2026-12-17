@@ -52,4 +52,24 @@ return [
         'webhook_secret' => env('TIS_WEBHOOK_SECRET'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Mercury (el broker de identidad)
+    |--------------------------------------------------------------------------
+    |
+    | Secreto compartido con Mercury para el canje de token por asercion de
+    | servicio: Mercury ya valido el JWT del usuario y le pide al CRM un
+    | token Sanctum DE ESE usuario, sin password (el broker nunca tuvo la
+    | password: la tiene el navegador).
+    |
+    | Es un secreto entre dos servidores, no una API key de entidad: con una
+    | API key de entidad cualquier cliente podria pedir un token por otro
+    | usuario. Con este secreto solo Mercury puede afirmar una identidad.
+    |
+    */
+
+    'mercurio' => [
+        'api_key' => env('MERCURIO_API_KEY'),
+    ],
+
 ];

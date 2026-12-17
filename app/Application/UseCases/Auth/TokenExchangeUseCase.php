@@ -34,9 +34,13 @@ class TokenExchangeUseCase
     ) {}
 
     /**
+     * @param  string|null  $password  null cuando la identidad viene AFIRMADA por
+     *                                un servicio de confianza (Mercury), que ya
+     *                                valido el JWT del usuario: en ese camino no
+     *                                hay password que comparar.
      * @return array{token: string, access_token: string, usuario: array, user: array, apps: array, entidades: array, tenants: array, expires_at: string}|null
      */
-    public function execute(string $email, string $password, string $ip, ?string $userAgent, ?string $requestId): ?array
+    public function execute(string $email, ?string $password, string $ip, ?string $userAgent, ?string $requestId, bool $serviceAsserted = false): ?array
     {
         $user = Usuario::where('email', $email)->first();
 
@@ -49,7 +53,7 @@ class TokenExchangeUseCase
             return null;
         }
 
-        if (! Hash::check($password, $user->password_hash)) {
+        if (! $serviceAsserted && ! Hash::check((string) $password, $user->password_hash)) {
             $this->audit->log('token_exchange.failed', (int) $user->id, $ip, $userAgent, $requestId, [
                 'reason' => 'invalid_credentials',
             ]);
