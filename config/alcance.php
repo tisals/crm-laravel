@@ -9,7 +9,7 @@ return [
     |
     | Un rol puede estar atado a una app: quien lo tiene ve los CLIENTES de
     | esa app y nada mas. Es lo que necesita la responsable de la asistencia
-    | BRP (la psicologa lider del programa): todas las empresas que tienen
+    | BRP (la psicologa LIDER del programa): todas las empresas que tienen
     | Vesta contratada, y no las 8.769 del directorio.
     |
     | El cliente de una marca (el rol "Cliente") es el caso contrario: ve
@@ -28,6 +28,30 @@ return [
     'app_por_rol' => [
         // El rol => el slug de la app (la de apps.slug).
         'Psicólogo líder' => 'vesta',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Los roles de CARTERA: ven las entidades que les asignaron
+    |--------------------------------------------------------------------------
+    |
+    | Un psicologo (que no es el lider) NO maneja la app: atiende a los
+    | clientes que le asignaron y no a todos los de Vesta. Su alcance son
+    | las entidades de su vinculo, como el del comercial.
+    |
+    | El rol "Cliente" tambien es de cartera (la entidad a la que esta
+    | vinculado), pero tiene su propio caso porque es el unico que puede
+    | vincularse a una entidad sin ser nuestro.
+    |
+    | Ojo: la entidad que se asigna le da acceso a TODAS las apps de esa
+    | entidad. A las marcas de la casa (Deseguridad, Tecnoinnsoft) eso
+    | son 15 apps, asi que a un psicologo se le asignan clientes que solo
+    | tengan Vesta.
+    |
+    */
+
+    'cartera_por_rol' => [
+        'Psicólogo',
     ],
 
     /*
@@ -52,6 +76,7 @@ return [
         'Comercial',
         'SuperAdmin',
         'Cliente',
+        'Psicólogo',
     ],
 
 ];

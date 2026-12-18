@@ -211,12 +211,17 @@ trait ScopeCarteraComercial
      *     else (see config/alcance.php). Without this rule the
      *     psychologist of the program (who sees the companies that have
      *     Vesta) would have seen the whole directory.
+     *
+     *   - The roles of CARTERA (the psychologist who is not the leader):
+     *     the entities assigned to them, like the commercial's
+     *     portfolio. They attend the clients they were given, not every
+     *     client of the app.
      */
     protected function aplicarAlcanceDelRol($query, string $columna, $usuario): bool
     {
         $rol = $usuario->rol?->nombre;
 
-        if ($rol === 'Cliente') {
+        if ($rol === 'Cliente' || in_array($rol, config('alcance.cartera_por_rol', []), true)) {
             $query->whereIn($columna, function ($q) use ($usuario) {
                 $q->select('entidad_id')
                     ->from('entidad_usuario')

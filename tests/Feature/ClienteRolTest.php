@@ -407,6 +407,105 @@ class ClienteRolTest extends TestCase
         $this->assertTrue($slugs->contains('vesta'), 'La app del rol tiene que aparecer en sus apps.');
     }
 
+    #[Test]
+    public function el_psicologo_ve_solo_los_clientes_que_le_asignaron(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$usuario, $token] = $this->usuario('Psicólogo');
+
+        $appId = DB::table('apps')->insertGetId([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta (Asistencia BRP)',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $suyo = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+        $otro = $this->entidad('OTRA EMPRESA S.A.S.', 'otra.com.co');
+
+        // Las DOS tienen Vesta, pero solo una le fue asignada: el
+        // psicologo que no es el lider atiende a los clientes que le
+        // dieron, no a todos los de la app.
+        DB::table('app_entidad')->insert([
+            [
+                'app_id' => $appId,
+                'entidad_id' => $suyo->id,
+                'estado' => 'Activo',
+                'fecha_contrato' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'app_id' => $appId,
+                'entidad_id' => $otro->id,
+                'estado' => 'Activo',
+                'fecha_contrato' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuario->id,
+            'entidad_id' => $suyo->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // En el CRM ve su cliente y nada mas.
+        $r = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/entidad?per_page=50');
+
+        $r->assertOk();
+
+        $ids = collect($r->json('data.data'))->pluck('id');
+
+        $this->assertTrue($ids->contains($suyo->id), 'El cliente asignado tiene que aparecer.');
+        $this->assertFalse($ids->contains($otro->id), 'El otro cliente de la app, no: no le fue asignado.');
+
+        // Y en la app (Vesta) los NITs son los de SU cliente, no los de
+        // todos: el registro de asistentes se filtra por esa lista.
+        $r2 = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/me/apps/vesta/permisos');
+
+        $r2->assertOk();
+
+        $permisos = collect($r2->json('data.permisos'))->pluck('entidad_id');
+
+        $this->assertTrue($permisos->contains($suyo->id));
+        $this->assertFalse($permisos->contains($otro->id), 'Los NITs de la app son solo los de su cliente.');
+    }
+
+    #[Test]
+    public function el_psicologo_se_puede_vincular_a_un_cliente(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$admin, $tokenAdmin] = $this->usuario('SuperAdmin');
+
+        [$psicologo] = $this->usuario('Psicólogo');
+        $entidad = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+
+        $r = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->postJson('/api/v1/entidad-usuario', [
+                'usuario_id' => $psicologo->id,
+                'entidad_id' => $entidad->id,
+            ]);
+
+        $r->assertOk();
+
+        $this->assertDatabaseHas('entidad_usuario', [
+            'usuario_id' => $psicologo->id,
+            'entidad_id' => $entidad->id,
+        ]);
+    }
+
     /**
      * @return array{0: Usuario, 1: string}
      */

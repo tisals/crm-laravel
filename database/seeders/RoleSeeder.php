@@ -17,10 +17,12 @@ class RoleSeeder extends Seeder
         // "Psicólogo líder" is the other side of the same coin: the person
         // of the house who LEADS the assistance program (the psychologist
         // of the program). It is read-only and its scope is the clients
-        // of the Vesta app (see config/alcance.php). When the program
-        // grows, the other psychologists get their own row here with
-        // their own scope in the same config.
-        $roles = ['SuperAdmin', 'Comercial', 'Operaciones', 'Finanzas', 'Cliente', 'Psicólogo líder'];
+        // of the Vesta app (see config/alcance.php).
+        //
+        // "Psicólogo" is the one who attends the clients it was given:
+        // its scope is its OWN portfolio (the entities assigned to it),
+        // not the whole client list of the app.
+        $roles = ['SuperAdmin', 'Comercial', 'Operaciones', 'Finanzas', 'Cliente', 'Psicólogo líder', 'Psicólogo'];
 
         foreach ($roles as $nombre) {
             Rol::firstOrCreate(['nombre' => $nombre], [
