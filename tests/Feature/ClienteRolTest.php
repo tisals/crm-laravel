@@ -158,7 +158,7 @@ class ClienteRolTest extends TestCase
         (new RoleSeeder)->run();
         (new PermisoSeeder)->run();
 
-        [$usuario, $token] = $this->usuario('Asistencia BRP');
+        [$usuario, $token] = $this->usuario('Psicólogo líder');
 
         $appId = DB::table('apps')->insertGetId([
             'slug' => 'vesta',
@@ -217,6 +217,194 @@ class ClienteRolTest extends TestCase
 
         $this->assertTrue($ops->contains($oportunidades[$conVesta->id]), 'La oportunidad del cliente de la app tiene que aparecer.');
         $this->assertFalse($ops->contains($oportunidades[$otra->id]), 'La de la otra empresa, no.');
+    }
+
+    #[Test]
+    public function el_rol_de_la_psicologa_lider_existe_y_solo_puede_consultar(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        $rol = Rol::where('nombre', 'Psicólogo líder')->first();
+
+        $this->assertNotNull($rol, 'El rol tiene que existir para poder elegirlo en el front.');
+
+        $vistas = DB::table('permisos')->where('rol_id', $rol->id)->pluck('vista')->all();
+
+        $this->assertContains('entidad.index', $vistas);
+        $this->assertContains('entidad.show', $vistas);
+
+        foreach ($vistas as $vista) {
+            $this->assertDoesNotMatchRegularExpression(
+                '/\.(store|update|destroy|acciones|assign|remove|aprobar|rechazar|probar|activar|desactivar|ganar|clonar|version|bulk-move|toggle-status|renew|byEntidad)$/',
+                $vista,
+                "La psicologa consulta: la vista {$vista} escribe."
+            );
+        }
+    }
+
+    #[Test]
+    public function la_psicologa_lider_se_puede_vincular_a_una_entidad(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$admin, $tokenAdmin] = $this->usuario('SuperAdmin');
+
+        [$psicologa] = $this->usuario('Psicólogo líder');
+        $entidad = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+
+        // El endpoint de ASIGNAR usuarios a una entidad tiene su propia
+        // lista de roles: sin la psicologa en ella, la vinculacion
+        // respondia 403 y el vinculo no existia nunca.
+        $r = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->postJson('/api/v1/entidad-usuario', [
+                'usuario_id' => $psicologa->id,
+                'entidad_id' => $entidad->id,
+            ]);
+
+        $r->assertOk();
+        $r->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('entidad_usuario', [
+            'usuario_id' => $psicologa->id,
+            'entidad_id' => $entidad->id,
+        ]);
+    }
+
+    #[Test]
+    public function crear_un_usuario_le_asigna_las_entidades_en_el_mismo_acto(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$admin, $tokenAdmin] = $this->usuario('SuperAdmin');
+
+        $entidad = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+
+        // El formulario manda las entidades CON el usuario. Antes se
+        // creaba el usuario y despues se vinculaban en otro viaje: si
+        // ese paso fallaba, el usuario quedaba sin entidades.
+        $r = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->postJson('/api/v1/usuarios', [
+                'nombre' => 'Eliana Riveros',
+                'email' => 'eliana@tecnoinnsoft.dev',
+                'password' => 'secreto-de-prueba',
+                'rol_id' => Rol::where('nombre', 'Psicólogo líder')->value('id'),
+                'estado' => 'Activo',
+                'entidad_ids' => [$entidad->id],
+            ]);
+
+        $r->assertStatus(201);
+
+        $usuarioId = $r->json('data.id');
+
+        $this->assertNotNull($usuarioId);
+        $this->assertDatabaseHas('entidad_usuario', [
+            'usuario_id' => $usuarioId,
+            'entidad_id' => $entidad->id,
+        ]);
+    }
+
+    #[Test]
+    public function actualizar_un_usuario_sincroniza_sus_entidades(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$admin, $tokenAdmin] = $this->usuario('SuperAdmin');
+
+        $una = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+        $otra = $this->entidad('OTRA EMPRESA S.A.S.', 'otra.com.co');
+
+        $r = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->postJson('/api/v1/usuarios', [
+                'nombre' => 'Eliana Riveros',
+                'email' => 'eliana@tecnoinnsoft.dev',
+                'password' => 'secreto-de-prueba',
+                'rol_id' => Rol::where('nombre', 'Psicólogo líder')->value('id'),
+                'estado' => 'Activo',
+                'entidad_ids' => [$una->id],
+            ]);
+
+        $usuarioId = $r->json('data.id');
+
+        // Ahora se cambia: la de antes sale, la nueva entra.
+        $r2 = $this->withHeader('Authorization', 'Bearer '.$tokenAdmin)
+            ->putJson('/api/v1/usuarios/'.$usuarioId, [
+                'nombre' => 'Eliana Riveros',
+                'email' => 'eliana@tecnoinnsoft.dev',
+                'rol_id' => Rol::where('nombre', 'Psicólogo líder')->value('id'),
+                'estado' => 'Activo',
+                'entidad_ids' => [$otra->id],
+            ]);
+
+        $r2->assertOk();
+
+        $this->assertDatabaseMissing('entidad_usuario', [
+            'usuario_id' => $usuarioId,
+            'entidad_id' => $una->id,
+        ]);
+        $this->assertDatabaseHas('entidad_usuario', [
+            'usuario_id' => $usuarioId,
+            'entidad_id' => $otra->id,
+        ]);
+    }
+
+    #[Test]
+    public function la_responsable_de_una_app_llega_a_la_app_con_todos_sus_clientes(): void
+    {
+        (new RoleSeeder)->run();
+        (new PermisoSeeder)->run();
+
+        [$usuario, $token] = $this->usuario('Psicólogo líder');
+
+        $appId = DB::table('apps')->insertGetId([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta (Asistencia BRP)',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $conVesta = $this->entidad('AVAL VALOR COMPARTIDO S.A.S.', 'avalvc.com.co');
+        $otra = $this->entidad('OTRA EMPRESA S.A.S.', 'otra.com.co');
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $appId,
+            'entidad_id' => $conVesta->id,
+            'estado' => 'Activo',
+            'fecha_contrato' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // La app pide los NITs de sus clientes por este endpoint (lo hace
+        // Mercury, el SSO). Con la lista vacia, la app contestaba "no tiene
+        // nada evaluado": el psychologist no esta vinculado a ninguna
+        // entidad, y su alcance es el de la app, no el de sus vinculos.
+        $r = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/me/apps/vesta/permisos');
+
+        $r->assertOk();
+
+        $ids = collect($r->json('data.permisos'))->pluck('entidad_id');
+
+        $this->assertTrue($ids->contains($conVesta->id), 'El cliente de la app tiene que estar en los permisos.');
+        $this->assertFalse($ids->contains($otra->id), 'Y solo los clientes de la app.');
+
+        // Y la app tiene que aparecer en su lista de apps (si no, el SSO
+        // le niega el acceso a todas).
+        $apps = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/me/apps');
+
+        $apps->assertOk();
+
+        $slugs = collect($apps->json('data.apps'))->pluck('slug');
+
+        $this->assertTrue($slugs->contains('vesta'), 'La app del rol tiene que aparecer en sus apps.');
     }
 
     /**

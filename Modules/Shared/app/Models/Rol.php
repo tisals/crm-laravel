@@ -13,4 +13,35 @@ class Rol extends Model
     protected $table = 'roles';
 
     protected $fillable = ['nombre', 'estado', 'created_by', 'updated_by'];
+
+    /**
+     * The slug of the app the role manages, or null.
+     *
+     * The role that manages an APP (the psychologist leader of the BRP
+     * assistance): its scope is the whole client list of that app, not the
+     * entities someone assigned to it.
+     *
+     * It travels with the role so the screens can say what the role
+     * reaches instead of promising the wrong thing (the form of the user
+     * used to say that the assigned entities are what gives it the apps,
+     * which is true for a CLIENT and false for this role).
+     *
+     * @return string|null
+     */
+    public function getAlcanceAppAttribute(): ?string
+    {
+        $slug = config('alcance.app_por_rol.'.$this->nombre);
+
+        return is_string($slug) && $slug !== '' ? $slug : null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        return array_merge(parent::toArray(), [
+            'alcance_app' => $this->getAlcanceAppAttribute(),
+        ]);
+    }
 }

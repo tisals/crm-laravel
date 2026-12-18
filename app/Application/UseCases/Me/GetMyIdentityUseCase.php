@@ -49,8 +49,16 @@ class GetMyIdentityUseCase
      * v2: the entities of the bundle ARE the tenants of the user, and
      * each one carries its apps (the slugs): that is what the SSO
      * membership check of Mercury reads.
+     *
+     * v3: the role that manages an app (the psychologist leader of the
+     * BRP assistance) reaches the WHOLE client list of that app, not the
+     * entities someone happened to link it to.
+     *
+     * It is bumped when the rules change: the snapshots of the previous
+     * shape do not serve and the cache is a different key, so no one is
+     * answered with the old bundle.
      */
-    private const SCOPE_LABEL = 'v2';
+    private const SCOPE_LABEL = 'v3';
 
     public function __construct(
         private IdentidadTenantService $identidad,

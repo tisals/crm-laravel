@@ -34,7 +34,10 @@ class GetMyAppsUseCase
 
     public function execute(int $userId): array
     {
-        $cacheKey = self::CACHE_PREFIX."{$userId}:v2";
+        // The version segment is bumped when the rules change (the scope by
+        // role of a psychologist leader): a cached answer of the previous
+        // shape would keep the old list for five minutes.
+        $cacheKey = self::CACHE_PREFIX."{$userId}:v3";
 
         return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($userId) {
             return $this->fetch($userId);

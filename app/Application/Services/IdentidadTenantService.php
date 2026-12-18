@@ -26,8 +26,12 @@ use Illuminate\Support\Facades\DB;
  */
 class IdentidadTenantService
 {
+    public function __construct(
+        private AlcanceRolService $alcance,
+    ) {}
+
     /**
-     * Whether the role is the super administrator.
+     * The NAME of the role, by its id.
      *
      * The `roles` table has no `es_super_admin` column: the super
      * administrator is the role NAMED `SuperAdmin`. Its id is NOT 1 by
@@ -47,6 +51,23 @@ class IdentidadTenantService
             ->where('id', $rolId)
             ->where('nombre', 'SuperAdmin')
             ->exists();
+    }
+
+    /**
+     * The name of the role, or null when it has none.
+     */
+    private function rolNombre(\Illuminate\Database\Connection $conn, int $rolId): ?string
+    {
+        if ($rolId <= 0) {
+            return null;
+        }
+
+        $nombre = $conn->table('roles')
+            ->where('id', $rolId)
+            ->whereNull('deleted_at')
+            ->value('nombre');
+
+        return is_string($nombre) ? $nombre : null;
     }
 
     /**
@@ -74,6 +95,22 @@ class IdentidadTenantService
                     $join->on('app_entidad.app_id', '=', 'apps.id')
                         ->where('app_entidad.estado', 'Activo');
                 })
+                ->whereNull('apps.deleted_at');
+        } elseif ($slugDeApp = $this->alcance->appDeRol($this->rolNombre($conn, $rolId))) {
+            // The role that MANAGES an app (the psychologist leader of the
+            // BRP assistance): it reaches that app and NO other, and the
+            // entities it counts are the clients of the app.
+            //
+            // Without this branch the app did not even show up in the list
+            // for a user with no entities of its own: the login through
+            // Mercury denied it every app.
+            $appsQuery = $conn
+                ->table('apps')
+                ->leftJoin('app_entidad', function ($join) {
+                    $join->on('app_entidad.app_id', '=', 'apps.id')
+                        ->where('app_entidad.estado', 'Activo');
+                })
+                ->where('apps.slug', $slugDeApp)
                 ->whereNull('apps.deleted_at');
         } else {
             $appsQuery = $conn
@@ -154,6 +191,21 @@ class IdentidadTenantService
                 ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
                 ->join('apps as a', 'a.id', '=', 'ae.app_id')
                 ->where('ae.estado', 'Activo')
+                ->whereNull('a.deleted_at')
+                ->whereNull('e.deleted_at')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->orderBy('e.nombre')
+                ->get(['e.id', 'e.nombre', 'e.dominio']);
+        } elseif ($slugDeApp = $this->alcance->appDeRol($this->rolNombre($conn, $rolId))) {
+            // The role that manages an app: its tenants are the clients of
+            // that app. The SSO membership check reads `tenants[].apps` (the
+            // slug of the app), so a tenant without its apps fails it.
+            $tenants = $conn
+                ->table('entidad as e')
+                ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
+                ->join('apps as a', 'a.id', '=', 'ae.app_id')
+                ->where('ae.estado', 'Activo')
+                ->where('a.slug', $slugDeApp)
                 ->whereNull('a.deleted_at')
                 ->whereNull('e.deleted_at')
                 ->groupBy('e.id', 'e.nombre', 'e.dominio')

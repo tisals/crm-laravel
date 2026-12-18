@@ -21,6 +21,12 @@ class UsuarioRequest extends FormRequest
             'password' => $this->isMethod('POST') ? 'required|string|min:8' : 'nullable|string|min:8',
             'rol_id' => 'required|exists:roles,id',
             'estado' => 'nullable|string|max:20',
+            // The entities the user is assigned to. The link is what gives
+            // it the apps of its brand (Vesta), so the form of the user
+            // sends them WITH the user instead of a second round trip that
+            // could fail half way.
+            'entidad_ids' => 'nullable|array',
+            'entidad_ids.*' => 'integer|exists:entidad,id',
         ];
     }
 

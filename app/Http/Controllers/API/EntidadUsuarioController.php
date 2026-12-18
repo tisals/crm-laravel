@@ -65,22 +65,38 @@ class EntidadUsuarioController extends Controller
 
         $usuario = Usuario::with('rol')->find($validated['usuario_id']);
 
-        // Only allow assigning users with Comercial or SuperAdmin roles.
-        // (The previous allowlist ['Admin', 'Ventas'] referenced roles that
-        // do NOT exist in this project's `roles` table — the real ones are
+        // Who can be assigned to an entity.
+        //
+        // The previous allowlist ['Admin', 'Ventas'] referenced roles that
+        // do NOT exist in this project's `roles` table - the real ones are
         // SuperAdmin, Comercial, Operaciones, Finanzas. Without this fix,
-        // the endpoint rejected every assignment with 403.)
-        $rolNombre = $usuario->rol?->nombre;
+        // the endpoint rejected every assignment with 403.
+        //
         // "Cliente" is in the list because the link IS how a client
         // reaches its brand's app (Vesta): the apps of a user are the
         // apps of the entities it is linked to (IdentidadTenantService).
         // Without it, a client could never be linked to anything and
         // would reach no app at all.
-        $allowedRoles = ['Comercial', 'SuperAdmin', 'Cliente'];
+        //
+        // The list lives in `config/alcance.php` so that the roles that
+        // can be linked and the ones that define an app scope stay in one
+        // place.
+        //
+        // The roles that MANAGE an app (the psychologist leader of the
+        // BRP assistance) are linkable too: the link is how she reaches
+        // the app, and her scope in the CRM is the whole client list of
+        // that app (not the entity she is linked to). Without this, the
+        // endpoint rejected her with 403 and the link never existed.
+        $allowedRoles = array_unique(array_merge(
+            config('alcance.roles_vinculables', ['Comercial', 'SuperAdmin', 'Cliente']),
+            array_keys(config('alcance.app_por_rol', [])),
+        ));
 
-        if (! in_array($rolNombre, $allowedRoles)) {
+        $rolNombre = $usuario->rol?->nombre;
+
+        if (! in_array($rolNombre, $allowedRoles, true)) {
             return $this->errorResponse(
-                "Solo usuarios con roles Comercial, SuperAdmin o Cliente pueden ser asignados a entidades (rol recibido: {$rolNombre}).",
+                'Solo usuarios con roles '.implode(', ', $allowedRoles).' pueden ser asignados a entidades (rol recibido: '.$rolNombre.').',
                 403
             );
         }

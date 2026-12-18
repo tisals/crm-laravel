@@ -86,7 +86,7 @@ class PermisoSeeder extends Seeder
         ];
 
         foreach ($roles as $rol) {
-            $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Asistencia BRP'], true) ? $vistasDeConsulta : $vistas;
+            $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Psicólogo líder'], true) ? $vistasDeConsulta : $vistas;
 
             foreach ($vistasDelRol as $vista => $acciones) {
                 foreach ($acciones as $accion) {
