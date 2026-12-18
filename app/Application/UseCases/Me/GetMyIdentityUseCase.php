@@ -54,11 +54,14 @@ class GetMyIdentityUseCase
      * BRP assistance) reaches the WHOLE client list of that app, not the
      * entities someone happened to link it to.
      *
+     * v4: the app-scoped permissions of the union are the ones of the
+     * user (the join used to bring the grants of every user of the app).
+     *
      * It is bumped when the rules change: the snapshots of the previous
      * shape do not serve and the cache is a different key, so no one is
      * answered with the old bundle.
      */
-    private const SCOPE_LABEL = 'v3';
+    private const SCOPE_LABEL = 'v4';
 
     public function __construct(
         private IdentidadTenantService $identidad,
@@ -194,10 +197,19 @@ class GetMyIdentityUseCase
             ->pluck('vista')
             ->all();
 
+        // The app-scoped permissions OF THIS USER.
+        //
+        // The join used to filter only by the entity (`eu.usuario_id`), not
+        // by the owner of the grant (`uap.usuario_id`): anyone linked to
+        // an entity with an app active inherited the scoped permissions of
+        // EVERY user of that app, the wildcard of the super admin
+        // included. The commercial who administers Vesta was handing his
+        // grants to every other commercial of the house.
         $scopedPermisos = $conn
             ->table('usuario_app_permisos as uap')
             ->join('app_entidad as ae', 'ae.app_id', '=', 'uap.app_id')
             ->join('entidad_usuario as eu', 'eu.entidad_id', '=', 'ae.entidad_id')
+            ->where('uap.usuario_id', $userId)
             ->where('eu.usuario_id', $userId)
             ->where('ae.estado', 'Activo')
             ->whereNull('uap.deleted_at')

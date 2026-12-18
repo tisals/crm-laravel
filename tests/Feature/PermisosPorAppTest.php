@@ -1,0 +1,116 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\App;
+use App\Models\Entidad;
+use App\Models\Rol;
+use App\Models\Usuario;
+use App\Models\UsuarioAppPermiso;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\TestCase;
+
+/**
+ * The app-scoped permissions of a user in the identity bundle.
+ *
+ * `usuario_app_permisos` is how a person is an ADMIN of an app without
+ * being an admin of the CRM: the commercial who administers Vesta is
+ * Comercial here and has the whole permission set scoped to that app.
+ *
+ * The bundle publishes them TWO ways: per app (`apps[].permisos`) and in
+ * the flat union (`permisos`). The flat one used to join the scoped
+ * permissions of EVERY user: anyone linked to an entity with an app active
+ * inherited the grants of the others, the wildcard of the super admin
+ * included.
+ */
+class PermisosPorAppTest extends TestCase
+{
+    use RefreshDatabase;
+
+    #[Test]
+    public function el_bundle_no_trae_los_permisos_por_app_de_otros_usuarios(): void
+    {
+        Cache::flush();
+
+        $rol = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+
+        $app = App::create([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'nombre' => 'AVAL VALOR COMPARTIDO S.A.S.',
+            'dominio' => 'avalvc.com.co',
+            'estado' => 'Cliente',
+        ]);
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $app->id,
+            'entidad_id' => $entidad->id,
+            'estado' => 'Activo',
+            'fecha_contrato' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $admin = Usuario::create([
+            'nombre' => 'Admin de prueba',
+            'email' => 'admin-app@test.com',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $rol->id,
+            'estado' => 'Activo',
+        ]);
+
+        // The one who administers the app: the whole set scoped to it.
+        UsuarioAppPermiso::create([
+            'usuario_id' => $admin->id,
+            'app_id' => $app->id,
+            'vista' => 'roles.store',
+        ]);
+
+        $otro = Usuario::create([
+            'nombre' => 'Comercial comun',
+            'email' => 'comercial-app@test.com',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $rol->id,
+            'estado' => 'Activo',
+        ]);
+
+        // He is linked to the entity of the app (so he reaches it), but he
+        // was NOT granted anything scoped.
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $otro->id,
+            'entidad_id' => $entidad->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $bundle = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->execute($otro->id);
+
+        $this->assertNotNull($bundle);
+
+        $this->assertNotContains(
+            'roles.store',
+            $bundle['permisos'],
+            'Los permisos por app de otro usuario no pueden estar en el bundle de este.'
+        );
+
+        // Y los suyos (los scoped de SU app) si aparecen por app.
+        $appVesta = collect($bundle['apps'])->firstWhere('slug', 'vesta');
+
+        $this->assertNotNull($appVesta);
+        $this->assertSame(
+            [],
+            $appVesta['permisos'] ?? [],
+            'Sin concessions propias, la app no le da permisos a este usuario.'
+        );
+    }
+}

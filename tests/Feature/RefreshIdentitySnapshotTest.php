@@ -51,9 +51,9 @@ class RefreshIdentitySnapshotTest extends TestCase
                     'apps' => [],
                     'tenants' => [],
                     'permisos' => [],
-                    'scope_label' => 'v3',
+                    'scope_label' => 'v4',
                 ]),
-                'scope_label' => 'v3',
+                'scope_label' => 'v4',
                 'computed_at' => now(),
                 'is_stale' => false,
             ]
@@ -86,14 +86,14 @@ class RefreshIdentitySnapshotTest extends TestCase
 
         // A cached bundle with the OLD content (5 min TTL).
         Cache::put(
-            "auth:me:identity:{$admin->id}:v3",
+            "auth:me:identity:{$admin->id}:v4",
             ['user' => ['id' => $admin->id], 'apps' => [], 'tenants' => []],
             300
         );
 
         app(RefreshUserIdentitySnapshotUseCase::class)->execute();
 
-        $cached = Cache::get("auth:me:identity:{$admin->id}:v3");
+        $cached = Cache::get("auth:me:identity:{$admin->id}:v4");
 
         $this->assertIsArray($cached, 'El bundle cacheado debe existir de nuevo');
         $this->assertNotEmpty(
