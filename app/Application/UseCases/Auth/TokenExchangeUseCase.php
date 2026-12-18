@@ -2,8 +2,10 @@
 
 namespace App\Application\UseCases\Auth;
 
+use App\Application\Exceptions\TwoFactorRequired;
 use App\Application\Services\AuthAuditService;
 use App\Application\Services\IdentidadTenantService;
+use App\Application\Services\TwoFactorService;
 use App\Models\Usuario;
 use Illuminate\Support\Facades\Hash;
 
@@ -38,11 +40,18 @@ class TokenExchangeUseCase
      *                                un servicio de confianza (Mercury), que ya
      *                                valido el JWT del usuario: en ese camino no
      *                                hay password que comparar.
-     * @return array{token: string, access_token: string, usuario: array, user: array, apps: array, entidades: array, tenants: array, expires_at: string}|null
+     * @param  string|null  $code      el codigo del segundo factor (lo manda el
+     *                                cliente en el reintento).
+     * @return array{token: string, access_token: string, usuario: array, user: array, apps: array, entidades: array, tenants: array, expires_at: string, two_factor: bool}|null
+     *
+     * @throws TwoFactorRequired cuando el usuario tiene segundo factor y falta
+     *                           el codigo (o el codigo no sirve).
      */
-    public function execute(string $email, ?string $password, string $ip, ?string $userAgent, ?string $requestId, bool $serviceAsserted = false): ?array
+    public function execute(string $email, ?string $password, string $ip, ?string $userAgent, ?string $requestId, bool $serviceAsserted = false, ?string $code = null): ?array
     {
-        $user = Usuario::where('email', $email)->first();
+        // The role travels with the user: the answer carries the name of
+        // the role, so the broker does not have to ask again for it.
+        $user = Usuario::with('rol')->where('email', $email)->first();
 
         if (! $user) {
             $this->audit->log('token_exchange.failed', null, $ip, $userAgent, $requestId, [
@@ -70,15 +79,49 @@ class TokenExchangeUseCase
             return null;
         }
 
+        /*
+         * El segundo factor (por correo). Solo en el camino de la contrasena:
+         * el canje afirmado por servicio (el lanzamiento SSO) ya tiene la
+         * identidad verificada por Mercury, y no hay contrasena que comparar.
+         *
+         * Sin codigo: se genera, se guarda hasheado y se manda por correo, y
+         * el canje NO emite token (el cliente reintenta con el codigo).
+         */
+        if (! $serviceAsserted && $user->two_factor_enabled) {
+            if ($code === null || trim($code) === '') {
+                TwoFactorService::pedir($user);
+
+                throw new TwoFactorRequired();
+            }
+            if (! TwoFactorService::verificar($user, $code)) {
+                throw new TwoFactorRequired('El código no es válido o venció.');
+            }
+        }
+
         // Create Sanctum token with TTL configurable via env
         $ttl = (int) env('TOKEN_EXCHANGE_TTL', 3600);
         $expiresAt = now()->addSeconds($ttl);
         $token = $user->createToken('token-exchange', ['*'], $expiresAt)->plainTextToken;
 
+        // The shape of the user for the SSO broker.
+        //
+        // It carries the ROLE: Mercury stores it in its snapshot of users
+        // and the apps read it to know who administers them (Vesta asks
+        // for the role of the session to decide whether the user sees all
+        // the sessions or only its own). Without the role the broker kept
+        // `rol_id = NULL` for EVERY user and the apps could not tell an
+        // administrator from a common one.
+        //
+        // `name` is the field the broker reads (the CRM answers `nombres`
+        // in some places and `nombre` in others; the broker reads `name`).
         $usuarioShape = [
             'id' => (int) $user->id,
             'email' => $user->email,
             'nombres' => $user->nombre,
+            'name' => $user->nombre,
+            'rol_id' => (int) $user->rol_id,
+            'rol_nombre' => $user->rol?->nombre,
+            'estado' => $user->estado,
         ];
 
         // The apps the user reaches, and the tenants he works with (each
@@ -106,6 +149,10 @@ class TokenExchangeUseCase
             'access_token' => $token,
             'user' => $usuarioShape,
             'expires_at' => $expiresAt->toIso8601String(),
+            // El usuario tiene segundo factor: el broker (Mercury) no puede
+            // guardar esta respuesta en su cache de canje (60 s), o el
+            // siguiente login se saltaria el codigo.
+            'two_factor' => (bool) $user->two_factor_enabled,
         ];
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API\Auth;
 
+use App\Application\Exceptions\TwoFactorRequired;
 use App\Application\UseCases\Auth\TokenExchangeUseCase;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -41,6 +42,8 @@ class TokenExchangeController extends Controller
         $validated = $request->validate([
             'email' => 'required|email',
             'password' => $esServicio ? 'nullable|string' : 'required|string|min:1',
+            // El codigo del segundo factor: solo viaja en el reintento.
+            'code' => 'nullable|string|max:16',
         ], [
             'email.required' => 'El email es obligatorio.',
             'email.email' => 'El email debe ser válido.',
@@ -53,14 +56,27 @@ class TokenExchangeController extends Controller
         $userAgent = $request->userAgent();
         $requestId = $request->header('X-Request-ID');
 
-        $result = $this->useCase->execute(
-            $validated['email'],
-            $esServicio ? null : $validated['password'],
-            $ip,
-            $userAgent,
-            $requestId,
-            serviceAsserted: $esServicio,
-        );
+        try {
+            $result = $this->useCase->execute(
+                $validated['email'],
+                $esServicio ? null : $validated['password'],
+                $ip,
+                $userAgent,
+                $requestId,
+                serviceAsserted: $esServicio,
+                code: $validated['code'] ?? null,
+            );
+        } catch (TwoFactorRequired $e) {
+            // No es "credenciales invalidas": el cliente tiene que pedir el
+            // codigo y reintentar con el.
+            $limite = $e->codigo === 'two_factor_rate_limited';
+
+            return response()->json([
+                'success' => false,
+                'error' => $e->codigo,
+                'message' => $e->getMessage(),
+            ], $limite ? 429 : 401);
+        }
 
         if ($result === null) {
             return response()->json([

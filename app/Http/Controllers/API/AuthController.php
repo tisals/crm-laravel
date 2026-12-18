@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Application\DTOs\LoginRequest;
+use App\Application\Exceptions\TwoFactorRequired;
 use App\Application\UseCases\Auth\LoginUseCase;
 use App\Application\UseCases\Auth\LogoutUseCase;
 use App\Application\UseCases\ValidateApiKeyUseCase;
@@ -39,12 +40,22 @@ class AuthController extends Controller
         ]);
 
         try {
-            $loginRequest = LoginRequest::fromArray($request->only(['email', 'password']));
+            $loginRequest = LoginRequest::fromArray($request->only(['email', 'password', 'code']));
             $response = $this->loginUseCase->execute($loginRequest);
 
             ActividadLogger::login($response->usuario->id, $response->usuario->email);
 
             return $this->successResponse($response->toArray());
+        } catch (TwoFactorRequired $e) {
+            // No es "credenciales invalidas": el cliente tiene que pedir el
+            // codigo y reintentar con el.
+            $limite = $e->codigo === 'two_factor_rate_limited';
+
+            return response()->json([
+                'success' => false,
+                'error' => $e->codigo,
+                'message' => $e->getMessage(),
+            ], $limite ? 429 : 401);
         } catch (Exception $e) {
             $statusCode = $e->getMessage() === 'Usuario inactivo.' ? 401 : 401;
 

@@ -4,6 +4,8 @@ namespace App\Application\UseCases\Auth;
 
 use App\Application\DTOs\LoginRequest;
 use App\Application\DTOs\LoginResponse;
+use App\Application\Exceptions\TwoFactorRequired;
+use App\Application\Services\TwoFactorService;
 use App\Models\Usuario;
 use Exception;
 use Illuminate\Support\Facades\Cache;
@@ -45,6 +47,22 @@ class LoginUseCase
 
         if (! password_verify($request->password, $usuario->password_hash)) {
             throw new Exception('Credenciales inválidas.');
+        }
+
+        /*
+         * El segundo factor (por correo). Con el factor prendido, el primer
+         * intento NO emite token: manda el codigo y responde que hace falta.
+         * El reintento trae el codigo y, si calza, sigue como siempre.
+         */
+        if ($usuario->two_factor_enabled) {
+            if ($request->code === null || trim($request->code) === '') {
+                TwoFactorService::pedir($usuario);
+
+                throw new TwoFactorRequired();
+            }
+            if (! TwoFactorService::verificar($usuario, $request->code)) {
+                throw new TwoFactorRequired('El código no es válido o venció.');
+            }
         }
 
         $token = $usuario->createToken('auth-token')->plainTextToken;
