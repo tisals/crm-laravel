@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\API\ContactoAccionController;
+use App\Http\Controllers\API\AppRolController;
 use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\MeController;
 use App\Http\Controllers\API\UsuarioPermisoController;
@@ -110,6 +111,18 @@ Route::prefix('v1')->group(function () {
                 Route::post('/reset-to-role-defaults', [UsuarioPermisoController::class, 'resetToRoleDefaults'])->name('usuarios.apps.permisos.reset');
                 Route::delete('/{vista}', [UsuarioPermisoController::class, 'destroy'])->name('usuarios.apps.permisos.destroy');
             });
+
+            // Admin: the role the user holds IN that app (the N:M between
+            // users and apps). It is what makes "Comercial en el CRM y
+            // administradora de Vesta" expressible.
+            Route::prefix('usuarios/{userId}/apps/{appId}/rol')->group(function () {
+                Route::get('/', [UsuarioPermisoController::class, 'rolEnApp'])->name('usuarios.apps.rol.index');
+                Route::post('/', [UsuarioPermisoController::class, 'asignarRolEnApp'])->name('usuarios.apps.rol.store');
+                Route::delete('/', [UsuarioPermisoController::class, 'quitarRolEnApp'])->name('usuarios.apps.rol.destroy');
+            });
+
+            // Admin: who reaches an app and what role each one holds in it.
+            Route::get('/apps/{appId}/roles', [AppRolController::class, 'index'])->name('apps.roles.index');
         });
     });
 });

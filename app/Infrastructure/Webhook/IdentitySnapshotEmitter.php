@@ -110,6 +110,13 @@ class IdentitySnapshotEmitter
             'snapshot' => [
                 'email' => (string) ($user['email'] ?? ''),
                 'nombre' => (string) ($user['nombre'] ?? ''),
+                // The ROLE travels here too: the broker writes it in the
+                // mirror column (`rol_id`) and the apps read it to know who
+                // administers them. Without it the broker kept NULL for
+                // every user and no app could tell an administrator from a
+                // common one.
+                'rol_id' => isset($user['rol_id']) ? (int) $user['rol_id'] : null,
+                'rol_nombre' => (string) ($user['rol_nombre'] ?? ''),
                 // The identity bundle carries neither field. The receiver
                 // writes them into the mirror columns, so send an empty
                 // string rather than null or a missing key.

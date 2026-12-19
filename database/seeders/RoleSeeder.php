@@ -22,7 +22,13 @@ class RoleSeeder extends Seeder
         // "Psicólogo" is the one who attends the clients it was given:
         // its scope is its OWN portfolio (the entities assigned to it),
         // not the whole client list of the app.
-        $roles = ['SuperAdmin', 'Comercial', 'Operaciones', 'Finanzas', 'Cliente', 'Psicólogo líder', 'Psicólogo'];
+        //
+        // "Administrador de app" is the role a user holds IN an app (the
+        // relation N:M of `usuario_app_rol`): the commercial who
+        // administers Vesta is a Comercial in the CRM and the
+        // administrator of that app. As a global role it grants nothing
+        // (it only says something when it is assigned per app).
+        $roles = ['SuperAdmin', 'Comercial', 'Operaciones', 'Finanzas', 'Cliente', 'Psicólogo líder', 'Psicólogo', 'Administrador de app'];
 
         foreach ($roles as $nombre) {
             Rol::firstOrCreate(['nombre' => $nombre], [

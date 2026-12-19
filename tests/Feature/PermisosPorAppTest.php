@@ -7,6 +7,7 @@ use App\Models\Entidad;
 use App\Models\Rol;
 use App\Models\Usuario;
 use App\Models\UsuarioAppPermiso;
+use App\Models\UsuarioAppRol;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -112,5 +113,88 @@ class PermisosPorAppTest extends TestCase
             $appVesta['permisos'] ?? [],
             'Sin concessions propias, la app no le da permisos a este usuario.'
         );
+    }
+
+    #[Test]
+    public function cada_app_publica_el_rol_del_usuario_en_esa_app(): void
+    {
+        Cache::flush();
+
+        $rol = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+
+        $app = App::create([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+        ]);
+
+        $otra = App::create([
+            'slug' => 'minerva',
+            'nombre' => 'Minerva',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'nombre' => 'AVAL VALOR COMPARTIDO S.A.S.',
+            'dominio' => 'avalvc.com.co',
+            'estado' => 'Cliente',
+        ]);
+
+        DB::table('app_entidad')->insert([
+            [
+                'app_id' => $app->id,
+                'entidad_id' => $entidad->id,
+                'estado' => 'Activo',
+                'fecha_contrato' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'app_id' => $otra->id,
+                'entidad_id' => $entidad->id,
+                'estado' => 'Activo',
+                'fecha_contrato' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $usuario = Usuario::create([
+            'nombre' => 'Patricia Moreno',
+            'email' => 'patricia-app@test.com',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $rol->id,
+            'estado' => 'Activo',
+        ]);
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuario->id,
+            'entidad_id' => $entidad->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // The role he holds in vesta: the administrator of that app.
+        $rolAdminApp = Rol::create(['nombre' => 'Administrador de app', 'estado' => 'Activo']);
+
+        UsuarioAppRol::create([
+            'usuario_id' => $usuario->id,
+            'app_id' => $app->id,
+            'rol_id' => $rolAdminApp->id,
+        ]);
+
+        $bundle = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->execute($usuario->id);
+
+        $this->assertNotNull($bundle);
+
+        $roles = collect($bundle['apps'])->pluck('rol', 'slug');
+
+        $this->assertSame('Administrador de app', $roles['vesta'] ?? null, 'En esa app es el administrador.');
+        $this->assertSame('Comercial', $roles['minerva'] ?? null, 'En las demas apps es el rol global.');
     }
 }

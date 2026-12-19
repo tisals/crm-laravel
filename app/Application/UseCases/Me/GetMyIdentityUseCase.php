@@ -57,11 +57,15 @@ class GetMyIdentityUseCase
      * v4: the app-scoped permissions of the union are the ones of the
      * user (the join used to bring the grants of every user of the app).
      *
+     * v5: every app carries the role the user has IN IT (`rol`), in the
+     * vocabulary of that app: the apps decide with it whether the user
+     * sees everything or only his own.
+     *
      * It is bumped when the rules change: the snapshots of the previous
      * shape do not serve and the cache is a different key, so no one is
      * answered with the old bundle.
      */
-    private const SCOPE_LABEL = 'v4';
+    private const SCOPE_LABEL = 'v5';
 
     public function __construct(
         private IdentidadTenantService $identidad,

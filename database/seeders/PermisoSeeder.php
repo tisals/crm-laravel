@@ -89,6 +89,14 @@ class PermisoSeeder extends Seeder
         foreach ($roles as $rol) {
             $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Psicólogo líder', 'Psicólogo'], true) ? $vistasDeConsulta : $vistas;
 
+            // "Administrador de app" is a role that only says something
+            // when it is assigned PER APP (the N:M of `usuario_app_rol`).
+            // As a global role it must not open the administration of the
+            // CRM: it gets the screens of reading and nothing else.
+            if ($rol->nombre === 'Administrador de app') {
+                $vistasDelRol = $vistasDeConsulta;
+            }
+
             foreach ($vistasDelRol as $vista => $acciones) {
                 foreach ($acciones as $accion) {
                     Permiso::firstOrCreate([

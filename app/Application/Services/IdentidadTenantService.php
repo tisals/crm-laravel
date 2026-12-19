@@ -135,7 +135,7 @@ class IdentidadTenantService
             )
             ->orderBy('apps.nombre')
             ->get()
-            ->map(function ($row) use ($userId, $conn, $conPermisos) {
+            ->map(function ($row) use ($userId, $conn, $conPermisos, $rolId) {
                 $permisos = [];
 
                 if ($conPermisos) {
@@ -163,9 +163,61 @@ class IdentidadTenantService
                     $app['permisos'] = $permisos;
                 }
 
+                // The role the user has IN THIS APP, in the vocabulary the
+                // app understands (see config/alcance.php).
+                //
+                // The apps decide with it whether the user sees everything
+                // or only his own: Vesta reads the name of the role from
+                // the session ('superadmin', 'administrador de app',
+                // 'psicólogo líder'). The role comes from `usuario_app_rol`:
+                // the relation N:M between users and apps.
+                $rolEnLaApp = $this->rolDeLaApp($conn, $userId, $row->slug, $rolId);
+
+                $app['rol'] = $rolEnLaApp['rol'];
+                $app['rol_id'] = $rolEnLaApp['rol_id'];
+
                 return $app;
             })
             ->all();
+    }
+
+    /**
+     * The role the user has IN AN APP.
+     *
+     * It comes from `usuario_app_rol`: the relation N:M between users and
+     * apps. Patricia Moreno is a Comercial in the CRM and the
+     * administrator of Vesta; Eliana is the psychologist leader in Vesta.
+     *
+     * When the user has no role assigned in that app, the GLOBAL role is
+     * the answer (it is the best guess and it is what the app falls back
+     * to).
+     */
+    private function rolDeLaApp($conn, int $userId, string $slug, int $rolId): array
+    {
+        $appId = $conn->table('apps')->where('slug', $slug)->value('id');
+
+        if ($appId !== null) {
+            $porApp = $conn
+                ->table('usuario_app_rol as uar')
+                ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+                ->where('uar.usuario_id', $userId)
+                ->where('uar.app_id', $appId)
+                ->whereNull('uar.deleted_at')
+                ->whereNull('r.deleted_at')
+                ->first(['r.id as rol_id', 'r.nombre as rol_nombre']);
+
+            if ($porApp) {
+                return [
+                    'rol' => $porApp->rol_nombre,
+                    'rol_id' => (int) $porApp->rol_id,
+                ];
+            }
+        }
+
+        return [
+            'rol' => $this->rolNombre($conn, $rolId),
+            'rol_id' => $rolId,
+        ];
     }
 
     /**

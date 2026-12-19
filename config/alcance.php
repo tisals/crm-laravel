@@ -56,6 +56,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | El rol que cada APP entiende
+    |--------------------------------------------------------------------------
+    |
+    | Cada app decide con su propio vocabulario si el usuario administra o
+    | no: Vesta lee 'admin' o 'lider' de la sesion, no el nombre del rol
+    | del CRM ('Psicólogo líder'). El CRM no puede suponerlo, asi que el
+    | diccionario vive aqui.
+    |
+    | La lista de cada app son los roles GLOBALES que esa app entiende como
+    | "administrador". El rol que el usuario tiene EN la app (la tabla
+    | `usuario_app_rol`) se compara contra esta lista.
+    |
+    | Lo que la app recibe es el NOMBRE del rol que el usuario tiene en esa
+    | app (y el global, si no tiene ninguna asignada).
+    |
+    */
+
+    'rol_por_app' => [
+        'vesta' => [
+            // Quién administra Vesta: el super admin, quien administra la
+            // app por concesión, y la líder del programa (que ve todas las
+            // sesiones de los clientes de Vesta).
+            'admin' => ['SuperAdmin', 'Administrador de app', 'Psicólogo líder'],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Los roles que se pueden VINCULAR a una entidad
     |--------------------------------------------------------------------------
     |
