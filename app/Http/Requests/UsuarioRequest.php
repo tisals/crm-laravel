@@ -27,6 +27,13 @@ class UsuarioRequest extends FormRequest
             // could fail half way.
             'entidad_ids' => 'nullable|array',
             'entidad_ids.*' => 'integer|exists:entidad,id',
+            // The role the user holds IN each app (the N:M). A user has
+            // ONE global role and, in each app he reaches, the role he
+            // holds there: Patricia Moreno is a Comercial in the CRM and
+            // the administrator of Vesta.
+            'roles_por_app' => 'nullable|array',
+            'roles_por_app.*.app_id' => 'required|integer|exists:apps,id',
+            'roles_por_app.*.rol_id' => 'nullable|integer|exists:roles,id',
         ];
     }
 

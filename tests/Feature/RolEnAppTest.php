@@ -143,6 +143,66 @@ class RolEnAppTest extends TestCase
     }
 
     #[Test]
+    public function crear_un_usuario_con_roles_por_app(): void
+    {
+        Cache::flush();
+
+        $rolComercial = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+        $rolAdminApp = Rol::create(['nombre' => 'Administrador de app', 'estado' => 'Activo']);
+
+        $app = App::create([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+        ]);
+
+        // The form of the user sends the roles he holds in each app.
+        $r = $this->withHeader('Authorization', 'Bearer '.$this->tokenAdmin())
+            ->postJson('/api/v1/usuarios', [
+                'nombre' => 'Oscar Javier Galindo',
+                'email' => 'oscar-roles@test.com',
+                'password' => 'secreto-de-prueba',
+                'rol_id' => $rolComercial->id,
+                'estado' => 'Activo',
+                'roles_por_app' => [
+                    ['app_id' => $app->id, 'rol_id' => $rolAdminApp->id],
+                ],
+            ]);
+
+        $r->assertStatus(201);
+
+        $usuarioId = $r->json('data.id');
+
+        $this->assertDatabaseHas('usuario_app_rol', [
+            'usuario_id' => $usuarioId,
+            'app_id' => $app->id,
+            'rol_id' => $rolAdminApp->id,
+        ]);
+    }
+
+    /**
+     * A token of an administrator (the endpoints of users are for admins).
+     */
+    private function tokenAdmin(): string
+    {
+        $rol = Rol::firstOrCreate(['nombre' => 'Admin'], ['estado' => 'Activo']);
+
+        \App\Models\Permiso::firstOrCreate(['rol_id' => $rol->id, 'vista' => '*']);
+
+        $usuario = \App\Models\Usuario::create([
+            'nombre' => 'Admin de prueba',
+            'email' => 'admin-roles-app@test.com',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $rol->id,
+            'estado' => 'Activo',
+        ]);
+
+        return $usuario->createToken('test-token')->plainTextToken;
+    }
+
+    #[Test]
     public function el_administrador_de_una_app_recibe_todos_sus_clientes(): void
     {
         Cache::flush();

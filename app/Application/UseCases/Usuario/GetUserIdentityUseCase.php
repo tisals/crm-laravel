@@ -107,6 +107,11 @@ class GetUserIdentityUseCase
                 'auth_type' => $a['auth_type'],
                 'activo' => $a['activo'],
                 'entidades_count' => $a['entidades_count'],
+                // The role he holds IN this app (the N:M). The screen of
+                // the user edits these: a user has one global role and a
+                // role in each app he reaches.
+                'rol' => $a['rol'] ?? null,
+                'rol_id' => $a['rol_id'] ?? null,
                 'permisos_scoped' => $scopedSet,
                 'permisos_efectivos' => $effSet->toArray(),
             ];

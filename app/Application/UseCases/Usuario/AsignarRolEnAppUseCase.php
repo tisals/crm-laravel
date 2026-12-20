@@ -6,6 +6,7 @@ use App\Application\Services\MultiAppRbacService;
 use App\Application\UseCases\Me\GetMyAppPermissionsUseCase;
 use App\Application\UseCases\Me\GetMyAppsUseCase;
 use App\Application\UseCases\Me\GetMyIdentityUseCase;
+use App\Infrastructure\Webhook\IdentitySnapshotEmitter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -23,6 +24,7 @@ class AsignarRolEnAppUseCase
         private GetMyIdentityUseCase $getMyIdentityUseCase,
         private GetMyAppsUseCase $getMyAppsUseCase,
         private GetMyAppPermissionsUseCase $getMyAppPermissionsUseCase,
+        private IdentitySnapshotEmitter $identitySnapshotEmitter,
     ) {}
 
     /**
@@ -63,6 +65,48 @@ class AsignarRolEnAppUseCase
     }
 
     /**
+     * Apply the roles of a user in several apps at once.
+     *
+     * It is what the form of the user sends: the role he holds in each
+     * app, so the screen does not have to make a request per app.
+     *
+     * @param  array<int, array{app_id: int, rol_id?: int|null}>  $rolesPorApp
+     * @return array<int, array{app_id: int, rol: ?array}>  What was applied.
+     */
+    public function executeVarios(int $usuarioId, array $rolesPorApp): array
+    {
+        $resultado = [];
+
+        foreach ($rolesPorApp as $item) {
+            $appId = (int) ($item['app_id'] ?? 0);
+
+            if ($appId <= 0) {
+                continue;
+            }
+
+            $rolId = isset($item['rol_id']) && $item['rol_id'] !== null && $item['rol_id'] !== ''
+                ? (int) $item['rol_id']
+                : null;
+
+            if ($rolId === null) {
+                // Without a role of his own in that app, he falls back to
+                // his global role.
+                $this->quitar($usuarioId, $appId);
+
+                $resultado[] = ['app_id' => $appId, 'rol' => null];
+
+                continue;
+            }
+
+            $this->execute($usuarioId, $appId, $rolId);
+
+            $resultado[] = ['app_id' => $appId, 'rol' => ['id' => $rolId, 'nombre' => $this->nombreDelRol($rolId)]];
+        }
+
+        return $resultado;
+    }
+
+    /**
      * Leave the user without a role of his own in that app (he falls
      * back to his global role).
      */
@@ -95,6 +139,10 @@ class AsignarRolEnAppUseCase
         if ($slug !== null) {
             $this->getMyAppPermissionsUseCase->forgetCached($usuarioId, (string) $slug);
         }
+
+        // Mercury has to know it too: the role he holds in the app is
+        // what the app reads to know whether he administers it.
+        $this->identitySnapshotEmitter->emitFor($usuarioId);
     }
 
     private function nombreDelRol(int $rolId): ?string
