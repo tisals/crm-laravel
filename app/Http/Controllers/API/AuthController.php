@@ -29,18 +29,26 @@ class AuthController extends Controller
 
     public function login(Request $request): JsonResponse
     {
-        $request->validate([
-            'email' => 'required|email',
+        $validated = $request->validate([
+            // El identificador es el correo O el telefono: la persona
+            // entra con el que recuerda.
+            'email' => 'nullable|email',
+            'telefono' => 'nullable|string|max:30',
             'password' => 'required|string|min:8',
         ], [
-            'email.required' => 'El email es obligatorio.',
             'email.email' => 'El email debe ser válido.',
             'password.required' => 'La contraseña es obligatoria.',
             'password.min' => 'La contraseña debe tener al menos 8 caracteres.',
         ]);
 
+        if (empty($validated['email']) && empty($validated['telefono'])) {
+            return $this->errorResponse('Se requiere el correo o el teléfono.', 422);
+        }
+
         try {
-            $loginRequest = LoginRequest::fromArray($request->only(['email', 'password', 'code']));
+            $loginRequest = LoginRequest::fromArray($validated + [
+                'code' => $request->input('code'),
+            ]);
             $response = $this->loginUseCase->execute($loginRequest);
 
             ActividadLogger::login($response->usuario->id, $response->usuario->email);

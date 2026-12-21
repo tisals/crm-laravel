@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Usuario;
 
+use App\Application\Services\TelefonoNormalizador;
 use App\Domain\Repositories\UsuarioRepositoryInterface;
 use App\Infrastructure\Webhook\IdentitySnapshotEmitter;
 
@@ -19,6 +20,13 @@ class UpdateUsuarioUseCase
         if (isset($data['password'])) {
             $data['password_hash'] = bcrypt($data['password']);
             unset($data['password']);
+        }
+
+        // El telefono normalizado se deriva del que escribio la persona.
+        // Solo si el formulario lo mando: una actualizacion de otra cosa
+        // (el estado, el nombre) NO puede borrarlo.
+        if (array_key_exists('telefono', $data)) {
+            $data['telefono_normalizado'] = TelefonoNormalizador::normalizar($data['telefono'] ?? null);
         }
 
         // The entities only come when the form sends them: an update of

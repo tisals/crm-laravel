@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Application\Services\TelefonoNormalizador;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\DB;
 
 class UsuarioRequest extends FormRequest
 {
@@ -18,6 +20,37 @@ class UsuarioRequest extends FormRequest
         return [
             'nombre' => 'required|string|max:150',
             'email' => 'required|email|max:150|unique:usuarios,email'.($userId ? ",{$userId}" : ''),
+            // El telefono con el que la persona puede entrar. Es opcional:
+            // el correo sigue siendo identificador.
+            'telefono' => [
+                'nullable',
+                'string',
+                'max:30',
+                function (string $attribute, mixed $value, \Closure $fail) use ($userId): void {
+                    if (trim((string) $value) === '') {
+                        return;
+                    }
+
+                    $normalizado = TelefonoNormalizador::normalizar((string) $value);
+
+                    if ($normalizado === null) {
+                        $fail('El teléfono debe ser un móvil colombiano: 10 dígitos, con o sin el +57.');
+
+                        return;
+                    }
+
+                    // El telefono es un identificador de entrada: dos cuentas
+                    // con el mismo telefono harian la entrada ambigua.
+                    $otro = DB::table('usuarios')
+                        ->where('telefono_normalizado', $normalizado)
+                        ->when($userId, fn ($q) => $q->where('id', '!=', $userId))
+                        ->exists();
+
+                    if ($otro) {
+                        $fail('Ese teléfono ya está en uso por otra cuenta.');
+                    }
+                },
+            ],
             'password' => $this->isMethod('POST') ? 'required|string|min:8' : 'nullable|string|min:8',
             'rol_id' => 'required|exists:roles,id',
             'estado' => 'nullable|string|max:20',

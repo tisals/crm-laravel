@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Usuario;
 
+use App\Application\Services\TelefonoNormalizador;
 use App\Domain\Repositories\UsuarioRepositoryInterface;
 use App\Infrastructure\Webhook\IdentitySnapshotEmitter;
 
@@ -22,6 +23,10 @@ class StoreUsuarioUseCase
 
         $data['password_hash'] = bcrypt($data['password']);
         unset($data['password']);
+
+        // El telefono normalizado es como se busca al entrar: se deriva
+        // del que escribio la persona, nunca se escribe a mano.
+        $data['telefono_normalizado'] = TelefonoNormalizador::normalizar($data['telefono'] ?? null);
 
         $usuario = $this->repository->create($data);
 

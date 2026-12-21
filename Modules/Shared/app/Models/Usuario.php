@@ -20,6 +20,9 @@ class Usuario extends Authenticatable
     protected $fillable = [
         'nombre',
         'email',
+        // El telefono, para entrar con el (ver TelefonoNormalizador).
+        'telefono',
+        'telefono_normalizado',
         'password_hash',
         'rol_id',
         'estado',

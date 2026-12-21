@@ -40,15 +40,25 @@ class TokenExchangeController extends Controller
         $esServicio = $this->esServicioDeConfianza($request);
 
         $validated = $request->validate([
-            'email' => 'required|email',
+            // El identificador es el correo O el telefono: la persona
+            // entra con el que recuerda.
+            'email' => 'nullable|email',
+            'telefono' => 'nullable|string|max:30',
             'password' => $esServicio ? 'nullable|string' : 'required|string|min:1',
             // El codigo del segundo factor: solo viaja en el reintento.
             'code' => 'nullable|string|max:16',
         ], [
-            'email.required' => 'El email es obligatorio.',
             'email.email' => 'El email debe ser válido.',
             'password.required' => 'La contraseña es obligatoria.',
         ]);
+
+        if (empty($validated['email']) && empty($validated['telefono'])) {
+            return response()->json([
+                'success' => false,
+                'error' => 'invalid_request',
+                'message' => 'Se requiere el correo o el teléfono.',
+            ], 422);
+        }
 
         $ip = $request->header('X-Forwarded-For')
             ? explode(',', $request->header('X-Forwarded-For'))[0]
@@ -58,13 +68,14 @@ class TokenExchangeController extends Controller
 
         try {
             $result = $this->useCase->execute(
-                $validated['email'],
+                (string) ($validated['email'] ?? ''),
                 $esServicio ? null : $validated['password'],
                 $ip,
                 $userAgent,
                 $requestId,
                 serviceAsserted: $esServicio,
                 code: $validated['code'] ?? null,
+                telefono: $validated['telefono'] ?? null,
             );
         } catch (TwoFactorRequired $e) {
             // No es "credenciales invalidas": el cliente tiene que pedir el

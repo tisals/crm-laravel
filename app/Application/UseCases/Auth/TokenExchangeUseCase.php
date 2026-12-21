@@ -5,6 +5,7 @@ namespace App\Application\UseCases\Auth;
 use App\Application\Exceptions\TwoFactorRequired;
 use App\Application\Services\AuthAuditService;
 use App\Application\Services\IdentidadTenantService;
+use App\Application\Services\TelefonoNormalizador;
 use App\Application\Services\TwoFactorService;
 use App\Models\Usuario;
 use Illuminate\Support\Facades\Hash;
@@ -47,16 +48,20 @@ class TokenExchangeUseCase
      * @throws TwoFactorRequired cuando el usuario tiene segundo factor y falta
      *                           el codigo (o el codigo no sirve).
      */
-    public function execute(string $email, ?string $password, string $ip, ?string $userAgent, ?string $requestId, bool $serviceAsserted = false, ?string $code = null): ?array
+    public function execute(string $email, ?string $password, string $ip, ?string $userAgent, ?string $requestId, bool $serviceAsserted = false, ?string $code = null, ?string $telefono = null): ?array
     {
         // The role travels with the user: the answer carries the name of
         // the role, so the broker does not have to ask again for it.
-        $user = Usuario::with('rol')->where('email', $email)->first();
+        $user = $this->buscarUsuario($email, $telefono);
 
         if (! $user) {
             $this->audit->log('token_exchange.failed', null, $ip, $userAgent, $requestId, [
                 'reason' => 'user_not_found',
-                'email_domain' => substr($email, strpos($email, '@') ?: 0),
+                // El dominio del correo: con el telefono no hay dominio, y
+                // el numero NO se escribe en la auditoria.
+                'email_domain' => str_contains($email, '@')
+                    ? substr($email, strpos($email, '@') ?: 0)
+                    : null,
             ]);
 
             return null;
@@ -154,5 +159,30 @@ class TokenExchangeUseCase
             // siguiente login se saltaria el codigo.
             'two_factor' => (bool) $user->two_factor_enabled,
         ];
+    }
+
+    /**
+     * The user behind the identifier: the phone when it came, the email
+     * otherwise.
+     *
+     * A phone that is not a Colombian mobile finds nobody, and the answer
+     * is the same as for an unknown email: no token, no hint about which
+     * identifiers exist.
+     */
+    private function buscarUsuario(string $email, ?string $telefono): ?Usuario
+    {
+        $tel = trim((string) ($telefono ?? ''));
+
+        if ($tel !== '') {
+            $normalizado = TelefonoNormalizador::normalizar($tel);
+
+            if ($normalizado === null) {
+                return null;
+            }
+
+            return Usuario::with('rol')->where('telefono_normalizado', $normalizado)->first();
+        }
+
+        return Usuario::with('rol')->where('email', $email)->first();
     }
 }

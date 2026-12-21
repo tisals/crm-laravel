@@ -13,6 +13,8 @@ class UsuarioResource extends JsonResource
             'id' => $this->id,
             'nombre' => $this->nombre,
             'email' => $this->email,
+            // El telefono con el que la persona puede entrar.
+            'telefono' => $this->telefono,
             'rol_id' => $this->rol_id,
             'estado' => $this->estado,
             'created_by' => $this->created_by,
