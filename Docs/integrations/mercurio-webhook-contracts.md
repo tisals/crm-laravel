@@ -341,6 +341,7 @@ Flat, same rule as Contract A - the receiver has no `data` unwrap.
     "telefono_principal": "+57-1-555-1234",
     "direccion_principal": "Calle 100 #15-20",
     "dominio": "acme.test",
+    "estado": "Activo",
     "is_active": 1,
     "relaciones_count": 0,
     "contactos_count": 12,
@@ -370,6 +371,7 @@ Flat, same rule as Contract A - the receiver has no `data` unwrap.
     "telefono_principal": null,
     "direccion_principal": null,
     "dominio": null,
+    "estado": "Activo",
     "is_active": 1,
     "relaciones_count": 0,
     "contactos_count": 0,
@@ -386,6 +388,18 @@ Flat, same rule as Contract A - the receiver has no `data` unwrap.
 `Activo`), NOT a boolean. The rule is: `is_active` is `1` unless `estado` is
 `Prospecto` - a prospect is not yet an active tenant, every other status is
 one.
+
+### `estado` travels exactly
+
+`snapshot.estado` carries the business status verbatim. It is NOT derivable
+from `snapshot.is_active`: the boolean is `1` for `Activo`, `Cliente` AND
+`Propia`, so a receiver that rebuilt the status from it would answer `Activo`
+for the house brands (`Propia`) and for every customer (`Cliente`). The two
+fields are complementary, not redundant - the status is the exact value and
+the boolean is the projection the receiver indexes on.
+
+`estado` is nullable: an entity created without a status pushes an empty
+string, and the receiver stores `NULL`.
 
 ### Field reference
 
@@ -405,6 +419,7 @@ one.
 | `snapshot.telefono_principal` | string or null | `entidad.telefono` | |
 | `snapshot.direccion_principal` | string or null | `entidad.direccion` | |
 | `snapshot.dominio` | string or null | `entidad.dominio` | |
+| `snapshot.estado` | string or null | `entidad.estado` | The business status verbatim (`Activo`, `Cliente`, `Propia`, `Prospecto`). Not derivable from `is_active`. |
 | `snapshot.is_active` | 0 or 1 | derived from `entidad.estado` | See the rule above. |
 | `snapshot.relaciones_count` | int | - | Always `0`: there is no `relaciones` relation or table in this schema. |
 | `snapshot.contactos_count` | int | `Entidad::contactos()` | `hasMany(Contacto, 'entidad_id')`. |
@@ -751,4 +766,5 @@ Contracts A and B.
 | 2026-09-09 | Initial version (Consolidates Commits 5.5 / 6 / 7 / 8 of `tenant-data-model-correction`). | CRM team. |
 | 2026-09-11 | Adds Contract D (`apps/sso-eligible`) for the Janus SSO launch. Schema: `apps` extended with `launch_url` + `sso_enabled`; 2 new apps seeded (`safe-health`, `tis`); slug canonicalised to lowercase. | CRM team. |
 | 2026-09-12 | `multi-tenant-persona` PR-6 + PR-9 reconciliation. Contract A: `data.entidad_id` added as a top-level field (resolved pivot → legacy FK → `null`). Contract B: `data.tenant_scope: 'entidad'` added as a constant field for cross-snapshot symmetry. Closes R-2 (HIGH) wire-envelope doc-drift. | CRM team. |
+| 2026-12-14 | Contract B gains `snapshot.estado` (the business status verbatim). Mercurio's directory endpoint (`GET /api/v1/crm/entidades`) reads the entity mirror, and the mirror only carried `is_active`, a lossy projection: `Cliente` and `Propia` both collapsed to `Activo`. The field is additive: a receiver that does not know it ignores it. | CRM team + Mercurio. |
 | 2026-12-11 | **Contracts A and B re-specified to the flat wire body** and implemented on `origin/main` (the emitters had never landed). The nested `{event, timestamp, data:{...}}` envelope was never implemented on either side and Mercurio's receiver has no `data` unwrap. Contract A now carries the user identity bundle (not the CRM `personas` table) and fires from the identity refresh; Contract B carries the entity projection and fires from the three entity use cases. `tenant_scope` dropped (not read by the receiver). Canonical receiver paths confirmed as `/api/v1/webhook/...`; the `/api/webhook/...` alias was removed after 2026-09-24. | CRM team + Mercurio. |
