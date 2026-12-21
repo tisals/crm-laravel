@@ -118,6 +118,100 @@ class MergeDuplicadosTest extends TestCase
     }
 
     #[Test]
+    public function la_ganadora_es_la_que_tiene_forma_juridica_al_final_y_nit(): void
+    {
+        // La regla del dueno: sobrevive la que tiene la forma juridica
+        // AL FINAL del nombre y ademas el NIT.
+        //
+        // Aqui la copia tiene MAS datos (para que la regla antiga, "la que
+        // mas datos tiene", elegiria a la equivocada).
+        $conForma = $this->entidad('POLINTER S.A.S.', '900222222-2');
+        $copia = $this->entidad('POLINTER', '900222222-2');
+
+        DB::table('oportunidad')->insert([
+            'codigo' => 'OP-'.uniqid(),
+            'entidad_id' => $copia->id,
+            'fecha' => now()->toDateString(),
+            'estado' => 'Activa',
+            'is_latest' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $csv = tempnam(sys_get_temp_dir(), 'plan').'.csv';
+
+        $this->artisan('crm:plan-merge-duplicados', ['--export' => $csv])->assertSuccessful();
+
+        $filas = array_map('str_getcsv', file($csv, FILE_IGNORE_NEW_LINES));
+        $encabezado = array_shift($filas);
+
+        $iGanadora = array_search('id_ganadora', $encabezado, true);
+        $iHuerfana = array_search('id_huerfana', $encabezado, true);
+
+        $pareja = null;
+
+        foreach ($filas as $fila) {
+            if ((int) $fila[$iGanadora] === $copia->id || (int) $fila[$iHuerfana] === $copia->id) {
+                $pareja = $fila;
+                break;
+            }
+        }
+
+        $this->assertNotNull($pareja, 'El grupo tiene que estar en el plan.');
+
+        $this->assertSame(
+            (string) $conForma->id,
+            (string) $pareja[$iGanadora],
+            'Sobrevive la que tiene la forma juridica al final, aunque tenga menos datos.'
+        );
+        $this->assertSame(
+            (string) $copia->id,
+            (string) $pareja[$iHuerfana],
+            'La copia sin forma juridica es la que se absorbe.'
+        );
+
+        @unlink($csv);
+    }
+
+    #[Test]
+    public function la_ganadora_tiene_que_tener_el_nit(): void
+    {
+        // Misma forma juridica en las dos, pero solo una tiene el NIT:
+        // sobrevive la que lo tiene.
+        $conNit = $this->entidad('SERVCIOUNICO S.A.S.', '900333333-3');
+        $sinNit = $this->entidad('SERVCIOUNICO S.A.S.', null);
+
+        $csv = tempnam(sys_get_temp_dir(), 'plan').'.csv';
+
+        $this->artisan('crm:plan-merge-duplicados', ['--export' => $csv])->assertSuccessful();
+
+        $filas = array_map('str_getcsv', file($csv, FILE_IGNORE_NEW_LINES));
+        $encabezado = array_shift($filas);
+
+        $iGanadora = array_search('id_ganadora', $encabezado, true);
+        $iHuerfana = array_search('id_huerfana', $encabezado, true);
+
+        $pareja = null;
+
+        foreach ($filas as $fila) {
+            if ((int) $fila[$iGanadora] === $sinNit->id || (int) $fila[$iHuerfana] === $sinNit->id) {
+                $pareja = $fila;
+                break;
+            }
+        }
+
+        $this->assertNotNull($pareja, 'El grupo tiene que estar en el plan.');
+
+        $this->assertSame(
+            (string) $conNit->id,
+            (string) $pareja[$iGanadora],
+            'Sobrevive la que tiene el NIT.'
+        );
+
+        @unlink($csv);
+    }
+
+    #[Test]
     public function el_plan_dice_que_son_duplicados_y_quien_sobrevive(): void
     {
         $conDatos = $this->entidad('POLINTER S.A.S', '900111111-1');
@@ -204,7 +298,7 @@ class MergeDuplicadosTest extends TestCase
         return [$usuarioId, $appId, $campaniaId];
     }
 
-    private function entidad(string $nombre, string $nit): Entidad
+    private function entidad(string $nombre, ?string $nit): Entidad
     {
         // `identificacion` lleva un indice UNICO: dos copias de la misma
         // empresa no pueden llevar el mismo numero ahi (en la base real la

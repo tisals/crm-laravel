@@ -22,6 +22,17 @@ use Illuminate\Support\Facades\DB;
  */
 class PlanMergeDuplicadosCommand extends Command
 {
+    /**
+     * The legal forms of a company, as they are written at the END of the
+     * registry name.
+     *
+     * They are compared against the name WITHOUT spaces and dots, so
+     * "S.A.S.", "S. A. S." and "SAS" are the same form.
+     */
+    private const FORMAS_JURIDICAS = [
+        'SAS', 'SA', 'SASA', 'LTDA', 'LIMITADA', 'EIRL', 'ENI', 'SAE', 'SAPI', 'SDE',
+    ];
+
     protected $signature = 'crm:plan-merge-duplicados
         {--export= : Escribe el plan en un CSV}
         {--limit=0 : Maximo de grupos a listar (0 = todos)}';
@@ -308,8 +319,17 @@ class PlanMergeDuplicadosCommand extends Command
     }
 
     /**
-     * The one that survives: the one with the most data. On a tie, the
-     * oldest (the one that was there first).
+     * The one that survives.
+     *
+     * The rule (the owner's): the winner is the one whose name ENDS with
+     * the legal form (SAS, S.A.S., LTDA, SA, S.A., S. A. S., S. A.) and
+     * that has the NIT. The legal form at the END is the sign of the
+     * registry name; the copy made by the import ("POLINTER" for
+     * "POLINTER S.A.S.") is the one that has to go.
+     *
+     * On a tie (both with the legal form and the NIT, or neither), the
+     * one with the most data wins, and then the oldest: the one that was
+     * there first.
      *
      * @param  array<int, array<string, mixed>>  $entidades
      * @return array<string, mixed>
@@ -317,10 +337,61 @@ class PlanMergeDuplicadosCommand extends Command
     private function ganadora(array $entidades): array
     {
         usort($entidades, function (array $a, array $b): int {
-            return [$b['datos'], -$a['id']] <=> [$a['datos'], -$b['id']];
+            // Descending: the first one after the sort is the winner.
+            return [
+                $this->tieneFormaJuridica($b['nombre']) ? 1 : 0,
+                $this->tieneNit($b) ? 1 : 0,
+                $b['datos'],
+                $a['id'],
+            ] <=> [
+                $this->tieneFormaJuridica($a['nombre']) ? 1 : 0,
+                $this->tieneNit($a) ? 1 : 0,
+                $a['datos'],
+                $b['id'],
+            ];
         });
 
         return $entidades[0];
+    }
+
+    /**
+     * Whether the name ENDS with the legal form of the company.
+     *
+     * "POLINTER S.A.S." yes; "POLINTER" no; "S.A.S. POLINTER" no (the
+     * form is not at the end).
+     *
+     * The comparison is against the LAST WORD of the name (with the
+     * dots removed), not against a suffix: "CASA" and "EMPRESA" end in
+     * "SA" but they are not a legal form, they are a word.
+     */
+    private function tieneFormaJuridica(string $nombre): bool
+    {
+        $palabras = explode(' ', $this->normalizaParaForma($nombre));
+        $ultima = (string) end($palabras);
+
+        return in_array($ultima, self::FORMAS_JURIDICAS, true);
+    }
+
+    /**
+     * The name for the comparison of the legal form: without accents,
+     * without dots and without extra spaces, so "S. A. S." and "S.A.S."
+     * are the same word.
+     */
+    private function normalizaParaForma(string $nombre): string
+    {
+        $normalizado = (string) preg_replace('/\s+/u', ' ', trim($nombre));
+        $normalizado = str_replace('.', '', $normalizado);
+
+        return mb_strtoupper((string) \Illuminate\Support\Str::ascii($normalizado));
+    }
+
+    /**
+     * Whether the entity has its tax id (the NIT is the business key).
+     */
+    private function tieneNit(array $entidad): bool
+    {
+        return $this->normalizaNit((string) ($entidad['identificacion'] ?? '')) !== ''
+            || $this->normalizaNit((string) ($entidad['nit'] ?? '')) !== '';
     }
 
     private function normalizaNit(string $nit): string
