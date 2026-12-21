@@ -84,6 +84,29 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | La CATEGORIA de cada rol: staff o cliente
+    |--------------------------------------------------------------------------
+    |
+    | Hay dos maneras de tener acceso y cada rol usa una:
+    |
+    |   - 'cliente' (la empresa que contrata una de las apps): sus accesos
+    |     se definen a TRAVES DEL TENANT. Alcanza las apps que tiene
+    |     contratadas su entidad, como estaba implementado al principio.
+    |
+    |   - 'staff' (los proveedores, los colaboradores, los psicologos, el
+    |     equipo comercial): sus accesos se definen A TRAVES DEL USUARIO.
+    |     Alcanza las apps que se le asignaron, una por una, en el menu de
+    |     roles por app. Los tenants de sus entidades NO le dan apps: no
+    |     todos los usuarios van a llegar a todas las aplicaciones.
+    |
+    */
+
+    'categoria_por_rol' => [
+        'Cliente' => 'cliente',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Los roles que se pueden VINCULAR a una entidad
     |--------------------------------------------------------------------------
     |

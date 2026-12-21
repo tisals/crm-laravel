@@ -85,13 +85,20 @@ class PermisosPorAppTest extends TestCase
             'estado' => 'Activo',
         ]);
 
-        // He is linked to the entity of the app (so he reaches it), but he
-        // was NOT granted anything scoped.
+        // He is linked to the entity of the app AND he has it in the
+        // per-app menu of roles (that is how a member of the team reaches
+        // an app), but he was NOT granted anything scoped.
         DB::table('entidad_usuario')->insert([
             'usuario_id' => $otro->id,
             'entidad_id' => $entidad->id,
             'created_at' => now(),
             'updated_at' => now(),
+        ]);
+
+        UsuarioAppRol::create([
+            'usuario_id' => $otro->id,
+            'app_id' => $app->id,
+            'rol_id' => $rol->id,
         ]);
 
         $bundle = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->execute($otro->id);
@@ -188,6 +195,16 @@ class PermisosPorAppTest extends TestCase
             'rol_id' => $rolAdminApp->id,
         ]);
 
+        // And in the other app another one: each app publishes the role
+        // the person holds THERE, not the global one.
+        $rolOperaciones = Rol::create(['nombre' => 'Operaciones', 'estado' => 'Activo']);
+
+        UsuarioAppRol::create([
+            'usuario_id' => $usuario->id,
+            'app_id' => $otra->id,
+            'rol_id' => $rolOperaciones->id,
+        ]);
+
         $bundle = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->execute($usuario->id);
 
         $this->assertNotNull($bundle);
@@ -195,6 +212,7 @@ class PermisosPorAppTest extends TestCase
         $roles = collect($bundle['apps'])->pluck('rol', 'slug');
 
         $this->assertSame('Administrador de app', $roles['vesta'] ?? null, 'En esa app es el administrador.');
-        $this->assertSame('Comercial', $roles['minerva'] ?? null, 'En las demas apps es el rol global.');
+        $this->assertSame('Operaciones', $roles['minerva'] ?? null, 'En la otra app es el rol que tiene EN ELLA.');
+        $this->assertSame('Comercial', $bundle['user']['rol_nombre'], 'El rol global sigue siendo el del CRM.');
     }
 }

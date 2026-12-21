@@ -118,6 +118,27 @@ class SuperAdminAlcanceTest extends TestCase
     }
 
     /**
+     * El rol de la persona EN UNA APP (la relacion N:M `usuario_app_rol`).
+     *
+     * Es lo que decide que apps alcanza un usuario del equipo: su entidad
+     * le da los TENANTS, el menu de roles por app le da las APPS.
+     */
+    private function rolEnApp(int $usuarioId, string $slug, int $rolId): void
+    {
+        $appId = DB::table('apps')->where('slug', $slug)->value('id');
+
+        $this->assertNotNull($appId, "La app {$slug} debe existir");
+
+        DB::table('usuario_app_rol')->insert([
+            'usuario_id' => $usuarioId,
+            'app_id' => (int) $appId,
+            'rol_id' => $rolId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    /**
      * A Sanctum token for a user created by fixture.
      */
     private function tokenDe(int $usuarioId): string
@@ -259,6 +280,11 @@ class SuperAdminAlcanceTest extends TestCase
         $this->appDeUnSoloTenant('pestana-solo-suya', $tenants[0]);
         $this->appDeUnSoloTenant('pestana-de-otro-tenant', $tenants[1]);
 
+        // Su entidad le da el TENANT; las APPS le llegan por el menu de
+        // roles por app: un comercial del equipo no hereda todas las apps
+        // de la entidad a la que esta vinculado.
+        $this->rolEnApp($usuarioId, 'pestana-solo-suya', $this->idDelRol('Comercial'));
+
         $payload = $this->bundle($usuarioId);
 
         $this->assertSame(
@@ -273,6 +299,41 @@ class SuperAdminAlcanceTest extends TestCase
             'pestana-de-otro-tenant',
             $slugs,
             'NO ve la app de un tenant que no es suyo'
+        );
+    }
+
+    #[Test]
+    public function sin_rol_por_app_el_usuario_del_equipo_no_alcanza_ninguna_app(): void
+    {
+        // El modelo del equipo: la entidad le da el TENANT, pero las apps
+        // se dan una por una en el menu de roles por app. Sin asignacion,
+        // no alcanza ninguna app, ni siquiera las de su propia entidad.
+        $tenants = $this->tenantsDeLaCasa();
+
+        $usuarioId = (int) DB::table('usuarios')->insertGetId([
+            'nombre' => 'Comercial Sin Apps',
+            'email' => 'comercial.sin.apps@tecnoinnsoft.dev',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $this->idDelRol('Comercial'),
+            'estado' => 'Activo',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->vincular($usuarioId, $tenants[0]);
+        $this->appDeUnSoloTenant('pestana-sin-rol', $tenants[0]);
+
+        $payload = $this->bundle($usuarioId);
+
+        $this->assertSame(
+            [],
+            array_column($payload['apps'], 'slug'),
+            'Sin rol por app no alcanza ninguna app'
+        );
+        $this->assertSame(
+            [],
+            array_column($payload['tenants'], 'apps'),
+            'Y el tenant no le publica las apps que no alcanza'
         );
     }
 

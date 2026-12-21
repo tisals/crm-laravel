@@ -94,7 +94,14 @@ class RolEnAppTest extends TestCase
     {
         Cache::flush();
 
-        $rolComercial = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+        // El que hereda del TENANT (un cliente): sus apps son las de su
+        // entidad y no tiene rol propio en ninguna, asi que la app ve el
+        // rol GLOBAL.
+        //
+        // Para el equipo el fallback no aplica: sus apps se dan una por
+        // una en el menu de roles por app, y sin fila no llega a ninguna
+        // (ver `sin_rol_por_app_el_usuario_del_equipo_no_alcanza_ninguna_app`).
+        $rolCliente = Rol::create(['nombre' => 'Cliente', 'estado' => 'Activo']);
 
         $app = App::create([
             'slug' => 'vesta',
@@ -121,10 +128,10 @@ class RolEnAppTest extends TestCase
         ]);
 
         $usuario = Usuario::create([
-            'nombre' => 'Comercial de prueba',
-            'email' => 'comercial-rol-app@test.com',
+            'nombre' => 'Cliente de prueba',
+            'email' => 'cliente-rol-app@test.com',
             'password_hash' => bcrypt('secreto-de-prueba'),
-            'rol_id' => $rolComercial->id,
+            'rol_id' => $rolCliente->id,
             'estado' => 'Activo',
         ]);
 
@@ -139,7 +146,7 @@ class RolEnAppTest extends TestCase
 
         $roles = collect($bundle['apps'])->pluck('rol', 'slug');
 
-        $this->assertSame('Comercial', $roles['vesta'] ?? null);
+        $this->assertSame('Cliente', $roles['vesta'] ?? null);
     }
 
     #[Test]

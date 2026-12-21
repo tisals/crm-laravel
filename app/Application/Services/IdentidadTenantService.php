@@ -88,6 +88,14 @@ class IdentidadTenantService
     {
         $conn = $this->readConnection();
 
+        // The apps the user was EXCLUDED from (the per-app menu can take
+        // an app away from someone who would inherit it: a commercial
+        // reaches the apps of his entity, and not all of them are his).
+        $denegadas = $this->appsDenegadas($conn, $userId);
+
+        $nombreDelRol = $this->rolNombre($conn, $rolId);
+        $esCliente = $this->alcance->esCliente($nombreDelRol);
+
         if ($this->esSuperAdmin($rolId)) {
             $appsQuery = $conn
                 ->table('apps')
@@ -96,7 +104,18 @@ class IdentidadTenantService
                         ->where('app_entidad.estado', 'Activo');
                 })
                 ->whereNull('apps.deleted_at');
-        } elseif ($slugDeApp = $this->alcance->appDeRol($this->rolNombre($conn, $rolId))) {
+        } elseif ($esCliente) {
+            // A CLIENT: its access comes from the TENANT. It reaches the
+            // apps its entity has contracted, the way it was implemented at
+            // the beginning.
+            $appsQuery = $conn
+                ->table('entidad_usuario')
+                ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
+                ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
+                ->where('entidad_usuario.usuario_id', $userId)
+                ->where('app_entidad.estado', 'Activo')
+                ->whereNull('apps.deleted_at');
+        } elseif ($slugDeApp = $this->alcance->appDeRol($nombreDelRol)) {
             // The role that MANAGES an app (the psychologist leader of the
             // BRP assistance): it reaches that app and NO other, and the
             // entities it counts are the clients of the app.
@@ -113,13 +132,32 @@ class IdentidadTenantService
                 ->where('apps.slug', $slugDeApp)
                 ->whereNull('apps.deleted_at');
         } else {
+            // STAFF: its access comes THROUGH THE USER. It reaches the apps
+            // assigned to it, one by one, in the menu of roles per app.
+            //
+            // The tenants of its entities do NOT give it apps: a user that
+            // was not given an app does not reach it, even when his entity
+            // has it contracted.
             $appsQuery = $conn
-                ->table('entidad_usuario')
-                ->join('app_entidad', 'entidad_usuario.entidad_id', '=', 'app_entidad.entidad_id')
-                ->join('apps', 'app_entidad.app_id', '=', 'apps.id')
-                ->where('entidad_usuario.usuario_id', $userId)
-                ->where('app_entidad.estado', 'Activo')
-                ->whereNull('apps.deleted_at');
+                ->table('usuario_app_rol as uar')
+                ->join('apps', 'apps.id', '=', 'uar.app_id')
+                ->leftJoin('app_entidad', function ($join) {
+                    $join->on('app_entidad.app_id', '=', 'apps.id')
+                        ->where('app_entidad.estado', 'Activo');
+                })
+                ->where('uar.usuario_id', $userId)
+                ->whereNull('uar.deleted_at')
+                ->whereNull('apps.deleted_at')
+                ->whereNotExists(function ($sub) {
+                    $sub->selectRaw('1')
+                        ->from('roles as r')
+                        ->whereColumn('r.id', 'uar.rol_id')
+                        ->where('r.es_bloqueo', true);
+                });
+        }
+
+        if ($denegadas !== []) {
+            $appsQuery->whereNotIn('apps.id', $denegadas);
         }
 
         return $appsQuery
@@ -182,6 +220,48 @@ class IdentidadTenantService
     }
 
     /**
+     * The names of the roles that are the administrators of an app.
+     *
+     * @return array<int, string>
+     */
+    private function nombresAdminDeLasApps(): array
+    {
+        $nombres = [];
+
+        foreach ((array) config('alcance.rol_por_app', []) as $app) {
+            foreach ((array) ($app['admin'] ?? []) as $nombre) {
+                $nombres[] = (string) $nombre;
+            }
+        }
+
+        return array_values(array_unique($nombres));
+    }
+
+    /**
+     * The apps the user was EXCLUDED from.
+     *
+     * The per-app menu can take an app away from someone who would
+     * inherit it: a commercial reaches the apps of the entity he is
+     * linked to, and not all of them are his. The row in
+     * `usuario_app_rol` with the "Sin acceso" role says so.
+     *
+     * @return array<int, int>
+     */
+    public function appsDenegadas($conn, int $userId): array
+    {
+        return $conn
+            ->table('usuario_app_rol as uar')
+            ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+            ->where('uar.usuario_id', $userId)
+            ->where('uar.deleted_at', null)
+            ->where('r.es_bloqueo', true)
+            ->distinct()
+            ->pluck('uar.app_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
      * The role the user has IN AN APP.
      *
      * It comes from `usuario_app_rol`: the relation N:M between users and
@@ -237,6 +317,9 @@ class IdentidadTenantService
     {
         $conn = $this->readConnection();
 
+        $nombreDelRol = $this->rolNombre($conn, $rolId);
+        $esCliente = $this->alcance->esCliente($nombreDelRol);
+
         if ($this->esSuperAdmin($rolId)) {
             $tenants = $conn
                 ->table('entidad as e')
@@ -248,7 +331,7 @@ class IdentidadTenantService
                 ->groupBy('e.id', 'e.nombre', 'e.dominio')
                 ->orderBy('e.nombre')
                 ->get(['e.id', 'e.nombre', 'e.dominio']);
-        } elseif ($slugDeApp = $this->alcance->appDeRol($this->rolNombre($conn, $rolId))) {
+        } elseif ($slugDeApp = $this->alcance->appDeRol($nombreDelRol)) {
             // The role that manages an app: its tenants are the clients of
             // that app. The SSO membership check reads `tenants[].apps` (the
             // slug of the app), so a tenant without its apps fails it.
@@ -263,7 +346,8 @@ class IdentidadTenantService
                 ->groupBy('e.id', 'e.nombre', 'e.dominio')
                 ->orderBy('e.nombre')
                 ->get(['e.id', 'e.nombre', 'e.dominio']);
-        } else {
+        } elseif ($esCliente) {
+            // A CLIENT: its tenant is its own entity.
             $tenants = $conn
                 ->table('entidad_usuario as eu')
                 ->join('entidad as e', 'e.id', '=', 'eu.entidad_id')
@@ -276,10 +360,92 @@ class IdentidadTenantService
                 ->groupBy('e.id', 'e.nombre', 'e.dominio')
                 ->orderBy('e.nombre')
                 ->get(['e.id', 'e.nombre', 'e.dominio']);
+        } else {
+            // STAFF: its access comes THROUGH THE USER. The apps it
+            // reaches are the ones assigned to it, one by one.
+            //
+            // Its tenants are:
+            //   - the clients of the apps it ADMINISTRATES (the
+            //     administrator of Vesta is a tenant of the clients of
+            //     Vesta, and that is how the app knows which company it
+            //     is showing);
+            //   - the entities of its own portfolio that have one of the
+            //     apps it reaches.
+            //
+            // The tenants of its entities do NOT make it a tenant of
+            // theirs: that inheritance is the CLIENT model, not this one.
+            $appsQueAlcanza = $conn
+                ->table('usuario_app_rol as uar')
+                ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+                ->where('uar.usuario_id', $userId)
+                ->whereNull('uar.deleted_at')
+                ->where('r.es_bloqueo', false)
+                ->distinct()
+                ->pluck('uar.app_id');
+
+            $appsQueAdministra = $conn
+                ->table('usuario_app_rol as uar')
+                ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+                ->where('uar.usuario_id', $userId)
+                ->whereNull('uar.deleted_at')
+                ->where('r.es_bloqueo', false)
+                ->whereIn('r.nombre', $this->nombresAdminDeLasApps())
+                ->distinct()
+                ->pluck('uar.app_id');
+
+            $tenants = $conn
+                ->table('entidad as e')
+                ->join('app_entidad as ae', 'ae.entidad_id', '=', 'e.id')
+                ->where('ae.estado', 'Activo')
+                ->whereNull('e.deleted_at')
+                ->where(function ($q) use ($appsQueAlcanza, $appsQueAdministra, $userId) {
+                    $q->whereIn('ae.app_id', $appsQueAdministra)
+                        // `whereExists`, not a nested `orWhere(closure)`: a
+                        // grouped closure is compiled INLINE (it keeps the
+                        // FROM of the outer query and loses its own), and
+                        // the conditions of `entidad_usuario` ended up
+                        // outside any table.
+                        ->orWhereExists(function ($sub) use ($appsQueAlcanza, $userId) {
+                            $sub->selectRaw('1')
+                                ->from('entidad_usuario as eu')
+                                ->whereColumn('eu.entidad_id', 'e.id')
+                                ->where('eu.usuario_id', $userId)
+                                ->whereIn('ae.app_id', $appsQueAlcanza);
+                        });
+                })
+                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->orderBy('e.nombre')
+                ->get(['e.id', 'e.nombre', 'e.dominio']);
+        }
+
+        $denegadas = $this->appsDenegadas($conn, $userId);
+        $slugsDenegados = $denegadas === []
+            ? []
+            : $conn->table('apps')->whereIn('id', $denegadas)->pluck('slug')->all();
+
+        // For a STAFF user, the tenant only lists the apps it REACHES:
+        // the gate of the SSO reads `tenants[].apps`, and with an app of
+        // the tenant there that the user does not reach, the gate would
+        // let him in.
+        $slugsQueAlcanza = null;
+
+        if (! $esCliente && ! $this->esSuperAdmin($rolId)) {
+            $ids = $conn
+                ->table('usuario_app_rol as uar')
+                ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+                ->where('uar.usuario_id', $userId)
+                ->whereNull('uar.deleted_at')
+                ->where('r.es_bloqueo', false)
+                ->distinct()
+                ->pluck('uar.app_id');
+
+            $slugsQueAlcanza = $ids === []
+                ? []
+                : $conn->table('apps')->whereIn('id', $ids)->pluck('slug')->all();
         }
 
         return $tenants
-            ->map(function ($row) use ($conn) {
+            ->map(function ($row) use ($conn, $slugsDenegados, $slugsQueAlcanza) {
                 $apps = $conn
                     ->table('app_entidad as ae')
                     ->join('apps as a', 'a.id', '=', 'ae.app_id')
@@ -289,6 +455,16 @@ class IdentidadTenantService
                     ->orderBy('a.slug')
                     ->pluck('a.slug')
                     ->unique()
+                    // The app the user was excluded from does not appear in
+                    // the tenant: the SSO membership check reads
+                    // `tenants[].apps`, and with the app there the gate
+                    // would let him in.
+                    ->reject(fn ($slug) => in_array($slug, $slugsDenegados, true))
+                    // And for a staff user, only the apps it reaches.
+                    ->when(
+                        $slugsQueAlcanza !== null,
+                        fn ($coleccion) => $coleccion->filter(fn ($slug) => in_array($slug, $slugsQueAlcanza, true))
+                    )
                     ->values()
                     ->all();
 

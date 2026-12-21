@@ -28,6 +28,12 @@ class RoleSeeder extends Seeder
         // administers Vesta is a Comercial in the CRM and the
         // administrator of that app. As a global role it grants nothing
         // (it only says something when it is assigned per app).
+        //
+        // "Sin acceso" is not a kind of user: it is what the per-app menu
+        // offers to REMOVE an app from the reach of someone who would
+        // inherit it (a commercial reaches the apps of his entity, and
+        // not all of them are his). It grants nothing and it is never
+        // the global role of a user.
         $roles = ['SuperAdmin', 'Comercial', 'Operaciones', 'Finanzas', 'Cliente', 'Psicólogo líder', 'Psicólogo', 'Administrador de app'];
 
         foreach ($roles as $nombre) {
@@ -35,5 +41,10 @@ class RoleSeeder extends Seeder
                 'estado' => 'Activo',
             ]);
         }
+
+        Rol::firstOrCreate(['nombre' => 'Sin acceso'], [
+            'estado' => 'Activo',
+            'es_bloqueo' => true,
+        ]);
     }
 }

@@ -104,6 +104,13 @@ class GetMyAppPermissionsUseCase
             return null;
         }
 
+        // The user was EXCLUDED from this app (the per-app menu can take
+        // an app away from someone who would inherit it): the answer is
+        // the same as for an app he does not have at all.
+        if (in_array((int) $app->id, $this->identidad->appsDenegadas($conn, $userId), true)) {
+            return null;
+        }
+
         $columns = [
             'entidad.id as entidad_id',
             'entidad.nombre as entidad_nombre',

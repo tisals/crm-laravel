@@ -71,7 +71,7 @@ class ListarRolesPorAppUseCase
             ->where('uar.app_id', $appId)
             ->whereNull('uar.deleted_at')
             ->whereNull('r.deleted_at')
-            ->get(['uar.usuario_id', 'r.id as rol_id', 'r.nombre as rol_nombre'])
+            ->get(['uar.usuario_id', 'r.id as rol_id', 'r.nombre as rol_nombre', 'r.es_bloqueo'])
             ->keyBy('usuario_id');
 
         $filas = [];
@@ -91,6 +91,9 @@ class ListarRolesPorAppUseCase
                     : null,
                 // Whether the app has him among its administrators.
                 'es_admin_de_la_app' => $nombreEnLaApp !== null && in_array($nombreEnLaApp, $administradores, true),
+                // "Sin acceso": the app was taken away from him, even
+                // though he would inherit it from his entity.
+                'es_bloqueo' => (bool) ($enLaApp->es_bloqueo ?? false),
             ];
         }
 

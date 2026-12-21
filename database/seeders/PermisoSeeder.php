@@ -87,6 +87,13 @@ class PermisoSeeder extends Seeder
         ];
 
         foreach ($roles as $rol) {
+            // "Sin acceso" no es un tipo de usuario: es lo que el menu de
+            // roles por app ofrece para QUITARLE una app a alguien que la
+            // heredaria. No abre nada, ni aqui ni en ninguna parte.
+            if ($rol->es_bloqueo) {
+                continue;
+            }
+
             $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Psicólogo líder', 'Psicólogo'], true) ? $vistasDeConsulta : $vistas;
 
             // "Administrador de app" is a role that only says something

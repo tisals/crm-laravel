@@ -20,6 +20,42 @@ namespace App\Application\Services;
 class AlcanceRolService
 {
     /**
+     * The category of the role: 'staff' or 'cliente'.
+     *
+     * It decides WHERE the access of the user comes from:
+     *   - 'cliente': from the TENANT. The apps it reaches are the ones
+     *     its entity has contracted (the way it was implemented at the
+     *     beginning).
+     *   - 'staff': from the USER. The apps it reaches are the ones
+     *     assigned to it, one by one, in the menu of roles per app. The
+     *     tenants of its entities do NOT give it apps: not every user has
+     *     to reach every app.
+     */
+    public function categoriaDeRol(?string $rolNombre): string
+    {
+        if ($rolNombre === null || $rolNombre === '') {
+            return 'staff';
+        }
+
+        $categoria = config('alcance.categoria_por_rol.'.$rolNombre);
+
+        if ($categoria === 'cliente') {
+            return 'cliente';
+        }
+
+        return 'staff';
+    }
+
+    /**
+     * Whether the role of the user is a client (it inherits from its
+     * tenant) or staff (its access is defined through the user).
+     */
+    public function esCliente(?string $rolNombre): bool
+    {
+        return $this->categoriaDeRol($rolNombre) === 'cliente';
+    }
+
+    /**
      * The app slug the role manages, or null when it manages none.
      */
     public function appDeRol(?string $rolNombre): ?string

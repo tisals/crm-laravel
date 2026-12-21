@@ -12,7 +12,19 @@ class Rol extends Model
 
     protected $table = 'roles';
 
-    protected $fillable = ['nombre', 'estado', 'created_by', 'updated_by'];
+    protected $fillable = ['nombre', 'estado', 'es_bloqueo', 'created_by', 'updated_by'];
+
+    /**
+     * Whether the role means "NO ACCESS" instead of a kind of user.
+     *
+     * The per-app menu offers it to remove an app from the reach of
+     * someone who would inherit it (a commercial reaches the apps of the
+     * entity he is linked to, and not all of them are his).
+     */
+    public function esBloqueo(): bool
+    {
+        return (bool) $this->es_bloqueo;
+    }
 
     /**
      * The slug of the app the role manages, or null.
@@ -42,6 +54,7 @@ class Rol extends Model
     {
         return array_merge(parent::toArray(), [
             'alcance_app' => $this->getAlcanceAppAttribute(),
+            'es_bloqueo' => $this->esBloqueo(),
         ]);
     }
 }
