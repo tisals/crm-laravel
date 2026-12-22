@@ -16,6 +16,35 @@ API-first CRM backend for Tecnoinnsoft. Receives webhook registrations from a di
 - **Queue / Cache / Session**: All default to `database` driver
 - **Locale**: `es` (Spanish); Faker locale `es_ES`
 
+## ⛔ `minerva` ES LA BASE DE PRODUCCIÓN — no se toca
+
+`minerva` es la base de PRODUCCIÓN (mientras no haya VPS). **Nunca** se corre
+`migrate:fresh`, `migrate:reset`, `migrate:rollback` ni `db:wipe` contra ella:
+borra las empresas con su NIT y dominio, los contactos, las oportunidades, la
+campaña y los permisos. El 22-dic-2026 un `migrate:fresh --force` la vació.
+
+**Reglas:**
+
+- Las pruebas van contra la base AISLADA: `crm_testing_mine` (nunca `crm_testing`,
+  que es compartida entre sesiones de agente: dos suites en paralelo se borran las
+  tablas).
+  ```
+  docker exec -u www-data minerva-backend vendor/bin/phpunit -c /var/www/html/phpunit.local.xml <archivos>
+  ```
+  (el `phpunit.local.xml` va DENTRO del contenedor; el bind mount no incluye la raíz
+  del repo. Sin BOM: PowerShell 5.1 mete BOM y PHPUnit no lee el XML.)
+- Hay una **guarda en el código** (`App\Providers\DatabaseGuardServiceProvider`,
+  `config/database_guard.php`): los comandos destructivos solo corren contra una
+  base cuyo nombre parezca de pruebas; contra `minerva` se niegan con un mensaje
+  que dice qué hacer. Se abre a propósito con `ALLOW_DESTRUCTIVE_DB_OPS=1`
+  (queda en el log).
+- `db:seed` NO está bloqueado: el entrypoint lo corre en cada arranque y el deploy
+  lo corre con `--class=PermisoSeeder`.
+- El usuario de base de datos de la app **debe** quedar sin privilegio `DROP`
+  (capa que no se puede saltear con `--force`): ninguna de las 109 migraciones
+  necesita `DROP` en el camino de adelante (los `dropColumn` están en los `down()`).
+
+
 ## Architecture & entrypoints
 
 - **HTTP entry**: `public/index.php` → `bootstrap/app.php`
