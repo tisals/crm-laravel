@@ -185,6 +185,39 @@ class ApplyMergePlanTest extends TestCase
         @unlink($csv);
     }
 
+    #[Test]
+    public function una_fila_mal_formada_no_tumba_el_resto_del_plan(): void
+    {
+        // Un nombre con coma sin comillas rompe la fila (tiene mas campos
+        // que el encabezado): se SALTA y se reporta, no se cae el comando.
+        $ganadora = $this->entidad('ACME S.A.S.', '900123456-7');
+        $huerfana = $this->entidad('ACME SA', '900123456-7');
+
+        $oportunidad = $this->oportunidad($huerfana->id);
+
+        $csv = $this->plan([
+            $this->fila($ganadora->id, 'ACME S.A.S.', $huerfana->id, 'ACME SA', 1),
+            // La fila rota: un campo de mas.
+            $this->fila(999999, 'ROTA, S.A.S.', 999998, 'ROTA', 1).',extra',
+        ]);
+
+        $this->artisan('crm:apply-merge-plan', ['--file' => $csv])->assertSuccessful();
+
+        $this->assertSame(
+            $ganadora->id,
+            (int) DB::table('oportunidad')->where('id', $oportunidad)->value('entidad_id'),
+            'La pareja buena se aplica aunque haya una fila rota.'
+        );
+
+        $this->assertSame(
+            0,
+            Entidad::withTrashed()->where('id', 999998)->count(),
+            'La fila rota se salta: su entidad ni se toca.'
+        );
+
+        @unlink($csv);
+    }
+
     /**
      * A row of the plan.
      */

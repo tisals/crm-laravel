@@ -40,6 +40,14 @@ class ApplyMergePlanCommand extends Command
     /** @var array<int, string> */
     private array $ambiguas = [];
 
+    /**
+     * Rows of the plan that could not be read (wrong number of fields).
+     */
+    private int $malFormadas = 0;
+
+    /** @var array<int, string> */
+    private array $ejemplosMalFormadas = [];
+
     protected $signature = 'crm:apply-merge-plan
         {--file= : CSV del plan (por defecto storage/app/plan_merge.csv)}
         {--dry-run : Solo mostrar lo que se haría, sin tocar nada}
@@ -109,6 +117,14 @@ class ApplyMergePlanCommand extends Command
             $this->warn('  ! '.$ambigua.' — se aplicó la primera; la otra necesita una decisión.');
         }
 
+        if ($this->malFormadas > 0) {
+            $this->warn(sprintf('  %d fila(s) del plan están mal formadas y se saltaron.', $this->malFormadas));
+
+            foreach (array_slice($this->ejemplosMalFormadas, 0, 5) as $ejemplo) {
+                $this->warn('    '.$ejemplo);
+            }
+        }
+
         $servicio = app(MergeEntidadesService::class);
 
         $aplicados = 0;
@@ -162,6 +178,7 @@ class ApplyMergePlanCommand extends Command
         $this->line(sprintf('  - %-26s %d', 'parejas fallidas', $fallidos));
         $this->line(sprintf('  - %-26s %d', 'registros movidos', $movidos));
         $this->line(sprintf('  - %-26s %d', 'filas repetidas del plan', $this->repetidas));
+        $this->line(sprintf('  - %-26s %d', 'filas mal formadas', $this->malFormadas));
 
         if ($dryRun) {
             $this->line('');
@@ -173,6 +190,11 @@ class ApplyMergePlanCommand extends Command
 
     /**
      * The plan's rows, with the columns by name.
+     *
+     * A row with the WRONG number of fields is SKIPPED and counted: one
+     * malformed row (a name with an unquoted comma, a truncated line) must
+     * not take the whole unification down, and it must not pass unnoticed
+     * either.
      *
      * @return array<int, array<string, string>>
      */
@@ -196,13 +218,23 @@ class ApplyMergePlanCommand extends Command
         $encabezado[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $encabezado[0]);
 
         $filas = [];
+        $linea = 1;
 
         while (($datos = fgetcsv($manejador)) !== false) {
-            if (count($datos) < count($encabezado)) {
+            $linea++;
+
+            if (count($datos) !== count($encabezado)) {
+                $this->malFormadas++;
+                $this->ejemplosMalFormadas[] = sprintf('línea %d (%d campos, se esperaban %d)', $linea, count($datos), count($encabezado));
+
                 continue;
             }
 
-            $filas[] = array_combine($encabezado, $datos) ?: [];
+            $fila = array_combine($encabezado, $datos);
+
+            if ($fila !== false) {
+                $filas[] = $fila;
+            }
         }
 
         fclose($manejador);
