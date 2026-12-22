@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Application\UseCases\Usuario;
 
+use App\Application\Services\IdentidadTenantService;
 use App\Application\UseCases\Usuario\GetUserIdentityUseCase;
 use App\Models\Rol;
 use App\Models\Usuario;
@@ -20,7 +21,9 @@ class GetUserIdentityUseCaseTest extends TestCase
         parent::setUp();
         \Cache::flush();
         $this->seed(\Database\Seeders\PermisoSeeder::class);
-        $this->useCase = new GetUserIdentityUseCase;
+        // El caso de uso resuelve el alcance del usuario con el servicio de
+        // identidad (los roles que tiene EN cada app).
+        $this->useCase = new GetUserIdentityUseCase(app(IdentidadTenantService::class));
     }
 
     #[Test]
@@ -83,6 +86,11 @@ class GetUserIdentityUseCaseTest extends TestCase
             'app_id' => $app, 'entidad_id' => $entidad, 'estado' => 'Activo',
             'created_at' => now(), 'updated_at' => now(),
         ]);
+        // El modelo staff: la app le llega por el menu de roles por app.
+        \DB::table('usuario_app_rol')->insert([
+            'usuario_id' => $user->id, 'app_id' => $app, 'rol_id' => $rol->id,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
 
         $bundle = $this->useCase->execute($user->id);
 
@@ -125,6 +133,11 @@ class GetUserIdentityUseCaseTest extends TestCase
         ]);
         \DB::table('app_entidad')->insert([
             'app_id' => $app, 'entidad_id' => $entidad, 'estado' => 'Activo',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        // El modelo staff: la app le llega por el menu de roles por app.
+        \DB::table('usuario_app_rol')->insert([
+            'usuario_id' => $user->id, 'app_id' => $app, 'rol_id' => $rol->id,
             'created_at' => now(), 'updated_at' => now(),
         ]);
         // Scoped override

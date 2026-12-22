@@ -98,6 +98,17 @@ class IdentitySnapshotWebhookTest extends TestCase
             'entidad_id' => $entidadId,
         ]);
 
+        // El modelo staff: las apps llegan por el menu de roles por app.
+        // Sin esta fila el usuario no alcanza ninguna app y el snapshot
+        // sale vacio.
+        DB::table('usuario_app_rol')->insert([
+            'usuario_id' => $usuarioId,
+            'app_id' => $appId,
+            'rol_id' => $rolId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         return [
             'usuario_id' => (int) $usuarioId,
             'entidad_id' => (int) $entidadId,
