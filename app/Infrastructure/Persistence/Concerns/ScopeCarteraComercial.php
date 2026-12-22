@@ -113,6 +113,14 @@ trait ScopeCarteraComercial
      */
     protected function scopeCarteraDelComercial($query, string $columna = 'entidad_id', array $filters = []): void
     {
+        // The ADMIN screens (the form of the user) need to find ANY
+        // company to link it to an account: that is not the commercial's
+        // work list, it is the directory of the house. Only the callers
+        // who may administer users get it.
+        if ($this->esBusquedaDeAdministracion()) {
+            return;
+        }
+
         if ($this->marcaElegidaEnLaPeticion($filters)) {
             // The brand of the request is the scope: it is applied by the
             // filter of the tenant.
@@ -148,6 +156,33 @@ trait ScopeCarteraComercial
                 ->from('entidad_usuario')
                 ->where('usuario_id', $usuario->id);
         });
+    }
+
+    /**
+     * Whether this request is the ADMIN search of the directory.
+     *
+     * The form of the user links an account to a company: the admin has to
+     * find the company by name or NIT, and it is usually NOT in his
+     * commercial portfolio (the client of a client is not his client).
+     *
+     * It is asked for explicitly (`para_usuarios`) and only the callers
+     * who may administer users get it: the directory screen keeps the
+     * scope, which is a permission and not a convenience.
+     */
+    private function esBusquedaDeAdministracion(): bool
+    {
+        if (! request()->boolean('para_usuarios')) {
+            return false;
+        }
+
+        $usuario = Auth::user();
+
+        if (! $usuario) {
+            return false;
+        }
+
+        return app(\App\Application\Services\MultiAppRbacService::class)
+            ->hasPermission((int) $usuario->id, null, 'usuarios.index');
     }
 
     /**
