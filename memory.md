@@ -40,6 +40,11 @@
 - **Capa 3 — el proceso**: la regla está en `AGENTS.md` y en la memoria; los tests van contra `crm_testing_mine`.
 - Además el `.env` de `minerva` quedó en `APP_ENV=production` y `APP_DEBUG=false` (con debug on una página de error tardaba 100 s y salía como 504, y filtraba la estructura).
 
+### El MCP (registro público) estaba CAÍDO
+- El enriquecimiento depende de un servicio aparte (Python/FastMCP, `mcp_server/`), **no está en el compose del CRM** y no lo levanta el entrypoint: el contenedor `minerva-mcp` no existía y `EMPRESAS_MCP_URL=http://minerva-mcp:8000` no resolvía. Sin MCP no hay NIT para nadie (y el `--dry-run` de `crm:enrich-entities` NO lo detecta: sale antes del loop).
+- Se reconstruye desde el repo: `docker build -t minerva-mcp .` (en `mcp_server/`) y `docker run -d --name minerva-mcp --restart unless-stopped --network minerva_dev -e MCP_TRANSPORT=http -e MCP_PORT=8000 -e DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json minerva-mcp` (sin `-p`: el 8010 ya está ocupado y el CRM lo alcanza por la red). El MCP usa el Socrata real por defecto (el mock es solo del compose e2e).
+- El registro tarda **~45 s por empresa** (2 llamadas MCP: buscar + consultar), pero en paralelo rinde **~75 empresas/min**: la latencia es del registro, no del CRM. Con 6 workers (`queue:work --queue=webhooks,default --timeout=300`) la cola de 2.282 se vacía en ~30 min.
+
 ### Base, despliegue y ramas
 - `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar.
 - PR #30 mergeado; #24 sigue abierto; #28 es la rama de roles. Front en `feat/enriquecimiento-directorio`.
