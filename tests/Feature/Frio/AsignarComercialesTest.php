@@ -172,4 +172,38 @@ class AsignarComercialesTest extends TestCase
         // The own house is not a commercial's portfolio.
         $this->assertSame([$admin->id], $this->carterasDe($propia));
     }
+
+    #[Test]
+    public function el_modo_solo_devuelve_la_cartera_de_uno_sin_tocar_los_demas(): void
+    {
+        // Es el modo de RECUPERACION: cuando una cartera se pierde (un
+        // reset de la base), se le devuelve a esa persona sin moverle el
+        // trabajo a los otros.
+        $tecnoinnsoft = $this->usuario('innovacionydesarrollo.tis@gmail.com');
+        $deseguridad = $this->usuario('direccion.tis@gmail.com');
+        $otro = $this->usuario('servicioalcliente.tis@gmail.com');
+
+        $entidad = $this->entidad('EMPRESA DE LA LINEA');
+        $this->oportunidad($entidad, 'Tecnoinnsoft');
+
+        // El otro comercial ya tiene su cartera: no se le toca.
+        DB::table('entidad_usuario')->insert([
+            'entidad_id' => $entidad->id,
+            'usuario_id' => $otro->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->artisan('crm:asignar-comerciales', [
+            '--tecnoinnsoft' => $tecnoinnsoft->email,
+            '--deseguridad' => $deseguridad->email,
+            '--solo' => $tecnoinnsoft->email,
+        ])->assertSuccessful();
+
+        $cartera = $this->carterasDe($entidad);
+
+        $this->assertContains($tecnoinnsoft->id, $cartera, 'Al usuario pedido se le devuelve su cartera.');
+        $this->assertContains($otro->id, $cartera, 'La cartera del otro comercial NO se toca.');
+        $this->assertNotContains($deseguridad->id, $cartera, 'En el modo SOLO no se reparte a los demas.');
+    }
 }
