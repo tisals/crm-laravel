@@ -43,6 +43,19 @@ campaña y los permisos. El 22-dic-2026 un `migrate:fresh --force` la vació.
 - El usuario de base de datos de la app **debe** quedar sin privilegio `DROP`
   (capa que no se puede saltear con `--force`): ninguna de las 109 migraciones
   necesita `DROP` en el camino de adelante (los `dropColumn` están en los `down()`).
+  - `minerva_app` → la app (el `.env` del contenedor). Puede leer, escribir,
+    crear y alterar; **MySQL le niega el DROP**.
+  - `minerva_test` → la suite (en `phpunit.local.xml`, DENTRO del contenedor).
+    Todo privilegio, pero solo sobre `crm_testing_mine` / `crm_testing`.
+  - `root` → solo para el maintenance (respaldos, migraciones manuales).
+  - Las claves están en el `.env` del host (`D:\desarrollo\crm-laravel\.env`) y
+    en `phpunit.local.xml` dentro del contenedor. **No van a git.**
+- El `.env` de `minerva` va en modo producción: `APP_ENV=production` y
+  `APP_DEBUG=false` (con debug on, una página de error tardaba 100 s y salía
+  como 504, y filtraba la estructura). Para depurar: cambiarlos y recargar.
+- Si alguna vez hay que hacer una operación destructiva A PROPÓSITO:
+  `ALLOW_DESTRUCTIVE_DB_OPS=1` (la guarda lo deja pasar y lo anota en el log)
+  **y** con un usuario que tenga el privilegio (o contra una base de pruebas).
 
 
 ## Architecture & entrypoints
