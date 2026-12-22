@@ -127,6 +127,64 @@ class ApplyMergePlanTest extends TestCase
         @unlink($csv);
     }
 
+    #[Test]
+    public function la_ganadora_hereda_el_dominio_de_la_huerfana(): void
+    {
+        // El dominio es enrichment: si se pierde con la huerfana, volver
+        // aarlo cuesta una consulta al registro publico.
+        $ganadora = $this->entidad('ACME S.A.S.', '900123456-7');
+        $huerfana = $this->entidad('ACME SA', '900123456-7');
+
+        DB::table('entidad')->where('id', $huerfana->id)->update([
+            'dominio' => 'acme.com',
+            'red_social_url' => 'https://facebook.com/acme',
+        ]);
+
+        $csv = $this->plan([
+            $this->fila($ganadora->id, 'ACME S.A.S.', $huerfana->id, 'ACME SA', 1),
+        ]);
+
+        $this->artisan('crm:apply-merge-plan', ['--file' => $csv])->assertSuccessful();
+
+        $this->assertSame(
+            'acme.com',
+            DB::table('entidad')->where('id', $ganadora->id)->value('dominio'),
+            'La ganadora hereda el dominio de la huerfana.'
+        );
+
+        $this->assertSame(
+            'https://facebook.com/acme',
+            DB::table('entidad')->where('id', $ganadora->id)->value('red_social_url'),
+            'La ganadora hereda la red social de la huerfana.'
+        );
+
+        @unlink($csv);
+    }
+
+    #[Test]
+    public function la_ganadora_no_pierde_el_dominio_que_ya_tenia(): void
+    {
+        $ganadora = $this->entidad('ACME S.A.S.', '900123456-7');
+        $huerfana = $this->entidad('ACME SA', '900123456-7');
+
+        DB::table('entidad')->where('id', $ganadora->id)->update(['dominio' => 'acme-oficial.com']);
+        DB::table('entidad')->where('id', $huerfana->id)->update(['dominio' => 'acme-copia.com']);
+
+        $csv = $this->plan([
+            $this->fila($ganadora->id, 'ACME S.A.S.', $huerfana->id, 'ACME SA', 1),
+        ]);
+
+        $this->artisan('crm:apply-merge-plan', ['--file' => $csv])->assertSuccessful();
+
+        $this->assertSame(
+            'acme-oficial.com',
+            DB::table('entidad')->where('id', $ganadora->id)->value('dominio'),
+            'El dominio que ya tenia la ganadora no se pisa.'
+        );
+
+        @unlink($csv);
+    }
+
     /**
      * A row of the plan.
      */

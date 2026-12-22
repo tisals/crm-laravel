@@ -197,6 +197,29 @@ class MergeEntidadesService
             $entidad = \App\Models\Entidad::find($loserId);
 
             if ($entidad !== null) {
+                // El dominio y la red social no se heredan solas: la
+                // huérfana se entierra y con ella su dominio (que es
+                // enrichment, y volver aarlo cuesta una consulta al
+                // registro). Si la ganadora no lo tiene, se le da.
+                $heredar = array_filter([
+                    'dominio' => blank($entidad->dominio) ? null : $entidad->dominio,
+                    'red_social_url' => blank($entidad->red_social_url) ? null : $entidad->red_social_url,
+                ], fn ($v) => $v !== null);
+
+                $completa = [];
+
+                foreach ($heredar as $columna => $valor) {
+                    $yaLoTiene = DB::table('entidad')->where('id', $winnerId)->whereNotNull($columna)->where($columna, '!=', '')->exists();
+
+                    if (! $yaLoTiene) {
+                        $completa[$columna] = $valor;
+                    }
+                }
+
+                if ($completa !== []) {
+                    DB::table('entidad')->where('id', $winnerId)->update($completa);
+                }
+
                 $entidad->delete();
             }
 
