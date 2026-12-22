@@ -45,6 +45,13 @@
 - Se reconstruye desde el repo: `docker build -t minerva-mcp .` (en `mcp_server/`) y `docker run -d --name minerva-mcp --restart unless-stopped --network minerva_dev -e MCP_TRANSPORT=http -e MCP_PORT=8000 -e DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json minerva-mcp` (sin `-p`: el 8010 ya está ocupado y el CRM lo alcanza por la red). El MCP usa el Socrata real por defecto (el mock es solo del compose e2e).
 - El registro tarda **~45 s por empresa** (2 llamadas MCP: buscar + consultar), pero en paralelo rinde **~75 empresas/min**: la latencia es del registro, no del CRM. Con 6 workers (`queue:work --queue=webhooks,default --timeout=300`) la cola de 2.282 se vacía en ~30 min.
 
+### Enriquecimiento corrido (22-dic)
+- **1.192 empresas enriquecidas** (NIT, dominio, CIIU, sector…), **863 sin coincidencia en el registro** (no están: quedan `failed`, el front tiene el botón de reintentar), 1 pendiente.
+- NIT público (`identificacion`): **188 → 1.233** (de 2.285). `crm:llenar-nit` no tuvo nada que mover (el enriquecimiento ya escribe las dos columnas) y reportó 20 homonimías.
+- El enriquecimiento creó **1.138 contactos** de tipo "Representante Legal" (sin correo): el representante legal del registro entra como contacto de la empresa.
+- Con los NITs ya en la base, el plan de duplicados se regenera y queda en **29 filas** (16 seguras): 9 son nuevas y las aplicó `crm:apply-merge-plan` (30 registros movidos, 0 varados). El dominio de las empresas pasó de 1.540 a **1.701** (las fusiones lo heredan).
+- Quedan **13 parejas con el mismo NIT, ambas vivas**: el plan las marca "A REVISAR" (decisión del dueño).
+
 ### Base, despliegue y ramas
 - `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar.
 - PR #30 mergeado; #24 sigue abierto; #28 es la rama de roles. Front en `feat/enriquecimiento-directorio`.
