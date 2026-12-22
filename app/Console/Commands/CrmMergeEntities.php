@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Application\Services\MergeEntidadesService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -28,6 +29,9 @@ use Illuminate\Support\Facades\DB;
  * NO se preserva el historial de la entidad: es un merge. Hacer --dry-run
  * primero para ver qué se va a tocar.
  *
+ * La lógica del merge vive en `MergeEntidadesService`: el par a par y el
+ * plan completo (crm:apply-merge-plan) usan EXACTAMENTE el mismo merge.
+ *
  * Uso:
  *   php artisan crm:merge-entities 361 451 --dry-run
  *   php artisan crm:merge-entities 361 451          # ejecuta el merge
@@ -40,25 +44,6 @@ class CrmMergeEntities extends Command
         {--dry-run : Solo mostrar lo que se haría}';
 
     protected $description = 'Fusionar dos entidades duplicadas (winner absorbe a loser)';
-
-    /**
-     * Las tablas que llevan `entidad_id` y hay que MOVER (no borrar).
-     *
-     * La clave foranea de casi todas es CASCADE: borrar la entidad se
-     * lleva por delante los vinculos de app, los de usuario y los
-     * suscriptores de campana. Por eso el merge mueve y despues borra de
-     * forma suave.
-     *
-     * @var array<int, string>
-     */
-    private const TABLAS_A_MOVER = [
-        'oportunidad',
-        'seguimiento',
-        'servicios',
-        'lugares_entidad',
-        'entidad_canal',
-        'frio_evento',
-    ];
 
     public function handle(): int
     {
@@ -97,25 +82,21 @@ class CrmMergeEntities extends Command
         $this->line('');
         $this->line('Lo que tiene la huérfana y se mueve a la ganadora:');
 
-        foreach (self::TABLAS_A_MOVER as $tabla) {
-            $n = DB::table($tabla)->where('entidad_id', $loserId)->count();
+        $servicio = app(MergeEntidadesService::class);
+        $resumen = $servicio->resumen($winnerId, $loserId);
 
+        foreach ($resumen['mover'] as $tabla => $n) {
             if ($n > 0) {
                 $this->line(sprintf('  - %-20s %d', $tabla, $n));
             }
         }
 
-        $contactos = DB::table('contacto')->where('entidad_id', $loserId)->get(['id', 'nombres', 'apellidos', 'email_contacto']);
+        $contactos = $resumen['contactos'];
+
         $this->line(sprintf('  - %-20s %d', 'contacto', $contactos->count()));
-
-        $usuarios = DB::table('entidad_usuario')->where('entidad_id', $loserId)->count();
-        $this->line(sprintf('  - %-20s %d', 'entidad_usuario', $usuarios));
-
-        $apps = DB::table('app_entidad')->where('entidad_id', $loserId)->count();
-        $this->line(sprintf('  - %-20s %d', 'app_entidad', $apps));
-
-        $suscriptores = DB::table('frio_suscriptor')->where('entidad_id', $loserId)->count();
-        $this->line(sprintf('  - %-20s %d', 'frio_suscriptor', $suscriptores));
+        $this->line(sprintf('  - %-20s %d', 'entidad_usuario', $resumen['entidad_usuario']));
+        $this->line(sprintf('  - %-20s %d', 'app_entidad', $resumen['app_entidad']));
+        $this->line(sprintf('  - %-20s %d', 'frio_suscriptor', $resumen['suscriptores']));
 
         if ($contactos->isNotEmpty()) {
             $this->line('');
@@ -139,163 +120,21 @@ class CrmMergeEntities extends Command
             return self::FAILURE;
         }
 
-        return DB::transaction(function () use ($winnerId, $loserId, $contactos): int {
-            $resumen = [];
+        $aplicado = $servicio->aplicar($winnerId, $loserId);
 
-            // 1. Lo que se mueve tal cual.
-            foreach (self::TABLAS_A_MOVER as $tabla) {
-                $resumen[$tabla] = DB::table($tabla)
-                    ->where('entidad_id', $loserId)
-                    ->update(['entidad_id' => $winnerId]);
+        $this->line('');
+        $this->info('════════════════════════════════════════════════════════════');
+        $this->info(' Merge aplicado');
+        $this->info('════════════════════════════════════════════════════════════');
+
+        foreach ($aplicado as $que => $cuantos) {
+            if ($cuantos > 0) {
+                $this->line(sprintf('  - %-26s %d', $que, $cuantos));
             }
-
-            // 2. Los contactos: la misma persona puede estar en las dos.
-            $duplicados = 0;
-
-            foreach (DB::table('contacto')->where('entidad_id', $loserId)->get() as $contacto) {
-                $gemelo = DB::table('contacto')
-                    ->where('entidad_id', $winnerId)
-                    ->where('email_contacto', $contacto->email_contacto)
-                    ->first();
-
-                if ($gemelo) {
-                    // La ganadora ya tiene a esa persona: se completan sus
-                    // campos vacios y el duplicado se borra.
-                    $completar = array_filter([
-                        'nombres' => blank($gemelo->nombres) ? $contacto->nombres : null,
-                        'apellidos' => blank($gemelo->apellidos) ? $contacto->apellidos : null,
-                        'tel_contacto' => blank($gemelo->tel_contacto) ? $contacto->tel_contacto : null,
-                        'movil' => blank($gemelo->movil) ? $contacto->movil : null,
-                        'cargo' => blank($gemelo->cargo) ? $contacto->cargo : null,
-                    ], fn ($v) => $v !== null);
-
-                    // Si no hay nada que completar, no se toca la fila:
-                    // un update([]) arma SQL invalido.
-                    if ($completar !== []) {
-                        DB::table('contacto')->where('id', $gemelo->id)->update($completar);
-                    }
-
-                    DB::table('contacto')->where('id', $contacto->id)->delete();
-                    $duplicados++;
-
-                    continue;
-                }
-
-                DB::table('contacto')->where('id', $contacto->id)->update(['entidad_id' => $winnerId]);
-            }
-
-            $resumen['contacto'] = $contactos->count() - $duplicados;
-            $resumen['contacto_duplicado'] = $duplicados;
-
-            // 3. Los vinculos de usuario: el usuario sigue viendo la entidad.
-            $resumen['entidad_usuario'] = $this->moverVinculos(
-                'entidad_usuario',
-                ['usuario_id', 'entidad_id'],
-                'usuario_id',
-                $loserId,
-                $winnerId,
-            );
-
-            // 4. Los vinculos de app: la entidad conserva las apps (el
-            //    acceso de la marca no se pierde).
-            $resumen['app_entidad'] = $this->moverVinculos(
-                'app_entidad',
-                ['app_id', 'entidad_id'],
-                'app_id',
-                $loserId,
-                $winnerId,
-            );
-
-            // 5. Los suscriptores de campana: la audiencia no se pierde.
-            $suscriptores = DB::table('frio_suscriptor')->where('entidad_id', $loserId)->get(['id', 'campania_id', 'contacto_id']);
-            $movidos = 0;
-            $borrados = 0;
-
-            foreach ($suscriptores as $suscriptor) {
-                $gemelo = DB::table('frio_suscriptor')
-                    ->where('campania_id', $suscriptor->campania_id)
-                    ->where('contacto_id', $suscriptor->contacto_id)
-                    ->where('id', '!=', $suscriptor->id)
-                    ->first();
-
-                if ($gemelo) {
-                    // El mismo contacto ya esta en la campana: su
-                    // historial pasa al suyo y la fila sobrante se borra.
-                    DB::table('frio_evento')
-                        ->where('suscriptor_id', $suscriptor->id)
-                        ->update(['suscriptor_id' => $gemelo->id, 'entidad_id' => $winnerId]);
-
-                    DB::table('frio_suscriptor')->where('id', $suscriptor->id)->delete();
-                    $borrados++;
-
-                    continue;
-                }
-
-                DB::table('frio_suscriptor')->where('id', $suscriptor->id)->update(['entidad_id' => $winnerId]);
-                $movidos++;
-            }
-
-            $resumen['frio_suscriptor'] = $movidos;
-            $resumen['frio_suscriptor_duplicado'] = $borrados;
-
-            // 6. La entidad huérfana, de forma SUAVE: el merge se puede
-            //    deshacer.
-            $entidad = \App\Models\Entidad::find($loserId);
-
-            if ($entidad !== null) {
-                $entidad->delete();
-            }
-
-            $this->line('');
-            $this->info('════════════════════════════════════════════════════════════');
-            $this->info(' Merge aplicado');
-            $this->info('════════════════════════════════════════════════════════════');
-
-            foreach ($resumen as $que => $cuantos) {
-                if ($cuantos > 0) {
-                    $this->line(sprintf('  - %-26s %d', $que, $cuantos));
-                }
-            }
-
-            $this->line('  - la entidad huérfana quedó borrada de forma suave (se puede deshacer)');
-
-            return self::SUCCESS;
-        });
-    }
-
-    /**
-     * Mueve los vinculos de la huérfana a la ganadora.
-     *
-     * La llave es compound (usuario+entidad, app+entidad): si la
-     * ganadora ya tiene ese vinculo, no se duplica.
-     *
-     * @param  array<int, string>  $columnas
-     */
-    private function moverVinculos(string $tabla, array $columnas, string $columnaLlave, int $loserId, int $winnerId): int
-    {
-        $movidos = 0;
-
-        foreach (DB::table($tabla)->where('entidad_id', $loserId)->get() as $vinculo) {
-            $yaEsta = DB::table($tabla)
-                ->where('entidad_id', $winnerId)
-                ->where($columnaLlave, $vinculo->{$columnaLlave})
-                ->exists();
-
-            if ($yaEsta) {
-                DB::table($tabla)->where('entidad_id', $loserId)
-                    ->where($columnaLlave, $vinculo->{$columnaLlave})
-                    ->delete();
-
-                continue;
-            }
-
-            DB::table($tabla)->where('entidad_id', $loserId)
-                ->where($columnaLlave, $vinculo->{$columnaLlave})
-                ->update(['entidad_id' => $winnerId]);
-
-            $movidos++;
         }
 
-        return $movidos;
+        $this->line('  - la entidad huérfana quedó borrada de forma suave (se puede deshacer)');
+
+        return self::SUCCESS;
     }
 }
