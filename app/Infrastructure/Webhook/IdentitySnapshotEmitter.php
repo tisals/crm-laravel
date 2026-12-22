@@ -47,6 +47,13 @@ class IdentitySnapshotEmitter
         }
 
         try {
+            // The bundle has to be the CURRENT one. The snapshot is a
+            // read model and it can still hold the previous roles: the
+            // emitter runs right AFTER a change (a new role in an app, new
+            // entities), so without this it pushed the OLD bundle and
+            // Mercury (and the apps) never saw the change.
+            app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->forgetCached($userId);
+
             $bundle = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class)->execute($userId);
         } catch (\Throwable $e) {
             Log::warning('personas_snapshot.bundle_failed', [

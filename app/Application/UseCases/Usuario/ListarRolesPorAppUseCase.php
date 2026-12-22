@@ -2,6 +2,7 @@
 
 namespace App\Application\UseCases\Usuario;
 
+use App\Application\Services\AlcanceRolService;
 use App\Application\Services\IdentidadTenantService;
 use Illuminate\Support\Facades\DB;
 
@@ -22,6 +23,7 @@ class ListarRolesPorAppUseCase
 {
     public function __construct(
         private IdentidadTenantService $identidad,
+        private AlcanceRolService $alcance,
     ) {}
 
     /**
@@ -85,6 +87,11 @@ class ListarRolesPorAppUseCase
                 'usuario_id' => (int) $u->id,
                 'nombre' => $u->nombre,
                 'email' => $u->email,
+                // La CATEGORIA de la persona (staff o cliente), no su rol
+                // global: la pantalla agrupa por ella. Al equipo le dan
+                // sus apps una por una; el cliente solo ve las de su
+                // entidad.
+                'categoria' => $this->alcance->categoriaDeRol($u->rol_global),
                 'rol_global' => ['id' => (int) $u->rol_global_id, 'nombre' => $u->rol_global],
                 'rol_en_la_app' => $enLaApp
                     ? ['id' => (int) $enLaApp->rol_id, 'nombre' => $enLaApp->rol_nombre]

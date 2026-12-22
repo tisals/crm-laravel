@@ -90,6 +90,77 @@ class RolEnAppTest extends TestCase
     }
 
     #[Test]
+    public function cambiar_el_rol_en_una_app_se_ve_en_el_bundle_de_identidad(): void
+    {
+        // El bundle se sirve del SNAPSHOT (un read model). Si ese snapshot
+        // sobrevive al cambio del rol marcado como "fresco", la API
+        // sigue respondiendo el bundle viejo y Mercury recibe el viejo:
+        // el rol nuevo no aparecia en ninguna parte.
+        Cache::flush();
+
+        $rolComercial = Rol::create(['nombre' => 'Comercial', 'estado' => 'Activo']);
+        $rolAdminApp = Rol::create(['nombre' => 'Administrador de app', 'estado' => 'Activo']);
+
+        $app = App::create([
+            'slug' => 'vesta',
+            'nombre' => 'Vesta',
+            'tipo' => 'internal',
+            'auth_type' => 'sanctum',
+            'activo' => 1,
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'nombre' => 'AVAL VALOR COMPARTIDO S.A.S.',
+            'dominio' => 'avalvc.com.co',
+            'estado' => 'Cliente',
+        ]);
+
+        DB::table('app_entidad')->insert([
+            'app_id' => $app->id,
+            'entidad_id' => $entidad->id,
+            'estado' => 'Activo',
+            'fecha_contrato' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $usuario = Usuario::create([
+            'nombre' => 'Patricia Moreno',
+            'email' => 'patricia-rol-app@test.com',
+            'password_hash' => bcrypt('secreto-de-prueba'),
+            'rol_id' => $rolComercial->id,
+            'estado' => 'Activo',
+        ]);
+
+        DB::table('entidad_usuario')->insert([
+            'usuario_id' => $usuario->id,
+            'entidad_id' => $entidad->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        UsuarioAppRol::create([
+            'usuario_id' => $usuario->id,
+            'app_id' => $app->id,
+            'rol_id' => $rolComercial->id,
+        ]);
+
+        // El bundle de antes: el rol en esa app es el comercial.
+        $useCase = app(\App\Application\UseCases\Me\GetMyIdentityUseCase::class);
+        $antes = collect($useCase->execute($usuario->id)['apps'])->pluck('rol', 'slug');
+        $this->assertSame('Comercial', $antes['vesta'] ?? null);
+
+        // El cambio: ahora administra esa app.
+        app(\App\Application\UseCases\Usuario\AsignarRolEnAppUseCase::class)
+            ->execute($usuario->id, $app->id, $rolAdminApp->id);
+
+        $despues = collect($useCase->execute($usuario->id)['apps'])->pluck('rol', 'slug');
+
+        $this->assertSame('Administrador de app', $despues['vesta'] ?? null, 'El bundle tiene que servir el rol nuevo.');
+    }
+
+    #[Test]
     public function sin_rol_propio_el_usuario_trae_el_global(): void
     {
         Cache::flush();

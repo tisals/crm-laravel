@@ -42,6 +42,10 @@ class PermisoSeeder extends Seeder
             'pipelines.etapas' => ['index', 'store', 'show', 'update', 'destroy'],
             'apps' => ['index', 'store', 'show', 'update', 'destroy'],
             'apps.entidades' => ['index'],
+            // La pantalla de roles POR APP (quien llega a la app y que rol
+            // tiene en ella) y la asignacion de ese rol.
+            'apps.roles' => ['index'],
+            'usuarios.apps.rol' => ['store', 'destroy'],
             'entidad.apps' => ['index', 'assign', 'remove'],
             'me' => ['index'],
             'me.apps' => ['index'],

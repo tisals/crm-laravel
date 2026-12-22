@@ -116,6 +116,12 @@ class GetMyIdentityUseCase
      * The cache lives 5 minutes: a change of the rules must not be masked
      * by it (the refresh of the snapshot recomputes, but a cached bundle
      * would be served instead).
+     *
+     * It ALSO invalidates the SNAPSHOT, which is where the bundle comes
+     * from. Without that, the read model survived a change of the role
+     * (or of the entities) marked as fresh, and the next read served the
+     * OLD bundle: the app did not see the new role, and the webhook to
+     * Mercury pushed the old one.
      */
     public function forgetCached(int $userId): void
     {
@@ -123,6 +129,15 @@ class GetMyIdentityUseCase
             Cache::forget(self::CACHE_KEY_PREFIX."{$userId}:".self::SCOPE_LABEL);
         } catch (Throwable $e) {
             Log::warning('identity.cache.forget_failed', [
+                'user_id' => $userId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            UserIdentitySnapshot::where('user_id', $userId)->update(['is_stale' => true]);
+        } catch (Throwable $e) {
+            Log::warning('identity.snapshot.invalidate_failed', [
                 'user_id' => $userId,
                 'error' => $e->getMessage(),
             ]);
