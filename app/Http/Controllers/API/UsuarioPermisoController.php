@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Application\Exceptions\AsignacionNoPermitida;
 use App\Application\UseCases\Usuario\AsignarRolEnAppUseCase;
 use App\Application\UseCases\Usuario\GetUserIdentityUseCase;
 use App\Application\UseCases\Usuario\GrantAppPermissionUseCase;
@@ -198,7 +199,13 @@ class UsuarioPermisoController extends Controller
             'rol_id' => ['required', 'integer', 'exists:roles,id'],
         ]);
 
-        $resultado = $this->asignarRolEnAppUseCase->execute($userId, $appId, $data['rol_id']);
+        try {
+            $resultado = $this->asignarRolEnAppUseCase->execute($userId, $appId, $data['rol_id']);
+        } catch (AsignacionNoPermitida $e) {
+            // La asignacion no se puede hacer (un cliente no puede
+            // recibir el rol de una app que su entidad no tiene).
+            return $this->errorResponse($e->getMessage(), 422);
+        }
 
         return $this->successResponse($resultado);
     }

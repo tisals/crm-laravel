@@ -2,6 +2,8 @@
 
 namespace App\Application\UseCases\Usuario;
 
+use App\Application\Exceptions\AsignacionNoPermitida;
+use App\Application\Services\AlcanceRolService;
 use App\Application\Services\MultiAppRbacService;
 use App\Application\UseCases\Me\GetMyAppPermissionsUseCase;
 use App\Application\UseCases\Me\GetMyAppsUseCase;
@@ -25,6 +27,7 @@ class AsignarRolEnAppUseCase
         private GetMyAppsUseCase $getMyAppsUseCase,
         private GetMyAppPermissionsUseCase $getMyAppPermissionsUseCase,
         private IdentitySnapshotEmitter $identitySnapshotEmitter,
+        private AlcanceRolService $alcance,
     ) {}
 
     /**
@@ -34,6 +37,8 @@ class AsignarRolEnAppUseCase
      */
     public function execute(int $usuarioId, int $appId, int $rolId): array
     {
+        $this->verificarQueLaAppLePertenece($usuarioId, $appId, $rolId);
+
         $anterior = DB::table('usuario_app_rol')
             ->where('usuario_id', $usuarioId)
             ->where('app_id', $appId)
@@ -151,5 +156,50 @@ class AsignarRolEnAppUseCase
             ->where('id', $rolId)
             ->whereNull('deleted_at')
             ->value('nombre');
+    }
+
+    /**
+     * Un usuario CLIENTE solo puede tener el rol de las apps de SU ENTIDAD.
+     *
+     * El equipo (staff) recibe sus apps una por una en el menu de roles
+     * por app, sin esta restriccion. El cliente no: sus apps son las que
+     * contrato su entidad, y darle el rol de otra app seria abrirle algo
+     * que no le corresponde.
+     *
+     * "Sin acceso" no tiene esta restriccion: NUNCA da acceso, solo quita
+     * una app (y quitarla de una app que no tiene no hace nada).
+     */
+    private function verificarQueLaAppLePertenece(int $usuarioId, int $appId, int $rolId): void
+    {
+        $rolNombre = $this->nombreDelRol($rolId);
+
+        if ($rolNombre === 'Sin acceso') {
+            return;
+        }
+
+        $nombreDelRolGlobal = DB::table('usuarios')
+            ->join('roles', 'roles.id', '=', 'usuarios.rol_id')
+            ->where('usuarios.id', $usuarioId)
+            ->whereNull('usuarios.deleted_at')
+            ->whereNull('roles.deleted_at')
+            ->value('roles.nombre');
+
+        if (! $this->alcance->esCliente($nombreDelRolGlobal)) {
+            return;
+        }
+
+        $laTiene = DB::table('entidad_usuario as eu')
+            ->join('app_entidad as ae', 'ae.entidad_id', '=', 'eu.entidad_id')
+            ->where('eu.usuario_id', $usuarioId)
+            ->where('ae.app_id', $appId)
+            ->where('ae.estado', 'Activo')
+            ->exists();
+
+        if (! $laTiene) {
+            throw new AsignacionNoPermitida(
+                'Un usuario Cliente solo puede tener el rol de las apps de su entidad. '
+                .'Agregá la app a la entidad o usá un rol del equipo.'
+            );
+        }
     }
 }

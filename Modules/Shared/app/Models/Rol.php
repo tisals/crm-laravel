@@ -48,12 +48,30 @@ class Rol extends Model
     }
 
     /**
+     * The category of the role: 'staff' or 'cliente'.
+     *
+     * It travels with the role so the screens can tell the two apart
+     * without hardcoding names: un CLIENTE solo alcanza las apps de su
+     * entidad, y el equipo recibe las suyas una por una en el menu de
+     * roles por app.
+     *
+     * @return string
+     */
+    public function getCategoriaAttribute(): string
+    {
+        return config('alcance.categoria_por_rol.'.$this->nombre) === 'cliente'
+            ? 'cliente'
+            : 'staff';
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
     {
         return array_merge(parent::toArray(), [
             'alcance_app' => $this->getAlcanceAppAttribute(),
+            'categoria' => $this->getCategoriaAttribute(),
             'es_bloqueo' => $this->esBloqueo(),
         ]);
     }
