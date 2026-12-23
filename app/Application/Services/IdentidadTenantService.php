@@ -309,25 +309,45 @@ class IdentidadTenantService
      * has a role assigned in any of the tenant's apps, that is his role
      * there; otherwise the global role (the same fallback the apps do).
      *
+     * The roles per app come in ONE query (`rolesPorApp`): asking the
+     * database once per app and tenant made the bundle take seconds (the
+     * /me is the hot path of every app).
+     *
+     * @param  array<string, array{rol: string, rol_id: int}>  $rolesPorApp
      * @param  array<int, string>  $apps  the slugs of the tenant's apps
+     * @param  array{rol: string, rol_id: int}  $rolGlobal
      * @return array{rol: string, rol_id: int}
      */
-    private function rolDelTenant($conn, int $userId, array $apps, int $rolId): array
+    private function rolDelTenant(array $rolesPorApp, array $apps, array $rolGlobal): array
     {
         foreach ($apps as $slug) {
-            $rol = $this->rolDeLaApp($conn, $userId, $slug, $rolId);
-            $global = $this->rolNombre($conn, $rolId);
-
-            // The explicit one (the N:M) wins over the global fallback.
-            if ($rol['rol'] !== $global) {
-                return $rol;
+            if (isset($rolesPorApp[$slug])) {
+                return $rolesPorApp[$slug];
             }
         }
 
-        return [
-            'rol' => $this->rolNombre($conn, $rolId),
-            'rol_id' => $rolId,
-        ];
+        return $rolGlobal;
+    }
+
+    /**
+     * The roles the user holds IN EACH APP, in one query.
+     *
+     * @return array<string, array{rol: string, rol_id: int}>
+     */
+    private function rolesPorApp($conn, int $userId): array
+    {
+        return $conn->table('usuario_app_rol as uar')
+            ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+            ->join('apps as a', 'a.id', '=', 'uar.app_id')
+            ->where('uar.usuario_id', $userId)
+            ->whereNull('uar.deleted_at')
+            ->whereNull('r.deleted_at')
+            ->whereNull('a.deleted_at')
+            ->get(['a.slug', 'r.id as rol_id', 'r.nombre as rol_nombre'])
+            ->mapWithKeys(fn ($row) => [
+                $row->slug => ['rol' => (string) $row->rol_nombre, 'rol_id' => (int) $row->rol_id],
+            ])
+            ->all();
     }
 
     /**
@@ -481,8 +501,15 @@ class IdentidadTenantService
                 : $conn->table('apps')->whereIn('id', $ids)->pluck('slug')->all();
         }
 
+        // The roles of this user in each app (ONE query) and his global
+        // role: the tenants need them and the /me is the hot path of
+        // every app (asking the database per app and tenant took
+        // seconds).
+        $rolesPorApp = $this->rolesPorApp($conn, $userId);
+        $rolGlobal = ['rol' => $this->rolNombre($conn, $rolId), 'rol_id' => $rolId];
+
         return $tenants
-            ->map(function ($row) use ($conn, $slugsDenegados, $slugsQueAlcanza, $esCliente, $rolId, $userId) {
+            ->map(function ($row) use ($conn, $slugsDenegados, $slugsQueAlcanza, $esCliente, $rolesPorApp, $rolGlobal) {
                 $apps = $conn
                     ->table('app_entidad as ae')
                     ->join('apps as a', 'a.id', '=', 'ae.app_id')
@@ -505,7 +532,7 @@ class IdentidadTenantService
                     ->values()
                     ->all();
 
-                $rolEnElTenant = $this->rolDelTenant($conn, $userId, $apps, $rolId);
+                $rolEnElTenant = $this->rolDelTenant($rolesPorApp, $apps, $rolGlobal);
 
                 return [
                     'id' => (int) $row->id,
