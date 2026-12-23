@@ -217,6 +217,30 @@ class EmpresasEnrichmentController extends Controller
     {
         $candidato = (array) $request->input('candidato', []);
 
+        // "Dejarla como está y enriquecer": the company is resolved with
+        // the tax id it ALREADY carries (the registry answers that
+        // exactly) and keeps its name.
+        if ($request->dejarComoEsta()) {
+            $result = $this->service->dejarComoEsta($id);
+
+            if ($result->status === ServiceResultStatus::Enriched && $result->enriched !== null) {
+                return $this->successResponse(new EnriquecimientoResource($result->enriched), 200);
+            }
+
+            if ($result->status === ServiceResultStatus::Skipped) {
+                return $this->successResponse([
+                    'entidad_id' => $id,
+                    'estado' => 'skipped',
+                    'mensaje' => 'La empresa queda como está.',
+                ], 200);
+            }
+
+            return $this->errorResponse(
+                'enrichment_' . strtolower($result->status->value),
+                $result->status === ServiceResultStatus::Failed ? 502 : 422,
+            );
+        }
+
         $result = $this->service->seleccionarCandidato(
             $id,
             (string) ($candidato['razon_social'] ?? ''),

@@ -24,8 +24,20 @@ class SeleccionarCandidatoRequest extends FormRequest
     {
         return [
             'candidato' => ['required', 'array'],
-            'candidato.razon_social' => ['required', 'string', 'max:255'],
-            'candidato.nit' => ['required', 'string', 'max:64'],
+            // The candidate's data is only needed when the person PICKS a
+            // candidate. With `dejar_como_esta` there is no candidate: the
+            // company is resolved with the tax id it already carries.
+            'candidato.dejar_como_esta' => ['nullable', 'boolean'],
+            'candidato.razon_social' => ['required_without:candidato.dejar_como_esta', 'nullable', 'string', 'max:255'],
+            'candidato.nit' => ['required_without:candidato.dejar_como_esta', 'nullable', 'string', 'max:64'],
         ];
+    }
+
+    /**
+     * Whether the person decided to leave the company as it is.
+     */
+    public function dejarComoEsta(): bool
+    {
+        return (bool) $this->input('candidato.dejar_como_esta', false);
     }
 }

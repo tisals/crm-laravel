@@ -175,6 +175,26 @@ class EloquentEnriquecimientoRepository implements EnriquecimientoRepository
     }
 
     /**
+     * The person decided to leave the company as it is.
+     *
+     * The data the CRM already has is kept (the enrichment never
+     * overwrites it) and the homonymy list is dropped: the company is not
+     * pending anymore, it was looked at.
+     */
+    public function markSkipped(int $entidadId): void
+    {
+        $entidad = $this->findByEntidadId($entidadId);
+
+        if ($entidad === null) {
+            return;
+        }
+
+        $entidad->enrichment_status = 'skipped';
+        $entidad->candidatos_json = null;
+        $entidad->save();
+    }
+
+    /**
      * Record the company's legal representative.
      *
      * The registry publishes a legal representative for 45% of the active
