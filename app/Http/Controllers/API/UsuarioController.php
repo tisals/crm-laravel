@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Application\Exceptions\AsignacionNoPermitida;
 use App\Application\UseCases\Usuario\DestroyUsuarioUseCase;
 use App\Application\UseCases\Usuario\IndexUsuarioUseCase;
 use App\Application\UseCases\Usuario\ShowUsuarioUseCase;
@@ -31,7 +32,7 @@ class UsuarioController extends Controller
     {
         $perPage = min($request->input('per_page', 15), 100);
         $search = $request->input('search');
-        $filters = $request->only(['estado', 'rol_id']);
+        $filters = $request->only(['estado', 'rol_id', 'categoria']);
 
         $result = $this->indexUseCase->execute($perPage, $search, $filters);
 
@@ -40,7 +41,14 @@ class UsuarioController extends Controller
 
     public function store(UsuarioRequest $request): JsonResponse
     {
-        $result = $this->storeUseCase->execute($request->validated());
+        try {
+            $result = $this->storeUseCase->execute($request->validated());
+        } catch (AsignacionNoPermitida $e) {
+            // El formulario manda los roles por app: uno de ellos no se
+            // puede asignar (un cliente no puede recibir el rol de una app
+            // que su entidad no tiene).
+            return $this->errorResponse($e->getMessage(), 422);
+        }
 
         return $this->successResponse($result, 201, 'Usuario creado exitosamente.');
     }
@@ -58,7 +66,11 @@ class UsuarioController extends Controller
 
     public function update(UsuarioRequest $request, int $id): JsonResponse
     {
-        $result = $this->updateUseCase->execute($id, $request->validated());
+        try {
+            $result = $this->updateUseCase->execute($id, $request->validated());
+        } catch (AsignacionNoPermitida $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        }
 
         if (! $result) {
             return $this->errorResponse('Usuario no encontrado.', 404);

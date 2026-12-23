@@ -228,6 +228,20 @@ class EnviarComunicadoFrioJob implements ShouldQueue
                 // The answer goes to the mailbox that a person reads, even
                 // though the message leaves through the automatic one.
                 $cuenta->reply_to,
+                // The address of the unsubscribe: the SAME one that the
+                // body links to (the token is created once), so the
+                // native button of the mail client and the link of the
+                // footer do the same thing.
+                app(TokenTrackingService::class)->url(
+                    $suscriptor,
+                    TokenTrackingService::TIPO_BAJA,
+                    (string) $campania->dominio,
+                ),
+                // The CTA of the step and the label of its button: the
+                // copy carries the address, the mailable paints the
+                // button (the body leaves escaped).
+                $contenido['cta_url'] ?? null,
+                $contenido['cta_etiqueta'] ?? null,
             ));
 
         return true;

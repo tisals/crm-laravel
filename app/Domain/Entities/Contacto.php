@@ -25,6 +25,7 @@ class Contacto
         public ?string $updated_at = null,
         public ?array $diagnostico_data = null,
         public ?string $fuente = null,
+        public ?array $etiquetas = null,
     ) {}
 
     public static function fromArray(array $data): self
@@ -50,6 +51,7 @@ class Contacto
             updated_at: $data['updated_at'] ?? null,
             diagnostico_data: $data['diagnostico_data'] ?? null,
             fuente: $data['fuente'] ?? null,
+            etiquetas: $data['etiquetas'] ?? null,
         );
     }
 
@@ -76,6 +78,7 @@ class Contacto
             'updated_at' => $this->updated_at,
             'diagnostico_data' => $this->diagnostico_data,
             'fuente' => $this->fuente,
+            'etiquetas' => $this->etiquetas,
         ];
     }
 }

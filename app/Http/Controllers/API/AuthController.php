@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Application\DTOs\LoginRequest;
+use App\Application\Exceptions\TwoFactorRequired;
 use App\Application\UseCases\Auth\LoginUseCase;
 use App\Application\UseCases\Auth\LogoutUseCase;
 use App\Application\UseCases\ValidateApiKeyUseCase;
@@ -28,23 +29,41 @@ class AuthController extends Controller
 
     public function login(Request $request): JsonResponse
     {
-        $request->validate([
-            'email' => 'required|email',
+        $validated = $request->validate([
+            // El identificador es el correo O el telefono: la persona
+            // entra con el que recuerda.
+            'email' => 'nullable|email',
+            'telefono' => 'nullable|string|max:30',
             'password' => 'required|string|min:8',
         ], [
-            'email.required' => 'El email es obligatorio.',
             'email.email' => 'El email debe ser válido.',
             'password.required' => 'La contraseña es obligatoria.',
             'password.min' => 'La contraseña debe tener al menos 8 caracteres.',
         ]);
 
+        if (empty($validated['email']) && empty($validated['telefono'])) {
+            return $this->errorResponse('Se requiere el correo o el teléfono.', 422);
+        }
+
         try {
-            $loginRequest = LoginRequest::fromArray($request->only(['email', 'password']));
+            $loginRequest = LoginRequest::fromArray($validated + [
+                'code' => $request->input('code'),
+            ]);
             $response = $this->loginUseCase->execute($loginRequest);
 
             ActividadLogger::login($response->usuario->id, $response->usuario->email);
 
             return $this->successResponse($response->toArray());
+        } catch (TwoFactorRequired $e) {
+            // No es "credenciales invalidas": el cliente tiene que pedir el
+            // codigo y reintentar con el.
+            $limite = $e->codigo === 'two_factor_rate_limited';
+
+            return response()->json([
+                'success' => false,
+                'error' => $e->codigo,
+                'message' => $e->getMessage(),
+            ], $limite ? 429 : 401);
         } catch (Exception $e) {
             $statusCode = $e->getMessage() === 'Usuario inactivo.' ? 401 : 401;
 

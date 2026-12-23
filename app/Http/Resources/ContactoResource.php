@@ -13,6 +13,16 @@ class ContactoResource extends JsonResource
             'id' => $this->id,
             'entidad_id' => $this->entidad_id,
             'entidad_nombre' => $this->entidad_nombre ?? $this->entidad?->nombre,
+            // The labels of the contact: the word that answered the
+            // campaign (Captar, Contestar, Seguimiento o Presupuestos).
+            'etiquetas' => collect($this->etiquetas ?? [])
+                ->map(fn ($etiqueta) => [
+                    'id' => $etiqueta['id'] ?? null,
+                    'nombre' => $etiqueta['nombre'] ?? null,
+                    'estado' => $etiqueta['estado'] ?? null,
+                ])
+                ->values()
+                ->all(),
             'nombres' => $this->nombres,
             'apellidos' => $this->apellidos,
             'area' => $this->area,

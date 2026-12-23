@@ -16,6 +16,62 @@ API-first CRM backend for Tecnoinnsoft. Receives webhook registrations from a di
 - **Queue / Cache / Session**: All default to `database` driver
 - **Locale**: `es` (Spanish); Faker locale `es_ES`
 
+## ⛔ `minerva` ES LA BASE DE PRODUCCIÓN — no se toca
+
+`minerva` es la base de PRODUCCIÓN (mientras no haya VPS). **Nunca** se corre
+`migrate:fresh`, `migrate:reset`, `migrate:rollback` ni `db:wipe` contra ella:
+borra las empresas con su NIT y dominio, los contactos, las oportunidades, la
+campaña y los permisos. El 22-dic-2026 un `migrate:fresh --force` la vació.
+
+**Reglas:**
+
+- **Después de editar el CRM, recarga el FPM**: el opcache tiene
+  `validate_timestamps=Off`, así que el archivo nuevo NO se sirve hasta que el
+  proceso se recargue (`kill -USR2` al master). Un fix que solo está en el
+  archivo sigue sirviendo el código viejo: el 23-dic un `Undefined variable`
+  estuvo en producción 40 minutos y dejó el login en 502.
+- **Nunca leas el log entero**: `laravel.log` llegó a 274 MB y un `awk`/`grep`
+  sobre el archivo **toma el lock** → cada request que loguea se bloquea → el
+  pool del FPM se satura → la API se cae. Usá `tail -c` o `tail -n`.
+- El canal de log es `daily` (no `single`): el archivo se rota solo y no engorda
+  (sobre el bind mount de Windows, escribir en un archivo enorme cuesta
+  segundos).
+- **No corras la suite contra la base de producción**: `phpunit` lee miles de
+  archivos por el bind mount de Windows y lo deja wedged (4 s por archivo, carga
+  19) → la API se cae. Las pruebas van contra `crm_testing_mine`.
+- Las pruebas van contra la base AISLADA: `crm_testing_mine` (nunca `crm_testing`,
+  que es compartida entre sesiones de agente: dos suites en paralelo se borran las
+  tablas).
+  ```
+  docker exec -u www-data minerva-backend vendor/bin/phpunit -c /var/www/html/phpunit.local.xml <archivos>
+  ```
+  (el `phpunit.local.xml` va DENTRO del contenedor; el bind mount no incluye la raíz
+  del repo. Sin BOM: PowerShell 5.1 mete BOM y PHPUnit no lee el XML.)
+- Hay una **guarda en el código** (`App\Providers\DatabaseGuardServiceProvider`,
+  `config/database_guard.php`): los comandos destructivos solo corren contra una
+  base cuyo nombre parezca de pruebas; contra `minerva` se niegan con un mensaje
+  que dice qué hacer. Se abre a propósito con `ALLOW_DESTRUCTIVE_DB_OPS=1`
+  (queda en el log).
+- `db:seed` NO está bloqueado: el entrypoint lo corre en cada arranque y el deploy
+  lo corre con `--class=PermisoSeeder`.
+- El usuario de base de datos de la app **debe** quedar sin privilegio `DROP`
+  (capa que no se puede saltear con `--force`): ninguna de las 109 migraciones
+  necesita `DROP` en el camino de adelante (los `dropColumn` están en los `down()`).
+  - `minerva_app` → la app (el `.env` del contenedor). Puede leer, escribir,
+    crear y alterar; **MySQL le niega el DROP**.
+  - `minerva_test` → la suite (en `phpunit.local.xml`, DENTRO del contenedor).
+    Todo privilegio, pero solo sobre `crm_testing_mine` / `crm_testing`.
+  - `root` → solo para el maintenance (respaldos, migraciones manuales).
+  - Las claves están en el `.env` del host (`D:\desarrollo\crm-laravel\.env`) y
+    en `phpunit.local.xml` dentro del contenedor. **No van a git.**
+- El `.env` de `minerva` va en modo producción: `APP_ENV=production` y
+  `APP_DEBUG=false` (con debug on, una página de error tardaba 100 s y salía
+  como 504, y filtraba la estructura). Para depurar: cambiarlos y recargar.
+- Si alguna vez hay que hacer una operación destructiva A PROPÓSITO:
+  `ALLOW_DESTRUCTIVE_DB_OPS=1` (la guarda lo deja pasar y lo anota en el log)
+  **y** con un usuario que tenga el privilegio (o contra una base de pruebas).
+
+
 ## Architecture & entrypoints
 
 - **HTTP entry**: `public/index.php` → `bootstrap/app.php`

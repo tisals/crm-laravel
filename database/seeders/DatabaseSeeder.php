@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
             MergeDuplicateEntitiesSeeder::class,   // FUSIONA duplicados generados durante OportunidadCsvSeeder
             UsuarioAppPermisosSeeder::class,       // Admin wildcard para las 11 apps (janus-apps-canonicalization T1.1)
             AdminUserUpdatedWebhookSeeder::class,  // janus-apps-canonicalization T1.2 — E7 user.updated dispatch post-seed
+            EtiquetasInicialesSeeder::class,      // Las areas que pregunta el correo (Captar, Contestar, Seguimiento, Presupuestos)
         ]);
     }
 }

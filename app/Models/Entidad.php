@@ -30,6 +30,7 @@ class Entidad extends Model
         'identificacion',
         'nombre',
         'nombre_comercial',
+        'empresa_id',
         'linea_negocio',
         'direccion',
         'ciudad_cod',
@@ -45,6 +46,21 @@ class Entidad extends Model
         'webhook_url',
         'webhook_secret',
         'webhook_enabled',
+        // The enrichment annex (the company's public data). It is written
+        // by the pipeline, but whoever can ADMINISTER the enrichment can
+        // CORRECT it (the registry does not publish the risk class of
+        // every company, for example).
+        'ciiu_codigo',
+        'ciiu_codigos',
+        'clase_riesgo_ul_num',
+        'clase_riesgo_ul_desc',
+        'sector_economico',
+        'camara_comercio',
+        'matricula',
+        'sigla',
+        'tipo_sociedad',
+        'organizacion_juridica',
+        'estado_registro',
         'created_by',
         'updated_by',
     ];

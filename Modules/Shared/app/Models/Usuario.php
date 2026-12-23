@@ -20,11 +20,17 @@ class Usuario extends Authenticatable
     protected $fillable = [
         'nombre',
         'email',
+        // El telefono, para entrar con el (ver TelefonoNormalizador).
+        'telefono',
+        'telefono_normalizado',
         'password_hash',
         'rol_id',
         'estado',
         'created_by',
         'updated_by',
+        // El segundo factor por correo.
+        'two_factor_enabled',
+        'two_factor_email',
     ];
 
     protected $hidden = [
@@ -35,6 +41,7 @@ class Usuario extends Authenticatable
     {
         return [
             'password_hash' => 'hashed',
+            'two_factor_enabled' => 'boolean',
         ];
     }
 

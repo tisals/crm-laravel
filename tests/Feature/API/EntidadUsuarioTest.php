@@ -189,19 +189,25 @@ class EntidadUsuarioTest extends TestCase
     }
 
     #[Test]
-    public function deassign_nonexistent_returns_404(): void
+    public function deassign_nonexistent_is_idempotent(): void
     {
         $auth = $this->createAdminUser();
         $entidad = Entidad::factory()->create();
         $ventas = $this->createVentasUser();
 
+        // Quitar un vinculo que no existe es un OK, no un error: el
+        // front llama a este endpoint para dejar el estado como quiere y
+        // no debe romperse porque ya estaba como queria. (El endpoint lo
+        // devuelve 200 a proposito; este test pedia 404 y fallaba desde
+        // antes de los cambios del rol.)
         $response = $this->withHeader('Authorization', 'Bearer '.$auth['token'])
             ->deleteJson('/api/v1/entidad-usuario', [
                 'usuario_id' => $ventas['usuario']->id,
                 'entidad_id' => $entidad->id,
             ]);
 
-        $response->assertStatus(404);
+        $response->assertStatus(200);
+        $response->assertJsonPath('success', true);
     }
 
     #[Test]

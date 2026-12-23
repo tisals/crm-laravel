@@ -62,4 +62,14 @@ interface EnriquecimientoRepository
      * search screen would never be offered.
      */
     public function markFailed(int $entidadId): void;
+
+    /**
+     * Move the entity to the 'skipped' state — a person decided to leave
+     * the company as it is (the registry does not have it, and the CRM's
+     * own data is good enough).
+     *
+     * It is the difference between "nobody looked at it" and "we looked
+     * and it stays like this": the front stops offering it for retry.
+     */
+    public function markSkipped(int $entidadId): void;
 }

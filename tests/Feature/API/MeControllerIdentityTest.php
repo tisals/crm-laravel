@@ -24,10 +24,11 @@ use Tests\TestCase;
  *   - Returns bundle with user + apps + permisos + scope_label
  *   - Cache hit second call (no DB re-read)
  *   - Stale snapshot triggers recompute (is_stale=1 → fresh payload)
- *   - scope_label is always 'v2' (forward-compat contract): the
+ *   - scope_label is always 'v5' (forward-compat contract): the
  *     entities of the bundle ARE the tenants of the user and each one
  *     carries its apps (the slugs), which is what the SSO broker of
- *     Mercury reads.
+ *     Mercury reads. v3 adds the scope by role: the role that manages an
+ *     app reaches the whole client list of that app.
  */
 class MeControllerIdentityTest extends TestCase
 {
@@ -130,14 +131,14 @@ class MeControllerIdentityTest extends TestCase
             ->getJson('/api/v1/me/identity');
 
         $response->assertStatus(200)
-            ->assertJsonPath('data.scope_label', 'v2');
+            ->assertJsonPath('data.scope_label', 'v5');
 
         // /me/permisos also returns scope_label
         $response2 = $this->withHeader('Authorization', 'Bearer '.$token)
             ->getJson('/api/v1/me/permisos');
 
         $response2->assertStatus(200)
-            ->assertJsonPath('data.scope_label', 'v2');
+            ->assertJsonPath('data.scope_label', 'v5');
     }
 
     #[Test]
@@ -153,7 +154,7 @@ class MeControllerIdentityTest extends TestCase
         // Snapshot row exists.
         $this->assertDatabaseHas('user_identity_snapshot', [
             'user_id' => $user->id,
-            'scope_label' => 'v2',
+            'scope_label' => 'v5',
             'is_stale' => 0,
         ]);
 
@@ -221,7 +222,7 @@ class MeControllerIdentityTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.scope_label', 'v2')
+            ->assertJsonPath('data.scope_label', 'v5')
             ->assertJsonStructure([
                 'data' => [
                     'permisos',

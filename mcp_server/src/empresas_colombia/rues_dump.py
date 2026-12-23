@@ -250,11 +250,12 @@ def digito_verificacion(nit: str) -> str:
     total = sum(int(digits[len(digits) - 1 - i]) * DIAN_DV_WEIGHTS[i] for i in range(9))
     resto = 11 - (total % 11)
 
-    if resto == 10:
+    # Un resto >= 10 no es un digito: vale 0. Ojo, el resto 11 (la suma
+    # es multiplo de 11) tambien es 0 y NO 1: asi esta el NIT de la casa
+    # (900935453-0), y con el 1 la consulta al registro se hacia con un
+    # numero que no existe.
+    if resto >= 10:
         return "0"
-
-    if resto == 11:
-        return "1"
 
     return str(resto)
 

@@ -68,7 +68,7 @@ class FrioTrackingController extends Controller
         $campania = FrioCampania::find($suscriptor->campania_id);
         $tipo = $datos['tipo'];
 
-        $this->registrar($suscriptor, $datos, FrioEvento::CLIC);
+        $this->registrar($suscriptor, $datos, $this->eventoDe($datos));
 
         // The unsubscribe: the suppression is immediate and forever.
         if ($tipo === TokenTrackingService::TIPO_BAJA) {
@@ -132,7 +132,10 @@ class FrioTrackingController extends Controller
      */
     private function responder(Request $request, int $estado, array $datos, ?string $destino = null, ?string $confirmacion = null): JsonResponse|RedirectResponse|Response
     {
-        if (! $this->esNavegador($request)) {
+        // El one-click (el POST del cliente de correo) nunca recibe una
+        // pagina: el cliente espera un 200 y nada mas. Ni una redireccion
+        // ni una vista.
+        if (! $this->esNavegador($request) || $request->isMethod('POST')) {
             return response()->json($datos, $estado);
         }
 
@@ -151,6 +154,25 @@ class FrioTrackingController extends Controller
     private function esNavegador(Request $request): bool
     {
         return str_contains(strtolower((string) $request->header('Accept')), 'text/html');
+    }
+
+    /**
+     * The event that the link leaves behind.
+     *
+     * A baja is NOT a clic. The panel counts the two apart (the person
+     * who answers is a lead, the one who leaves is a loss), and the
+     * unsubscribe used to be counted as a click: the number of bajas of
+     * the campaign was structurally zero and the clicks were inflated.
+     *
+     * @param  array<string, mixed>  $datos
+     */
+    private function eventoDe(array $datos): string
+    {
+        if (($datos['tipo'] ?? null) === TokenTrackingService::TIPO_BAJA) {
+            return FrioEvento::BAJA;
+        }
+
+        return FrioEvento::CLIC;
     }
 
     /**
@@ -213,11 +235,30 @@ class FrioTrackingController extends Controller
             return strtr($paso->cta_url, [
                 '{{DIAGNOSTICO_LINK}}' => (string) ($campania->diagnostico_url ?? ''),
                 '{{CALENDAR_LINK}}' => (string) ($campania->agenda_url ?? ''),
+                '{{CONTESTAR_LINK}}' => $this->mailtoDeRespuesta($campania),
                 '{{AUTORIZAR_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_AUTORIZAR, $dominio),
                 '{{BOLETIN_LINK}}' => $this->tokens->url($suscriptor, TokenTrackingService::TIPO_BOLETIN, $dominio),
             ]);
         }
 
         return $campania->diagnostico_url;
+    }
+
+    /**
+     * The mailto of the FIRST ask: the campaign asks for ONE WORD and the
+     * button opens the mail client with the subject ready.
+     */
+    private function mailtoDeRespuesta(FrioCampania $campania): string
+    {
+        $cuenta = $campania->cuentaCorreo;
+        $destino = (string) ($cuenta?->reply_to ?: $cuenta?->remitente_email ?: '');
+
+        if ($destino === '') {
+            return '';
+        }
+
+        $asunto = 'Contestar: Captar, Contestar, Seguimiento o Presupuestos';
+
+        return 'mailto:'.$destino.'?subject='.rawurlencode($asunto);
     }
 }

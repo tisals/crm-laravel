@@ -26,4 +26,7 @@ enum ServiceResultStatus: string
 
     /** EMIT_EMPRESAS_ENRIQUECIMIENTO=false short-circuited the flow. */
     case SkippedKillSwitch = 'skipped_kill_switch';
+
+    /** A person decided to leave the company as it is (no registry data). */
+    case Skipped = 'skipped';
 }

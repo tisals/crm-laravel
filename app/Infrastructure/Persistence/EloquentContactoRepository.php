@@ -27,6 +27,12 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
 
     protected function mapModelToEntity(Model $model): mixed
     {
+        // The labels travel with the contact: the screen shows them and the
+        // segment (who answered "Contestar") is what the campaign filters on.
+        if (method_exists($model, 'loadMissing')) {
+            $model->loadMissing('etiquetas');
+        }
+
         return ContactoEntity::fromArray($model->toArray());
     }
 
@@ -56,7 +62,8 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
 
         return $model->newQuery()
             ->leftJoin('entidad', 'contacto.entidad_id', '=', 'entidad.id')
-            ->select('contacto.*', 'entidad.nombre as entidad_nombre');
+            ->select('contacto.*', 'entidad.nombre as entidad_nombre')
+            ->with('etiquetas');
     }
 
     public function paginate(int $perPage = 15, ?string $search = null, array $filters = [], ?string $sortBy = null, ?string $sortOrder = 'desc'): LengthAwarePaginator
@@ -92,9 +99,26 @@ class EloquentContactoRepository extends BaseRepository implements ContactoRepos
                 ->aplicarEntidades($query, $marcaPedida, 'contacto.entidad_id');
         }
 
+        // The filter by LABEL: the segment of the campaign (the area that
+        // answered the email). It is not a column of the contact: it comes
+        // from the pivot, so it has to travel as a WHERE EXISTS.
+        $etiqueta = $filters['etiqueta'] ?? null;
+
+        if (is_string($etiqueta) && $etiqueta !== '') {
+            $query->whereExists(function ($q) use ($etiqueta) {
+                $q->selectRaw('1')
+                    ->from('contacto_etiqueta')
+                    ->join('etiquetas', 'etiquetas.id', '=', 'contacto_etiqueta.etiqueta_id')
+                    ->whereColumn('contacto_etiqueta.contacto_id', 'contacto.id')
+                    ->where('etiquetas.nombre', $etiqueta)
+                    ->whereNull('etiquetas.deleted_at');
+            });
+        }
+
         // The parent applies every key as a column of the table, and
-        // tenant_id is not one: it is already resolved above.
-        unset($filters['tenant_id']);
+        // tenant_id is not one: it is already resolved above. Neither is
+        // the label.
+        unset($filters['tenant_id'], $filters['etiqueta']);
 
         return parent::applyFilters($query, $filters);
     }

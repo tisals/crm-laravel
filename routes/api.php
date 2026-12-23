@@ -60,6 +60,14 @@ Route::prefix('v1')->group(function () {
         ->name('frio.tracking.apertura');
     Route::get('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
         ->name('frio.tracking.clic');
+    // The SAME link, but the way the MAIL CLIENT asks for it: Gmail and
+    // Outlook show a native "Unsubscribe" button that works without
+    // opening the message, and the client sends a POST to the address
+    // that the message declares in `List-Unsubscribe`. Without this route
+    // the button does nothing and the person has to hunt the link in the
+    // footer (and complain).
+    Route::post('/frio/tracking/{token}', [FrioTrackingController::class, 'clic'])
+        ->name('frio.tracking.clic.post');
 
     // The events of the TIS funnel (the digital diagnostic).
     // The plugin sends the payload signed with HMAC-SHA256 and the CRM
@@ -163,6 +171,10 @@ Route::prefix('v1')->group(function () {
             Route::put('/usuarios/{id}', [UsuarioController::class, 'update'])->name('usuarios.update');
             Route::delete('/usuarios/{id}', [UsuarioController::class, 'destroy'])->name('usuarios.destroy');
             Route::put('/usuarios/{id}/status', [UsuarioController::class, 'toggleStatus'])->name('usuarios.toggle-status');
+            // The entities a user is assigned to: the form of the user has
+            // to show the links it is going to change (and a client reaches
+            // the apps of its brand through them).
+            Route::get('/usuarios/{id}/entidades', [EntidadUsuarioController::class, 'porUsuario'])->name('usuarios.entidades');
         });
 
         // Seguridad Dashboard

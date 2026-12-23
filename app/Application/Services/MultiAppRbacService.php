@@ -167,6 +167,38 @@ class MultiAppRbacService
             return true;
         }
 
+        // 2b. The role the person holds IN THAT APP.
+        //
+        // The roles per app are not only what the app reads: giving
+        // someone the role of an app's administrator has to open that
+        // app's screens in the CRM too. Without this, the person could
+        // administer the app from the outside and the CRM's own screens
+        // of that app said he had no permission (and, on a GET, answered
+        // with an empty list instead of saying so).
+        if ($appId !== null) {
+            $rolEnLaApp = $conn
+                ->table('usuario_app_rol as uar')
+                ->join('roles as r', 'r.id', '=', 'uar.rol_id')
+                ->where('uar.usuario_id', $userId)
+                ->where('uar.app_id', $appId)
+                ->whereNull('uar.deleted_at')
+                ->whereNull('r.deleted_at')
+                ->value('uar.rol_id');
+
+            if ($rolEnLaApp !== null) {
+                $hasRolDeLaApp = $conn
+                    ->table('permisos')
+                    ->where('rol_id', $rolEnLaApp)
+                    ->whereIn('vista', [$vista, '*'])
+                    ->whereNull('deleted_at')
+                    ->exists();
+
+                if ($hasRolDeLaApp) {
+                    return true;
+                }
+            }
+        }
+
         // 3. App-scoped override (only when appId is known).
         if ($appId !== null) {
             $hasScoped = $conn

@@ -54,4 +54,15 @@ class Contacto extends Model
     {
         return $this->belongsTo(Persona::class, 'persona_id');
     }
+
+    /**
+     * The labels of the contact: the word that answered the campaign
+     * (Captar, Contestar, Seguimiento o Presupuestos), placed by hand after
+     * reading the reply in the mailbox. They are what lets a campaign
+     * segment who said what.
+     */
+    public function etiquetas()
+    {
+        return $this->belongsToMany(Etiqueta::class, 'contacto_etiqueta', 'contacto_id', 'etiqueta_id');
+    }
 }

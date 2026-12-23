@@ -36,6 +36,7 @@ class AsignarComercialesCommand extends Command
         {--tecnoinnsoft=innovacionydesarrollo.tis@gmail.com : The commercial of the Tecnoinnsoft line}
         {--deseguridad=direccion.tis@gmail.com : The commercial of the Deseguridad (safe-health) line}
         {--criterio=alguna : alguna, ultima or mayor}
+        {--solo= : Devolverle la cartera a UN usuario, SIN tocar la de los demas (se suma, no se reemplaza)}
         {--simular : Report what would change without writing anything}';
 
     protected $description = 'Asigna las entidades al comercial de su linea de negocio (multitenant: una entidad puede estar en dos carteras)';
@@ -65,6 +66,18 @@ class AsignarComercialesCommand extends Command
 
         $simular = (bool) $this->option('simular');
 
+        // El modo SOLO: se le devuelve la cartera a UN usuario (la de su
+        // linea) y NO se toca la de los demas. Es el modo de
+        // recuperacion: cuando una cartera se pierde (un reset de la
+        // base), se le devuelve a esa persona SIN moverle el trabajo a
+        // los otros.
+        $solo = trim((string) $this->option('solo'));
+        $soloUsuario = $solo === '' ? null : $this->usuario($solo);
+
+        if ($solo !== '' && $soloUsuario === null) {
+            return self::FAILURE;
+        }
+
         $this->info("Asignando por linea de negocio (criterio: {$criterio})...");
 
         $enTecnologia = 0;
@@ -93,6 +106,33 @@ class AsignarComercialesCommand extends Command
                 ->pluck('usuario_id')
                 ->map(fn ($id) => (int) $id)
                 ->all();
+
+            // El modo SOLO: se le SUMA la empresa al usuario pedido y la
+            // cartera de los demas no se toca (ni se borra nada).
+            if ($soloUsuario !== null) {
+                if (! in_array($soloUsuario->id, $comerciales, true)) {
+                    continue;
+                }
+
+                if (in_array($soloUsuario->id, $actual, true)) {
+                    continue;
+                }
+
+                $cambios++;
+
+                if ($simular) {
+                    continue;
+                }
+
+                DB::table('entidad_usuario')->insert([
+                    'entidad_id' => $entidad->id,
+                    'usuario_id' => $soloUsuario->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                continue;
+            }
 
             sort($actual);
             $queridas = $comerciales;
@@ -131,6 +171,10 @@ class AsignarComercialesCommand extends Command
         $this->info('  En las dos marcas: '.$enLasDos.' -> '.$tecnoinnsoft->email.' y '.$deseguridad->email);
         $this->info('  Total de la linea Deseguridad: '.$enDeseguridad);
         $this->info('  Asignaciones que cambian: '.$cambios.($simular ? ' (simulacion)' : ''));
+
+        if ($soloUsuario !== null) {
+            $this->info('  Cartera devuelta SOLO a '.$soloUsuario->email.' (la de los demas no se toco).');
+        }
 
         return self::SUCCESS;
     }

@@ -49,8 +49,23 @@ class GetMyIdentityUseCase
      * v2: the entities of the bundle ARE the tenants of the user, and
      * each one carries its apps (the slugs): that is what the SSO
      * membership check of Mercury reads.
+     *
+     * v3: the role that manages an app (the psychologist leader of the
+     * BRP assistance) reaches the WHOLE client list of that app, not the
+     * entities someone happened to link it to.
+     *
+     * v4: the app-scoped permissions of the union are the ones of the
+     * user (the join used to bring the grants of every user of the app).
+     *
+     * v5: every app carries the role the user has IN IT (`rol`), in the
+     * vocabulary of that app: the apps decide with it whether the user
+     * sees everything or only his own.
+     *
+     * It is bumped when the rules change: the snapshots of the previous
+     * shape do not serve and the cache is a different key, so no one is
+     * answered with the old bundle.
      */
-    private const SCOPE_LABEL = 'v2';
+    private const SCOPE_LABEL = 'v5';
 
     public function __construct(
         private IdentidadTenantService $identidad,
@@ -101,6 +116,12 @@ class GetMyIdentityUseCase
      * The cache lives 5 minutes: a change of the rules must not be masked
      * by it (the refresh of the snapshot recomputes, but a cached bundle
      * would be served instead).
+     *
+     * It ALSO invalidates the SNAPSHOT, which is where the bundle comes
+     * from. Without that, the read model survived a change of the role
+     * (or of the entities) marked as fresh, and the next read served the
+     * OLD bundle: the app did not see the new role, and the webhook to
+     * Mercury pushed the old one.
      */
     public function forgetCached(int $userId): void
     {
@@ -108,6 +129,15 @@ class GetMyIdentityUseCase
             Cache::forget(self::CACHE_KEY_PREFIX."{$userId}:".self::SCOPE_LABEL);
         } catch (Throwable $e) {
             Log::warning('identity.cache.forget_failed', [
+                'user_id' => $userId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            UserIdentitySnapshot::where('user_id', $userId)->update(['is_stale' => true]);
+        } catch (Throwable $e) {
+            Log::warning('identity.snapshot.invalidate_failed', [
                 'user_id' => $userId,
                 'error' => $e->getMessage(),
             ]);
@@ -186,10 +216,19 @@ class GetMyIdentityUseCase
             ->pluck('vista')
             ->all();
 
+        // The app-scoped permissions OF THIS USER.
+        //
+        // The join used to filter only by the entity (`eu.usuario_id`), not
+        // by the owner of the grant (`uap.usuario_id`): anyone linked to
+        // an entity with an app active inherited the scoped permissions of
+        // EVERY user of that app, the wildcard of the super admin
+        // included. The commercial who administers Vesta was handing his
+        // grants to every other commercial of the house.
         $scopedPermisos = $conn
             ->table('usuario_app_permisos as uap')
             ->join('app_entidad as ae', 'ae.app_id', '=', 'uap.app_id')
             ->join('entidad_usuario as eu', 'eu.entidad_id', '=', 'ae.entidad_id')
+            ->where('uap.usuario_id', $userId)
             ->where('eu.usuario_id', $userId)
             ->where('ae.estado', 'Activo')
             ->whereNull('uap.deleted_at')

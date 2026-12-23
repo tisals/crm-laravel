@@ -34,11 +34,25 @@ class GetMyAppsUseCase
 
     public function execute(int $userId): array
     {
-        $cacheKey = self::CACHE_PREFIX."{$userId}:v2";
+        // The version segment is bumped when the rules change (the scope by
+        // role of a psychologist leader): a cached answer of the previous
+        // shape would keep the old list for five minutes.
+        $cacheKey = self::CACHE_PREFIX."{$userId}:v4";
 
         return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($userId) {
             return $this->fetch($userId);
         });
+    }
+
+    /**
+     * Forget the cached apps of a user.
+     *
+     * The role the user holds in an app travels with the list, so a
+     * change of role must not be answered with the previous list.
+     */
+    public function forgetCached(int $userId): void
+    {
+        Cache::forget(self::CACHE_PREFIX."{$userId}:v4");
     }
 
     private function fetch(int $userId): array
@@ -68,6 +82,10 @@ class GetMyAppsUseCase
             'auth_type' => $app['auth_type'],
             'activo' => $app['activo'],
             'entidades_count' => $app['entidades_count'],
+            // The role the user has IN THIS APP: the apps read it to know
+            // whether the user sees everything or only his own.
+            'rol' => $app['rol'] ?? null,
+            'rol_id' => $app['rol_id'] ?? null,
         ], $apps);
 
         return [

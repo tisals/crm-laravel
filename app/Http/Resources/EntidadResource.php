@@ -16,6 +16,9 @@ class EntidadResource extends JsonResource
             'identificacion' => $this->identificacion,
             'nombre' => $this->nombre,
             'nombre_comercial' => $this->nombre_comercial,
+            // The company this brand belongs to (a brand has no tax id of
+            // its own: the NIT is the company's).
+            'empresa_id' => $this->empresa_id,
             'direccion' => $this->direccion,
             'ciudad_cod' => $this->ciudad_cod,
             'dominio' => $this->dominio,

@@ -28,8 +28,13 @@ services:
       # `tecnoinnsoft_crm` queda intacta como rollback target. Cleanup el 2027-02-06:
       # DROP DATABASE tecnoinnsoft_crm.
       - DB_DATABASE=minerva
-      - DB_USERNAME=root
-      - DB_PASSWORD=sailus_root_dev
+      # Las credenciales VIENEN DEL .env (gitignored), no del compose: el
+      # usuario de la app NO tiene privilegio de DROP en MySQL (eso es lo
+      # que impide que un `migrate:fresh` vacie la base, aunque le pasen
+      # --force). Ojo: el `environment:` del compose PISA al .env montado,
+      # asi que si la clave queda aca, el contenedor arranca como root.
+      - DB_USERNAME=${DB_USERNAME:-minerva_app}
+      - DB_PASSWORD=${DB_PASSWORD}
       # DEBT: Redis de Mercurio NO está aún en sailus-shared (solo mariadb).
       # Por eso usamos cache/session/queue=database (drivers default del .env.example)
       # en vez de redis. Cuando Mercurio exponga Redis en sailus-shared, descomentar:
@@ -39,6 +44,9 @@ services:
       #   REDIS_HOST=redis
       #   REDIS_PORT=6379
       #   REDIS_CLIENT=phpredis
+      # Secreto compartido con Mercury para el canje de token por asercion de
+      # servicio (X-Mercurio-Key). Vive en el .env de la raiz (gitignored).
+      - MERCURIO_API_KEY=${MERCURIO_API_KEY:-}
     volumes:
       - ./app:/var/www/html/app
       - ./config:/var/www/html/config
@@ -103,8 +111,13 @@ services:
       - DB_HOST=mariadb
       - DB_PORT=3306
       - DB_DATABASE=minerva
-      - DB_USERNAME=root
-      - DB_PASSWORD=sailus_root_dev
+      # Las credenciales VIENEN DEL .env (gitignored), no del compose: el
+      # usuario de la app NO tiene privilegio de DROP en MySQL (eso es lo
+      # que impide que un `migrate:fresh` vacie la base, aunque le pasen
+      # --force). Ojo: el `environment:` del compose PISA al .env montado,
+      # asi que si la clave queda aca, el contenedor arranca como root.
+      - DB_USERNAME=${DB_USERNAME:-minerva_app}
+      - DB_PASSWORD=${DB_PASSWORD}
     volumes:
       - ./app:/var/www/html/app
       - ./config:/var/www/html/config
@@ -140,6 +153,30 @@ services:
       - VITE_API_BASE_URL=http://localhost:8001/api/v1
     networks:
       - dev
+
+  # El MCP del REGISTRO PÚBLICO (FastMCP en Python, carpeta mcp_server/).
+  # El CRM lo consulta en http://minerva-mcp:8000 para enriquecer las
+  # empresas (NIT, CIIU, clase de riesgo, sector). NO lo levanta el
+  # entrypoint del CRM: si este servicio falta, el enriquecimiento falla
+  # para TODAS las empresas y no hay forma de recuperarlo desde la app
+  # (el `--dry-run` del comando de enriquecimiento sale antes de tocar el
+  # registro, asi que no lo delata).
+  mcp:
+    build:
+      context: ./mcp_server
+      dockerfile: Dockerfile
+    container_name: minerva-mcp
+    environment:
+      - MCP_TRANSPORT=http
+      - MCP_PORT=8000
+      - DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json
+    # Sin puerto publicado: el CRM lo alcanza por la red `dev` (el 8010
+    # ya lo tiene otro proyecto).
+    networks:
+      - dev
+    # Sin esto el contenedor NO vuelve solo despues de un reinicio de la
+    # maquina (los `restart: no` hay que levantarlos a mano).
+    restart: unless-stopped
 
 networks:
   dev:

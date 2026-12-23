@@ -281,6 +281,133 @@ class EnriquecerEmpresaService
     }
 
     /**
+     * Leave the company as it is — and enrich it with what the registry
+     * knows about its tax id.
+     *
+     * The person in front of the screen says: "this is the company, with
+     * THIS name; take the rest of the data". Two situations, one action:
+     *
+     *   - The entity carries a tax id: the registry resolves it EXACTLY,
+     *     so the company is enriched with its own data even when the
+     *     registry's razón social does not look alike (the company may
+     *     have been renamed, or the CRM carries the brand name). The name
+     *     is NOT changed: the enrichment never overwrites it.
+     *   - It does not: the company stays as it is and stops being offered
+     *     for retry (nobody has to decide about it again).
+     */
+    public function dejarComoEsta(int $entidadId): ServiceResult
+    {
+        $nit = $this->nitPropio($entidadId);
+
+        if ($nit === null) {
+            $this->repository->markSkipped($entidadId);
+            $this->logDecision('skipped', 'persona', 0, 'sin-nit', $entidadId);
+
+            return new ServiceResult(ServiceResultStatus::Skipped);
+        }
+
+        try {
+            $raw = $this->mcp->consultarEnriquecida($nit);
+        } catch (McpServerUnavailable $e) {
+            $this->mcpFailure('consultar_enriquecida', $entidadId, $nit, $e);
+        } catch (Throwable $e) {
+            $this->logger->error('empresa_enrichment.mcp_failure', [
+                'stage' => 'consultar_enriquecida',
+                'entidad_id' => $entidadId,
+                'dominio' => $nit,
+                'error' => $e->getMessage(),
+            ]);
+
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        // The registry does not know that tax id either: the company stays
+        // as it is (that is what the person asked for).
+        if ($raw === []) {
+            $this->logger->info('empresa_enrichment.no_match', [
+                'entidad_id' => $entidadId,
+                'query' => $nit,
+            ]);
+            $this->repository->markSkipped($entidadId);
+
+            return new ServiceResult(ServiceResultStatus::Skipped);
+        }
+
+        try {
+            $enriched = $this->hydrateFromMcp((array) $raw);
+        } catch (Throwable $e) {
+            $this->logger->error('empresa_enrichment.payload_decode_failed', [
+                'entidad_id' => $entidadId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return new ServiceResult(ServiceResultStatus::Failed);
+        }
+
+        $tipoPersona = $this->detectTipoPersona($entidadId);
+        $filtered = $this->habeasFilter->apply($enriched, $tipoPersona, null, $entidadId);
+
+        if ($filtered === null) {
+            $this->logger->info('empresa_enrichment.habeas_excluded', [
+                'entidad_id' => $entidadId,
+                'modo' => config('empresas.habeas_data_mode', 'mask'),
+            ]);
+
+            return new ServiceResult(ServiceResultStatus::SkippedHabeas);
+        }
+
+        $enriched = $filtered;
+
+        $decreto = Decreto768Lookup::lookupMany(
+            $enriched->ciiu_codigos,
+            $enriched->ciiu_descripcion !== '' ? [$enriched->ciiu_codigo => $enriched->ciiu_descripcion] : null,
+        );
+        $enriched = $this->applyOverrides($enriched, $decreto);
+
+        $this->repository->upsert($entidadId, $enriched);
+
+        $event = new EmpresaEnriquecidaEvent(
+            $entidadId,
+            $enriched->fuente_origen,
+            $enriched->enriquecido_at,
+            $enriched->enriquecimiento_hash,
+        );
+        Event::dispatch($event);
+
+        $this->logDecision('selection', $enriched->fuente_origen, 1, 'dejar-como-esta', $entidadId, $event->event_id);
+
+        return new ServiceResult(ServiceResultStatus::Enriched, $enriched, $event->event_id);
+    }
+
+    /**
+     * The tax id the entity ALREADY carries, if any.
+     *
+     * The `nit` column is the registry's own number (with its check
+     * digit); `identificacion` is what the CRM shows, and it is the base
+     * of the number for the ones the enrichment did not resolve.
+     */
+    private function nitPropio(int $entidadId): ?string
+    {
+        try {
+            $entidad = \App\Models\Entidad::withTrashed()->find($entidadId);
+
+            if ($entidad === null) {
+                return null;
+            }
+
+            $digitos = preg_replace('/\D/', '', (string) $entidad->nit);
+
+            if ($digitos !== null && strlen($digitos) >= 9) {
+                return $digitos;
+            }
+
+            return $this->detectIdentificacionNit($entidadId);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Search the registry for a company — the manual search of the
      * homonymia screen.
      *

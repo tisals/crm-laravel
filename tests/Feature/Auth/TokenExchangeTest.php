@@ -62,6 +62,17 @@ class TokenExchangeTest extends TestCase
             'entidad_id' => $tenant->id,
         ]);
 
+        // El modelo del equipo: la entidad le da el TENANT, pero las APPS
+        // le llegan por el menu de roles por app. Sin esa fila no alcanza
+        // ninguna app (ni siquiera las de su entidad).
+        DB::table('usuario_app_rol')->insert([
+            'usuario_id' => $usuario->id,
+            'app_id' => $appId,
+            'rol_id' => $rol->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $response = $this->postJson('/api/v1/auth/token-exchange', [
             'email' => 'comercial@tecnoinnsoft.dev',
             'password' => 'correct-horse-battery-staple',

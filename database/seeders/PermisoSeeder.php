@@ -42,6 +42,10 @@ class PermisoSeeder extends Seeder
             'pipelines.etapas' => ['index', 'store', 'show', 'update', 'destroy'],
             'apps' => ['index', 'store', 'show', 'update', 'destroy'],
             'apps.entidades' => ['index'],
+            // La pantalla de roles POR APP (quien llega a la app y que rol
+            // tiene en ella) y la asignacion de ese rol.
+            'apps.roles' => ['index'],
+            'usuarios.apps.rol' => ['store', 'destroy'],
             'entidad.apps' => ['index', 'assign', 'remove'],
             'me' => ['index'],
             'me.apps' => ['index'],
@@ -57,8 +61,54 @@ class PermisoSeeder extends Seeder
 
         $roles = Rol::whereNotIn('nombre', ['SuperAdmin', 'Admin'])->get();
 
+        // The roles that CONSULT: the client of a brand (it sees its own
+        // company), the psychologist leader of the BRP program (it sees
+        // all the clients of Vesta) and the psychologist who attends the
+        // clients assigned to it. They get the screens of reading and
+        // nothing that writes, and they do not get the administration of
+        // the CRM (users, roles, the permission matrix) nor the cold
+        // campaigns, which are ours.
+        $vistasDeConsulta = [
+            'me' => ['index'],
+            'me.apps' => ['index'],
+            'me.apps.permisos' => ['index'],
+            'me.identity' => ['index'],
+            'me.permisos' => ['index'],
+            'entidad' => ['index', 'show'],
+            'contacto' => ['index', 'show'],
+            'personas' => ['index', 'show'],
+            'oportunidades' => ['index', 'show'],
+            'seguimientos' => ['index', 'show'],
+            'servicios' => ['index', 'show'],
+            'cuentas' => ['index', 'show'],
+            'productos' => ['index', 'show'],
+            'maestros' => ['index', 'show'],
+            'ciudades' => ['index', 'show'],
+            'etiquetas' => ['index', 'show'],
+            'apps' => ['index', 'show'],
+            'apps.entidades' => ['index'],
+            'entidad.apps' => ['index'],
+        ];
+
         foreach ($roles as $rol) {
-            foreach ($vistas as $vista => $acciones) {
+            // "Sin acceso" no es un tipo de usuario: es lo que el menu de
+            // roles por app ofrece para QUITARLE una app a alguien que la
+            // heredaria. No abre nada, ni aqui ni en ninguna parte.
+            if ($rol->es_bloqueo) {
+                continue;
+            }
+
+            $vistasDelRol = in_array($rol->nombre, ['Cliente', 'Psicólogo líder', 'Psicólogo'], true) ? $vistasDeConsulta : $vistas;
+
+            // "Administrador de app" is a role that only says something
+            // when it is assigned PER APP (the N:M of `usuario_app_rol`).
+            // As a global role it must not open the administration of the
+            // CRM: it gets the screens of reading and nothing else.
+            if ($rol->nombre === 'Administrador de app') {
+                $vistasDelRol = $vistasDeConsulta;
+            }
+
+            foreach ($vistasDelRol as $vista => $acciones) {
                 foreach ($acciones as $accion) {
                     Permiso::firstOrCreate([
                         'rol_id' => $rol->id,

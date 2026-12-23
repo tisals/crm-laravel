@@ -13,7 +13,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
- * PR3 of `complementar-entidad` — work-unit 3.9 (RED).
+ * PR3 of `complementar-entidad` â€” work-unit 3.9 (RED).
  *
  * Verifies the Eloquent adapter fulfils the repository port:
  *   - upsert: completes the entity's own columns
@@ -257,6 +257,107 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
     }
 
     #[Test]
+    public function upsert_llena_el_nit_del_crm_cuando_esta_vacio(): void
+    {
+        // The NIT the registry resolves has to land on the field the CRM
+        // SHOWS and validates (`identificacion`), not only on `nit`: a NIT
+        // nobody can see is a NIT the owner has to type by hand.
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => null,
+            'nombre' => 'ACERO S.A.S.',
+        ]);
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACERO S.A.S.',
+            'nit' => '901234567',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6201',
+            'ciiu_descripcion' => 'Programacion',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-12-17T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('c', 64),
+        ]));
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('901234567', $row->identificacion, 'El NIT tiene que verse en el CRM.');
+        $this->assertSame('901234567', $row->nit);
+    }
+
+    #[Test]
+    public function upsert_no_pisa_una_identificacion_que_ya_existe(): void
+    {
+        // The entity already carries an identification: it wins. The
+        // registry's NIT goes to its own column.
+        $entidad = $this->makeEntidad();
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACME S.A.S.',
+            'nit' => '999888777',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6202',
+            'ciiu_descripcion' => 'Desarrollo',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-12-17T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('d', 64),
+        ]));
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertSame('900123456-7', $row->identificacion);
+        $this->assertSame('999888777', $row->nit);
+    }
+
+    #[Test]
+    public function upsert_no_toma_un_nit_que_ya_tiene_otra_entidad(): void
+    {
+        // The identification is unique: two entities cannot carry the same
+        // NIT. When the registry's NIT already belongs to somebody else,
+        // this entity keeps its (empty) identification and the NIT stays in
+        // its own column. Those two entities are a homonymy for the merge.
+        Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => '901234567',
+            'nombre' => 'LA OTRA S.A.S.',
+        ]);
+
+        $entidad = Entidad::create([
+            'tipo_persona' => 'Juridica',
+            'tipo_id' => 'NIT',
+            'identificacion' => null,
+            'nombre' => 'ACERO S.A.S.',
+        ]);
+
+        $this->repo()->upsert($entidad->id, EmpresaEnriquecida::fromArray([
+            'razon_social' => 'ACERO S.A.S.',
+            'nit' => '901234567',
+            'numero_empleados' => 0,
+            'ciiu_codigo' => '6201',
+            'ciiu_descripcion' => 'Programacion',
+            'clase_riesgo_num' => 1,
+            'clase_riesgo_desc' => 'I',
+            'sector_economico' => 'Servicios',
+            'fuente_origen' => 'rues',
+            'enriquecido_at' => '2026-12-17T12:00:00Z',
+            'enriquecimiento_hash' => str_repeat('e', 64),
+        ]));
+
+        $row = Entidad::find($entidad->id);
+
+        $this->assertNull($row->identificacion, 'No puede repetirse una identificacion.');
+        $this->assertSame('901234567', $row->nit, 'El NIT igual queda en su columna.');
+    }
+
+    #[Test]
     public function find_by_entidad_id_returns_null_when_the_entity_does_not_exist(): void
     {
         $this->assertNull($this->repo()->findByEntidadId(999999));
@@ -328,7 +429,7 @@ class EloquentEnriquecimientoRepositoryTest extends TestCase
         $this->assertTrue($repo->needsSelection($entidad->id));
     }
 
-    // ── markFailed ───────────────────────────────────────────────────────
+    // â”€â”€ markFailed â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     #[Test]
     public function mark_failed_marks_a_pending_entity_as_failed(): void
