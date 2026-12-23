@@ -32,7 +32,7 @@ class UsuarioController extends Controller
     {
         $perPage = min($request->input('per_page', 15), 100);
         $search = $request->input('search');
-        $filters = $request->only(['estado', 'rol_id']);
+        $filters = $request->only(['estado', 'rol_id', 'categoria']);
 
         $result = $this->indexUseCase->execute($perPage, $search, $filters);
 

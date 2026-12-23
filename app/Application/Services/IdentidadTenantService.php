@@ -301,17 +301,54 @@ class IdentidadTenantService
     }
 
     /**
+     * The role the user holds in the apps of ONE tenant.
+     *
+     * The tenant has several apps and the role can be different in each
+     * one (a psychologist in Vesta, a commercial in Minerva). The one
+     * that counts is the EXPLICIT one (`usuario_app_rol`): if the user
+     * has a role assigned in any of the tenant's apps, that is his role
+     * there; otherwise the global role (the same fallback the apps do).
+     *
+     * @param  array<int, string>  $apps  the slugs of the tenant's apps
+     * @return array{rol: string, rol_id: int}
+     */
+    private function rolDelTenant($conn, int $userId, array $apps, int $rolId): array
+    {
+        foreach ($apps as $slug) {
+            $rol = $this->rolDeLaApp($conn, $userId, $slug, $rolId);
+            $global = $this->rolNombre($conn, $rolId);
+
+            // The explicit one (the N:M) wins over the global fallback.
+            if ($rol['rol'] !== $global) {
+                return $rol;
+            }
+        }
+
+        return [
+            'rol' => $this->rolNombre($conn, $rolId),
+            'rol_id' => $rolId,
+        ];
+    }
+
+    /**
      * The tenants the user belongs to, each with the apps of that tenant.
      *
      * The apps come as SLUGS: that is what the SSO membership check of
      * Mercury reads (`app_slug in tenants[].apps`).
+     *
+     * The shape is the contract Mercury documents:
+     * `[{id, nombre, tipo_relacion, rol, apps}]`. The `tipo_relacion`
+     * says HOW the user relates to the tenant ('pertenece' when the
+     * tenant is his own company, 'asignado' when it is in his
+     * portfolio) and the `rol` is the role he holds there. Mercury
+     * preserves both for the UI.
      *
      * The super administrator reaches EVERY tenant of the house (the
      * entities with at least one active app). His reach does NOT depend
      * on rows in `entidad_usuario`: without them the bundle came back
      * with zero tenants and the SSO gate denied him every app.
      *
-     * @return array<int, array{id:int, nombre:string, dominio:?string, linea:?string, apps:array<int,string>}>
+     * @return array<int, array{id:int, nombre:string, dominio:?string, linea:?string, identificacion:?string, tipo_relacion:string, rol:string, rol_id:int, apps:array<int,string>}>
      */
     public function tenantsDe(int $userId, int $rolId): array
     {
@@ -328,9 +365,9 @@ class IdentidadTenantService
                 ->where('ae.estado', 'Activo')
                 ->whereNull('a.deleted_at')
                 ->whereNull('e.deleted_at')
-                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio', 'e.identificacion')
                 ->orderBy('e.nombre')
-                ->get(['e.id', 'e.nombre', 'e.dominio']);
+                ->get(['e.id', 'e.nombre', 'e.dominio', 'e.identificacion']);
         } elseif ($slugDeApp = $this->alcance->appDeRol($nombreDelRol)) {
             // The role that manages an app: its tenants are the clients of
             // that app. The SSO membership check reads `tenants[].apps` (the
@@ -343,9 +380,9 @@ class IdentidadTenantService
                 ->where('a.slug', $slugDeApp)
                 ->whereNull('a.deleted_at')
                 ->whereNull('e.deleted_at')
-                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio', 'e.identificacion')
                 ->orderBy('e.nombre')
-                ->get(['e.id', 'e.nombre', 'e.dominio']);
+                ->get(['e.id', 'e.nombre', 'e.dominio', 'e.identificacion']);
         } elseif ($esCliente) {
             // A CLIENT: its tenant is its own entity.
             $tenants = $conn
@@ -357,9 +394,9 @@ class IdentidadTenantService
                 ->where('ae.estado', 'Activo')
                 ->whereNull('a.deleted_at')
                 ->whereNull('e.deleted_at')
-                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio', 'e.identificacion')
                 ->orderBy('e.nombre')
-                ->get(['e.id', 'e.nombre', 'e.dominio']);
+                ->get(['e.id', 'e.nombre', 'e.dominio', 'e.identificacion']);
         } else {
             // STAFF: its access comes THROUGH THE USER. The apps it
             // reaches are the ones assigned to it, one by one.
@@ -413,9 +450,9 @@ class IdentidadTenantService
                                 ->whereIn('ae.app_id', $appsQueAlcanza);
                         });
                 })
-                ->groupBy('e.id', 'e.nombre', 'e.dominio')
+                ->groupBy('e.id', 'e.nombre', 'e.dominio', 'e.identificacion')
                 ->orderBy('e.nombre')
-                ->get(['e.id', 'e.nombre', 'e.dominio']);
+                ->get(['e.id', 'e.nombre', 'e.dominio', 'e.identificacion']);
         }
 
         $denegadas = $this->appsDenegadas($conn, $userId);
@@ -445,7 +482,7 @@ class IdentidadTenantService
         }
 
         return $tenants
-            ->map(function ($row) use ($conn, $slugsDenegados, $slugsQueAlcanza) {
+            ->map(function ($row) use ($conn, $slugsDenegados, $slugsQueAlcanza, $esCliente, $rolId, $userId) {
                 $apps = $conn
                     ->table('app_entidad as ae')
                     ->join('apps as a', 'a.id', '=', 'ae.app_id')
@@ -468,11 +505,23 @@ class IdentidadTenantService
                     ->values()
                     ->all();
 
+                $rolEnElTenant = $this->rolDelTenant($conn, $userId, $apps, $rolId);
+
                 return [
                     'id' => (int) $row->id,
                     'nombre' => $row->nombre,
                     'dominio' => $row->dominio,
                     'linea' => $this->lineaDe($row->dominio),
+                    // The company's tax id: the apps cross it against their
+                    // own lists (a client of the program is recognized by
+                    // its NIT).
+                    'identificacion' => $row->identificacion,
+                    // How the user relates to this tenant: his own company
+                    // ('pertenece') or one in his portfolio ('asignado').
+                    'tipo_relacion' => $esCliente ? 'pertenece' : 'asignado',
+                    // The role he holds there.
+                    'rol' => $rolEnElTenant['rol'],
+                    'rol_id' => $rolEnElTenant['rol_id'],
                     'apps' => $apps,
                 ];
             })
