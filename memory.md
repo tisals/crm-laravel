@@ -66,6 +66,13 @@
 - `crm:nit-con-dv` pone el NIT completo en `identificacion` y **empuja el snapshot** (sin el push, el NIT nuevo no llega a la app). `identificacion` es UNIQUE: cuando dos empresas comparten NIT (las dos marcas de la casa) lo reporta.
 - El espejo de Mercury tenía **67 filas** (no el directorio entero) y a AVAL (2197) no estaba: por eso su NIT no llegaba.
 
+### El incidente del 23-dic: el login en 502 (tres capas, no una)
+1. **Un fix en el archivo no es un fix en producción**: el opcache tiene `validate_timestamps=Off`, así que sin recargar el FPM (`kill -USR2` al master) sigue el código viejo. Un `Undefined variable $userId` en el bundle estuvo sirviéndose 40 minutos → el `/me` daba 500 → las apps (CRM, Janus, Vesta) daban 502.
+2. **Leer el log entero tumba la API**: `laravel.log` llegó a 274 MB; un `awk` sobre el archivo **toma el lock** → cada request que loguea se bloquea → el pool del FPM (10 workers) se satura → `/up` tarda 60 s. El log ahora rota por día (`LOG_STACK=daily`) y el grande quedó en `laravel.log.gigante-20261223`.
+3. **El bind mount de Windows se wedgea**: leer un archivo del mount tardó 4,2 s y la carga del host subió a 19 (procesos en D) → la API no respondía. Se recupera recreando los contenedores (remontan el mount). La causa: la I/O pesado (la suite, el enriquecimiento) sobre 9p.
+4. **El `/me` es el camino caliente**: 84 consultas (una por app y tenant) → 31 s → las apps dan timeout. Ahora los roles por app se leen en UNA consulta → 0,6 s.
+5. **La suite compite con la producción**: correr phpunit con `minerva` en servicio satura la base y el mount. La maté en mitad del incidente.
+
 ### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
 - Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).

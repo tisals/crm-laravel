@@ -25,6 +25,20 @@ campaña y los permisos. El 22-dic-2026 un `migrate:fresh --force` la vació.
 
 **Reglas:**
 
+- **Después de editar el CRM, recarga el FPM**: el opcache tiene
+  `validate_timestamps=Off`, así que el archivo nuevo NO se sirve hasta que el
+  proceso se recargue (`kill -USR2` al master). Un fix que solo está en el
+  archivo sigue sirviendo el código viejo: el 23-dic un `Undefined variable`
+  estuvo en producción 40 minutos y dejó el login en 502.
+- **Nunca leas el log entero**: `laravel.log` llegó a 274 MB y un `awk`/`grep`
+  sobre el archivo **toma el lock** → cada request que loguea se bloquea → el
+  pool del FPM se satura → la API se cae. Usá `tail -c` o `tail -n`.
+- El canal de log es `daily` (no `single`): el archivo se rota solo y no engorda
+  (sobre el bind mount de Windows, escribir en un archivo enorme cuesta
+  segundos).
+- **No corras la suite contra la base de producción**: `phpunit` lee miles de
+  archivos por el bind mount de Windows y lo deja wedged (4 s por archivo, carga
+  19) → la API se cae. Las pruebas van contra `crm_testing_mine`.
 - Las pruebas van contra la base AISLADA: `crm_testing_mine` (nunca `crm_testing`,
   que es compartida entre sesiones de agente: dos suites en paralelo se borran las
   tablas).
