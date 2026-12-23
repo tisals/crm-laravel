@@ -51,9 +51,15 @@
 - El enriquecimiento creó **1.138 contactos** de tipo "Representante Legal" (sin correo): el representante legal del registro entra como contacto de la empresa.
 - Con los NITs ya en la base, el plan de duplicados se regenera y queda en **29 filas** (16 seguras): 9 son nuevas y las aplicó `crm:apply-merge-plan` (30 registros movidos, 0 varados). El dominio de las empresas pasó de 1.540 a **1.701** (las fusiones lo heredan).
 - Quedan **13 parejas con el mismo NIT, ambas vivas** (`storage/app/parejas_mismo_nit.csv`): el plan las marca "A REVISAR" (decisión del dueño). El plan nuevo quedó en `storage/app/plan_merge_nit.csv`.
+- **Cierre en lote (23-dic)**: `crm:dejar-como-esta` cerró 27 de las 33 con NIT (enriquecidas por su NIT) y las 858 "no encontradas" (quedan `skipped`: el registro no las tiene). Estado final: 1.215 enriquecidas · 196 con homonimia (sin NIT: hay que elegir la razón social) · **0 fallidas** · 864 cerradas.
 
-### Dónde se revisa cada cosa (en la pantalla)
-- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
+### El NIT que leen las apps (la cadena de la allowlist)
+- `entidad.identificacion` (CRM) → `EntidadesSnapshotEmitter` → `mercurio_entidades_snapshot.identificacion` (espejo de Mercury) → la app arma su allowlist por NIT. **Si el CRM no lo tiene con la misma forma que la app, la allowlist sale vacía.**
+- El enriquecimiento escribe el NIT de **9 dígitos** (la base). La app lo tiene con **10** (base + dígito de verificación). El DV de la DIAN: pesos 3,7,13,17,19,23,29,37,41 de derecha a izquierda, `dv = 11 - (suma % 11)`, y **si da ≥10 → 0** (el NIT de la casa es 900935453-0). El MCP mapeaba el resto 11 a "1" (mal) → consultaba un NIT inexistente; corregido.
+- `crm:nit-con-dv` pone el NIT completo en `identificacion` y **empuja el snapshot** (sin el push, el NIT nuevo no llega a la app). `identificacion` es UNIQUE: cuando dos empresas comparten NIT (las dos marcas de la casa) lo reporta.
+- El espejo de Mercury tenía **67 filas** (no el directorio entero) y a AVAL (2197) no estaba: por eso su NIT no llegaba.
+
+### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
 - Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
 
