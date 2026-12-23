@@ -41,16 +41,21 @@
 - Además el `.env` de `minerva` quedó en `APP_ENV=production` y `APP_DEBUG=false` (con debug on una página de error tardaba 100 s y salía como 504, y filtraba la estructura).
 
 ### El MCP (registro público) estaba CAÍDO
-- El enriquecimiento depende de un servicio aparte (Python/FastMCP, `mcp_server/`), **no está en el compose del CRM** y no lo levanta el entrypoint: el contenedor `minerva-mcp` no existía y `EMPRESAS_MCP_URL=http://minerva-mcp:8000` no resolvía. Sin MCP no hay NIT para nadie (y el `--dry-run` de `crm:enrich-entities` NO lo detecta: sale antes del loop).
-- Se reconstruye desde el repo: `docker build -t minerva-mcp .` (en `mcp_server/`) y `docker run -d --name minerva-mcp --restart unless-stopped --network minerva_dev -e MCP_TRANSPORT=http -e MCP_PORT=8000 -e DECRETO_768_RESOURCE_PATH=/app/resources/decreto_768.json minerva-mcp` (sin `-p`: el 8010 ya está ocupado y el CRM lo alcanza por la red). El MCP usa el Socrata real por defecto (el mock es solo del compose e2e).
+- **OJO: el `environment:` del compose PISA al `.env` montado.** Las credenciales de la base estaban en el compose (`DB_USERNAME=root`), así que cambiar el `.env` NO cambiaba el usuario con el que corre la app: seguía como root (y la capa de privilegio, inactiva). Ahora el compose toma las credenciales del `.env` (`${DB_USERNAME}` / `${DB_PASSWORD}`) y **el usuario es `minerva_app`**, sin `DROP`. Para que tomen efecto hay que recrear `crm` y `crm-worker` (el env se fija al crear el contenedor): ~10 min de API abajo.
+- El enriquecimiento depende de un servicio aparte (Python/FastMCP, `mcp_server/`), que **ya está declarado en el compose** (`servicio mcp`, `container_name: minerva-mcp`, red `dev`, `restart: unless-stopped`). Si falta, no hay NIT para nadie (y el `--dry-run` de `crm:enrich-entities` NO lo detecta: sale antes del loop).
 - El registro tarda **~45 s por empresa** (2 llamadas MCP: buscar + consultar), pero en paralelo rinde **~75 empresas/min**: la latencia es del registro, no del CRM. Con 6 workers (`queue:work --queue=webhooks,default --timeout=300`) la cola de 2.282 se vacía en ~30 min.
 
 ### Enriquecimiento corrido (22-dic)
-- **1.192 empresas enriquecidas** (NIT, dominio, CIIU, sector…), **863 sin coincidencia en el registro** (no están: quedan `failed`, el front tiene el botón de reintentar), 1 pendiente.
+- **1.192 empresas enriquecidas** (NIT, dominio, CIIU, sector…), **861 sin coincidencia en el registro** (no están: quedan `failed`, el front tiene el botón de reintentar) y **229 con homonimia** (`needs_selection`: el registro devolvió candidatos y hay que elegir la razón social).
 - NIT público (`identificacion`): **188 → 1.233** (de 2.285). `crm:llenar-nit` no tuvo nada que mover (el enriquecimiento ya escribe las dos columnas) y reportó 20 homonimías.
 - El enriquecimiento creó **1.138 contactos** de tipo "Representante Legal" (sin correo): el representante legal del registro entra como contacto de la empresa.
 - Con los NITs ya en la base, el plan de duplicados se regenera y queda en **29 filas** (16 seguras): 9 son nuevas y las aplicó `crm:apply-merge-plan` (30 registros movidos, 0 varados). El dominio de las empresas pasó de 1.540 a **1.701** (las fusiones lo heredan).
-- Quedan **13 parejas con el mismo NIT, ambas vivas**: el plan las marca "A REVISAR" (decisión del dueño).
+- Quedan **13 parejas con el mismo NIT, ambas vivas** (`storage/app/parejas_mismo_nit.csv`): el plan las marca "A REVISAR" (decisión del dueño). El plan nuevo quedó en `storage/app/plan_merge_nit.csv`.
+
+### Dónde se revisa cada cosa (en la pantalla)
+- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
+- Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
+- Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
 
 ### Base, despliegue y ramas
 - `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar.
