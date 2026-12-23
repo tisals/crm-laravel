@@ -53,8 +53,15 @@
 - Quedan **13 parejas con el mismo NIT, ambas vivas** (`storage/app/parejas_mismo_nit.csv`): el plan las marca "A REVISAR" (decisión del dueño). El plan nuevo quedó en `storage/app/plan_merge_nit.csv`.
 - **Cierre en lote (23-dic)**: `crm:dejar-como-esta` cerró 27 de las 33 con NIT (enriquecidas por su NIT) y las 858 "no encontradas" (quedan `skipped`: el registro no las tiene). Estado final: 1.215 enriquecidas · 196 con homonimia (sin NIT: hay que elegir la razón social) · **0 fallidas** · 864 cerradas.
 
-### El NIT que leen las apps (la cadena de la allowlist)
-- `entidad.identificacion` (CRM) → `EntidadesSnapshotEmitter` → `mercurio_entidades_snapshot.identificacion` (espejo de Mercury) → la app arma su allowlist por NIT. **Si el CRM no lo tiene con la misma forma que la app, la allowlist sale vacía.**
+### El `/me` incompleto (el NIT y el rol por tenant)
+- Mercury documento el contrato de los tenants: `[{id, nombre, tipo_relacion, rol, apps}]`. El CRM mandaba solo `{id, nombre, dominio, linea, apps}` → el `/me` llegaba con `tipo_relacion`, `rol` y el NIT en **null**.
+- Ahora cada tenant lleva `identificacion` (el NIT), `tipo_relacion` ('pertenece' para el cliente, 'asignado' para el equipo) y `rol`/`rol_id` (el rol que el usuario tiene en las apps de ese tenant: el explícito de `usuario_app_rol`; si no, el global). Mercury los conserva (`_normalize_tenants` los descartaba).
+- El bundle se sirve del snapshot (`user_identity_snapshot`): para que el cambio llegue hay que **re-pushar** el snapshot (`crm:refresh-user-identity-snapshot`).
+- La marca de una empresa: `entidad.empresa_id` (FK a si misma). Una marca (Deseguridad.net) no tiene NIT (es el de su sociedad: Tecnoinnsoft) pero sí ficha propia.
+- **El filtro genérico `where($campo, $valor)` NO es un `whereIn` con un array** (filtra por el primero): el filtro por categoría de persona se resuelve en `EloquentUsuarioRepository::applyFilters` (los roles de la categoría, con `whereIn`).
+- El enriquecimiento (CIIU, clase de riesgo, sector, cámara, matrícula) lo puede **corregir** quien tenga el permiso `entidad.enriquecer` (el PUT lo acepta; sin permiso devuelve un 422 explícito, no un no-op silencioso).
+
+### El NIT que leen las apps (la cadena de la allowlist)- `entidad.identificacion` (CRM) → `EntidadesSnapshotEmitter` → `mercurio_entidades_snapshot.identificacion` (espejo de Mercury) → la app arma su allowlist por NIT. **Si el CRM no lo tiene con la misma forma que la app, la allowlist sale vacía.**
 - El enriquecimiento escribe el NIT de **9 dígitos** (la base). La app lo tiene con **10** (base + dígito de verificación). El DV de la DIAN: pesos 3,7,13,17,19,23,29,37,41 de derecha a izquierda, `dv = 11 - (suma % 11)`, y **si da ≥10 → 0** (el NIT de la casa es 900935453-0). El MCP mapeaba el resto 11 a "1" (mal) → consultaba un NIT inexistente; corregido.
 - `crm:nit-con-dv` pone el NIT completo en `identificacion` y **empuja el snapshot** (sin el push, el NIT nuevo no llega a la app). `identificacion` es UNIQUE: cuando dos empresas comparten NIT (las dos marcas de la casa) lo reporta.
 - El espejo de Mercury tenía **67 filas** (no el directorio entero) y a AVAL (2197) no estaba: por eso su NIT no llegaba.
