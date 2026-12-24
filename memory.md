@@ -73,6 +73,30 @@
 4. **El `/me` es el camino caliente**: 84 consultas (una por app y tenant) → 31 s → las apps dan timeout. Ahora los roles por app se leen en UNA consulta → 0,6 s.
 5. **La suite compite con la producción**: correr phpunit con `minerva` en servicio satura la base y el mount. La maté en mitad del incidente.
 
+### El segundo factor (2FA) — la puerta estaba a medias
+- El CRM ya mandaba el codigo por correo y el broker de Mercury ya lanzaba `TwoFactorRequired`; lo que faltaba era **la puerta**: el router no aceptaba el `code` del reintento y el reto se caia en un `internal_error` con traceback, y el front lo trataba como un fallo mas (la persona con 2FA no podia entrar).
+- Mercury: `LoginRequest.code`, el router lo pasa al broker, y `TwoFactorRequired` -> 401 `{detail:{success, error, detail, request_id}}` (`two_factor_required`) o 429 (`two_factor_rate_limited`: no se mando ningun codigo, hay que esperar).
+- El front: el paso del reto (pide el codigo, reintenta con el mismo correo y contrasena), el aviso del reto no es un error, y en el paso del codigo se muestra la frase del servidor.
+- **Verificado de punta a punta contra el CRM real**: login -> 401 con el reto -> el codigo llega a Mailpit -> el reintento emite el token -> un codigo malo vuelve a pedirlo.
+- La app NO recarga el codigo en caliente (uvicorn sin `--reload`): hay que **reiniciar el contenedor** de Mercury para que tome el codigo nuevo.
+
+### El bundle de tenants no viaja en el JWT (el spec mentia)
+- El spec `crm-me-tenant-enrichment` exigia el claim `tenants` en el JWT, pero desde el hotfix "slim JWT" (2026-10-15) el JWT lleva solo `sub`, `email`, `crm_token`, `iat`, `exp` y UN `tenant_id`: con el bundle entero en la cabecera, cada peticion a Janus superaba el limite de 8 KB de nginx (HTTP 431).
+- El bundle vive en la **respuesta del login** (`data.apps`, `data.tenants`) y en el **blob de sesion** (Redis, `mercurio:jwt:{sha}`). El gate del SSO no se rompio: hidrata `tenants[].apps` desde la cache de identidad de Janus antes de comprobar la pertenencia.
+- El drift era invisible en la app y visible en la verificacion: 3 tests de `test_apps_aggregation.py` seguian exigiendo el claim. Actualizados al contrato vigente + propuesta de cambio en `openspec/changes/fix-slim-jwt-tenants-contract/` (la convencion del repo: el spec se cambia por propuesta, no a mano).
+
+### El código del CRM sale de la IMAGEN (el mount de 9p lo mataba)
+- Con el código servido por el bind mount de Windows, **leer un archivo costaba 0,3-4 s**: cada request pagaba el arranque de la app entera (el `/up` tardaba 0,5-4 s) y el canje de Mercury (que corta a los 5 s) daba **502**. El log gigante (274 MB) sobre el mount lo empeoraba: escribirlo cuesta segundos.
+- Ahora el compose **no monta el código**: la imagen lo hornea (el Dockerfile ya copiaba el codigo y el `vendor` con `--optimize-autoloader`), y solo se montan `docker-entrypoint.sh`, `docker/`, el `.env`, `storage/` (logs y caches) y `tests/`.
+- **Para que un cambio del código se vea**: `docker compose build crm` + `docker compose up -d --no-deps crm crm-worker` (con `--no-deps`: sin eso el compose quiere recrear mariadb y choca con el contenedor de otro proyecto).
+- El `.dockerignore` ahora excluye `storage/` (289 MB: el log gigante se iba a copiar a la imagen).
+- La config de las pruebas (`phpunit.local.xml`, con la clave de la base de pruebas) vive DENTRO del contenedor: se monta desde `storage/app/phpunit.local.xml` para que no se pierda al recrear.
+
+### El `environment:` del compose PISA al `.env` (la misma trampa dos veces)
+- En el CRM: el compose decia `DB_USERNAME=root` → cambiar el `.env` a `minerva_app` (sin `DROP`) no hizo nada: la app seguia siendo root.
+- En Mercury: el compose decia `CRM_TIMEOUT=5.0` (el `.env` decia 30) → el canje se caia justo en el limite y el login daba **502** (la app tardaba 4 s por el bind mount de Windows, no era una caida).
+- Regla: un valor que cambia en un contenedor se cambia en el compose (o se saca de ahi para que lo tome el `.env`), se **recrea** el contenedor y se verifica con `printenv` DENTRO.
+
 ### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
 - Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).

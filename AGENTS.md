@@ -16,6 +16,43 @@ API-first CRM backend for Tecnoinnsoft. Receives webhook registrations from a di
 - **Queue / Cache / Session**: All default to `database` driver
 - **Locale**: `es` (Spanish); Faker locale `es_ES`
 
+## ⚠️ El `environment:` del compose PISA al `.env` (dos veces, la misma)
+
+Las variables de entorno del compose **ganan** sobre el archivo `.env` que el
+contenedor monta. Cambiar el `.env` y esperar que el contenedor lo tome es
+FALSO: el valor del compose sigue mandando.
+
+- **CRM**: el compose declaraba `DB_USERNAME=root` → cambiar el `.env` a
+  `minerva_app` (sin `DROP`) no hizo nada: la app seguía siendo root.
+- **Mercury**: el compose declaraba `CRM_TIMEOUT=5.0` (el `.env` decía 30) → el
+  canje se caía justo en el limite y el login daba **502**, cuando lo que
+  pasaba era que la app tardaba 4 s (su código se sirve por el bind mount de
+  Windows, que es lento).
+
+**Regla**: cuando un valor tenga que cambiar en un contenedor, cambiarlo en
+el compose (o sacarlo de ahí para que lo tome el `.env`) y **recrear** el
+contenedor. Verificar con `printenv` DENTRO del contenedor, no con el `.env`.
+
+## 🔨 El código del CRM viene de la IMAGEN (no de un bind mount)
+
+El código se hornea en la imagen y **no** se monta. Con el mount de 9p de
+Windows, leer un archivo costaba 0,3-4 s: cada request pagaba el arranque de
+la app entera y el login daba 502 (Mercury corta el canje a los 5 s).
+
+**Para que un cambio del código se vea:**
+
+```bash
+docker compose -f docker-compose.dev.yml build crm
+docker compose -f docker-compose.dev.yml up -d --no-deps crm crm-worker
+```
+
+(`--no-deps`: sin eso, el compose quiere recrear tambien mariadb y choca con
+los contenedores que otro proyecto creo a mano.)
+
+Ojo: lo que **si** se monta y se cambia en vivo es `docker-entrypoint.sh` y
+`docker/` (la lógica de arranque), el `.env` (las credenciales) y `storage/`
+(el log y las caches).
+
 ## ⛔ `minerva` ES LA BASE DE PRODUCCIÓN — no se toca
 
 `minerva` es la base de PRODUCCIÓN (mientras no haya VPS). **Nunca** se corre
