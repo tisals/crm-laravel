@@ -73,6 +73,13 @@
 4. **El `/me` es el camino caliente**: 84 consultas (una por app y tenant) → 31 s → las apps dan timeout. Ahora los roles por app se leen en UNA consulta → 0,6 s.
 5. **La suite compite con la producción**: correr phpunit con `minerva` en servicio satura la base y el mount. La maté en mitad del incidente.
 
+### El segundo factor (2FA) — la puerta estaba a medias
+- El CRM ya mandaba el codigo por correo y el broker de Mercury ya lanzaba `TwoFactorRequired`; lo que faltaba era **la puerta**: el router no aceptaba el `code` del reintento y el reto se caia en un `internal_error` con traceback, y el front lo trataba como un fallo mas (la persona con 2FA no podia entrar).
+- Mercury: `LoginRequest.code`, el router lo pasa al broker, y `TwoFactorRequired` -> 401 `{detail:{success, error, detail, request_id}}` (`two_factor_required`) o 429 (`two_factor_rate_limited`: no se mando ningun codigo, hay que esperar).
+- El front: el paso del reto (pide el codigo, reintenta con el mismo correo y contrasena), el aviso del reto no es un error, y en el paso del codigo se muestra la frase del servidor.
+- **Verificado de punta a punta contra el CRM real**: login -> 401 con el reto -> el codigo llega a Mailpit -> el reintento emite el token -> un codigo malo vuelve a pedirlo.
+- La app NO recarga el codigo en caliente (uvicorn sin `--reload`): hay que **reiniciar el contenedor** de Mercury para que tome el codigo nuevo.
+
 ### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
 - Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
