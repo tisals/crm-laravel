@@ -80,6 +80,16 @@
 - **Verificado de punta a punta contra el CRM real**: login -> 401 con el reto -> el codigo llega a Mailpit -> el reintento emite el token -> un codigo malo vuelve a pedirlo.
 - La app NO recarga el codigo en caliente (uvicorn sin `--reload`): hay que **reiniciar el contenedor** de Mercury para que tome el codigo nuevo.
 
+### El bundle de tenants no viaja en el JWT (el spec mentia)
+- El spec `crm-me-tenant-enrichment` exigia el claim `tenants` en el JWT, pero desde el hotfix "slim JWT" (2026-10-15) el JWT lleva solo `sub`, `email`, `crm_token`, `iat`, `exp` y UN `tenant_id`: con el bundle entero en la cabecera, cada peticion a Janus superaba el limite de 8 KB de nginx (HTTP 431).
+- El bundle vive en la **respuesta del login** (`data.apps`, `data.tenants`) y en el **blob de sesion** (Redis, `mercurio:jwt:{sha}`). El gate del SSO no se rompio: hidrata `tenants[].apps` desde la cache de identidad de Janus antes de comprobar la pertenencia.
+- El drift era invisible en la app y visible en la verificacion: 3 tests de `test_apps_aggregation.py` seguian exigiendo el claim. Actualizados al contrato vigente + propuesta de cambio en `openspec/changes/fix-slim-jwt-tenants-contract/` (la convencion del repo: el spec se cambia por propuesta, no a mano).
+
+### El `environment:` del compose PISA al `.env` (la misma trampa dos veces)
+- En el CRM: el compose decia `DB_USERNAME=root` → cambiar el `.env` a `minerva_app` (sin `DROP`) no hizo nada: la app seguia siendo root.
+- En Mercury: el compose decia `CRM_TIMEOUT=5.0` (el `.env` decia 30) → el canje se caia justo en el limite y el login daba **502** (la app tardaba 4 s por el bind mount de Windows, no era una caida).
+- Regla: un valor que cambia en un contenedor se cambia en el compose (o se saca de ahi para que lo tome el `.env`), se **recrea** el contenedor y se verifica con `printenv` DENTRO.
+
 ### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
 - Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
