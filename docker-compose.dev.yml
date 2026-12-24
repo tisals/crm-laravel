@@ -6,6 +6,15 @@
 name: minerva
 
 services:
+  # NOTA: el codigo viene de la imagen, no de un bind mount. Para que un
+  # cambio del codigo se vea, hay que RECONSTRUIR y recrear:
+  #
+  #   docker compose -f docker-compose.dev.yml build crm
+  #   docker compose -f docker-compose.dev.yml up -d --no-deps crm crm-worker
+  #
+  # (con el codigo servido por el mount de 9p de Windows, leer un archivo
+  # costaba 0,3-4 s: cada request pagaba el arranque de la app entera y
+  # el login daba 502 porque Mercury corta el canje a los 5 s).
   crm:
     build:
       context: .
@@ -48,18 +57,23 @@ services:
       # servicio (X-Mercurio-Key). Vive en el .env de la raiz (gitignored).
       - MERCURIO_API_KEY=${MERCURIO_API_KEY:-}
     volumes:
-      - ./app:/var/www/html/app
-      - ./config:/var/www/html/config
-      - ./database:/var/www/html/database
-      - ./public:/var/www/html/public
-      - ./resources:/var/www/html/resources
-      - ./bootstrap:/var/www/html/bootstrap
-      - ./routes:/var/www/html/routes
+      # El codigo NO se monta: viene de la imagen (capas de Docker, en el
+      # disco del host de Docker, no en el bind mount de Windows). El mount
+      # de 9p hacia que leer un archivo costara 0,3-4 s: cada request
+      # pagaba el arranque de la app entera y el login (que Mercury corta
+      # a los 5 s) daba 502.
+      #
+      # Lo que SI se monta: lo que cambia y lo que tiene que sobrevivir al
+      # contenedor.
+      - ./.env:/var/www/html/.env
       - ./storage:/var/www/html/storage
+      # Los tests se corren dentro del contenedor, asi que su codigo tiene
+      # que estar ahi (no se sirve en los requests, no cuesta).
       - ./tests:/var/www/html/tests
-      # The phpunit.xml lives in the repo but was baked into the image, so the
-      # container ran a stale copy (different env vars, no memory limit).
-      - ./phpunit.xml:/var/www/html/phpunit.xml
+      # La config de las pruebas vive DENTRO del contenedor (no esta en el
+      # repo a proposito: lleva la clave de la base de pruebas). Se monta
+      # desde storage/app para que no se pierda al recrear el contenedor.
+      - ./storage/app/phpunit.local.xml:/var/www/html/phpunit.local.xml:ro
       # The entrypoint and the scripts of `docker/` are mounted LIVE (and
       # not baked in the image): the boot logic is the part that breaks
       # the app the most (the APP_KEY, the seed, the migrations) and it
@@ -70,16 +84,6 @@ services:
       - ./docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro
       - ./docker-entrypoint.sh:/var/www/html/docker-entrypoint.sh:ro
       - ./docker:/var/www/html/docker:ro
-      - ./.env:/var/www/html/.env
-      - ./vendor:/var/www/html/vendor
-      - ./Modules:/var/www/html/Modules
-      - ./modules_statuses.json:/var/www/html/modules_statuses.json
-      # PR1 of `complementar-entidad`: mcp_server/ holds the Python FastMCP
-      # server (PR2) and the Decreto 768 dual-file matrix mirror
-      # (config/decreto_768.php ↔ mcp_server/resources/decreto_768.json).
-      # The bind mount lets the Laravel-side drift test read the JSON file
-      # directly from inside the container without requiring a build step.
-      - ./mcp_server:/var/www/html/mcp_server
       # The OPcache tuning is mounted (and not baked into the image) so it
       # can be changed without rebuilding: with validate_timestamps=0 the
       # running PHP-FPM never re-reads a changed file, so an edit stays
@@ -119,15 +123,9 @@ services:
       - DB_USERNAME=${DB_USERNAME:-minerva_app}
       - DB_PASSWORD=${DB_PASSWORD}
     volumes:
-      - ./app:/var/www/html/app
-      - ./config:/var/www/html/config
-      - ./database:/var/www/html/database
-      - ./resources:/var/www/html/resources
-      - ./bootstrap:/var/www/html/bootstrap
+      # El codigo viene de la imagen (ver el servicio `crm`).
       - ./storage:/var/www/html/storage
       - ./.env:/var/www/html/.env
-      - ./vendor:/var/www/html/vendor
-      - ./Modules:/var/www/html/Modules
     networks:
       - dev
       - sailus-shared

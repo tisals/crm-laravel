@@ -85,6 +85,13 @@
 - El bundle vive en la **respuesta del login** (`data.apps`, `data.tenants`) y en el **blob de sesion** (Redis, `mercurio:jwt:{sha}`). El gate del SSO no se rompio: hidrata `tenants[].apps` desde la cache de identidad de Janus antes de comprobar la pertenencia.
 - El drift era invisible en la app y visible en la verificacion: 3 tests de `test_apps_aggregation.py` seguian exigiendo el claim. Actualizados al contrato vigente + propuesta de cambio en `openspec/changes/fix-slim-jwt-tenants-contract/` (la convencion del repo: el spec se cambia por propuesta, no a mano).
 
+### El código del CRM sale de la IMAGEN (el mount de 9p lo mataba)
+- Con el código servido por el bind mount de Windows, **leer un archivo costaba 0,3-4 s**: cada request pagaba el arranque de la app entera (el `/up` tardaba 0,5-4 s) y el canje de Mercury (que corta a los 5 s) daba **502**. El log gigante (274 MB) sobre el mount lo empeoraba: escribirlo cuesta segundos.
+- Ahora el compose **no monta el código**: la imagen lo hornea (el Dockerfile ya copiaba el codigo y el `vendor` con `--optimize-autoloader`), y solo se montan `docker-entrypoint.sh`, `docker/`, el `.env`, `storage/` (logs y caches) y `tests/`.
+- **Para que un cambio del código se vea**: `docker compose build crm` + `docker compose up -d --no-deps crm crm-worker` (con `--no-deps`: sin eso el compose quiere recrear mariadb y choca con el contenedor de otro proyecto).
+- El `.dockerignore` ahora excluye `storage/` (289 MB: el log gigante se iba a copiar a la imagen).
+- La config de las pruebas (`phpunit.local.xml`, con la clave de la base de pruebas) vive DENTRO del contenedor: se monta desde `storage/app/phpunit.local.xml` para que no se pierda al recrear.
+
 ### El `environment:` del compose PISA al `.env` (la misma trampa dos veces)
 - En el CRM: el compose decia `DB_USERNAME=root` → cambiar el `.env` a `minerva_app` (sin `DROP`) no hizo nada: la app seguia siendo root.
 - En Mercury: el compose decia `CRM_TIMEOUT=5.0` (el `.env` decia 30) → el canje se caia justo en el limite y el login daba **502** (la app tardaba 4 s por el bind mount de Windows, no era una caida).

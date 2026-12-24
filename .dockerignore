@@ -4,3 +4,7 @@ node_modules/
 .DS_Store
 *.log
 docker-compose*.yml
+# El storage del host (289 MB: el log gigante y las caches) NO va en la
+# imagen: en el contenedor el storage es el bind mount, y la app escribe
+# ahi. Sin esto, cada build se lleva 289 MB de logs dentro.
+storage/
