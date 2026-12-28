@@ -150,6 +150,28 @@ All API routes are prefixed with `v1`.
 
 All JSON responses are wrapped in a normalized envelope: `{ success: bool, data?: ..., message?: ..., error?: ... }`.
 
+## Duplicadas por NIT (la unificación)
+
+Dos fichas con el mismo NIT del registro (`entidad.nit`) son la misma
+empresa. El NIT con dígito de verificación (`entidad.identificacion`, UNIQUE)
+solo cabe en una de las dos: la otra queda sin él, esperando la fusión.
+
+- **El filtro**: `GET /api/v1/entidad?mismo_nit=1` lista las fichas cuyo NIT
+  se repite; cada una trae `duplicados` (su gemela, para que la pantalla
+  ofrezca la unificación). `&verificadas=true` muestra los pares que un
+  humano ya revisó (`entidad.nit_verificado_at`).
+- **Unificar**: `POST /api/v1/entidad/fusionar` con `{ganadora_id,
+  perdedora_id}`. La ganadora se queda con los contactos, las oportunidades
+  y el enriquecimiento que le falte (la lógica está en
+  `MergeEntidadesService`); la perdedora queda **enterrada de forma suave**
+  (`deleted_at`), no borrada. Lo que la ganadora ya tiene no se pisa.
+- **Ignorar**: `POST /api/v1/entidad/ignorar-duplicado` con `{nit}`: el par
+  queda marcado en las dos fichas y sale del filtro.
+- **Es tarea de la administración**: el permiso vive en el comodin (`*`) del
+  SuperAdmin y del Admin, NO en la lista de permisos por rol (el
+  `PermisoSeeder` no lo crea para los demás). Y un comercial, aunque se lo
+  concedan, solo unifica lo que tiene asignado (`entidad_usuario`).
+
 ## Exact commands
 
 ### One-shot setup (new machine)
@@ -263,6 +285,7 @@ If you add new template paths, use `@source` directives — do not create a `tai
 | `app/Http/Controllers/API/OrganizationServiceController.php` | License mgmt endpoints (increment/decrement users) |
 | `app/Infrastructure/Auth/ValidateApiKeyMiddleware.php` | API key validation for FastAPI integration |
 | `app/Infrastructure/Webhook/CrmWebhookSender.php` | Outbound webhooks to FastAPI with HMAC-SHA256 |
+| `app/Application/Services/MergeEntidadesService.php` | The merge of two entities that are the same company (what moves and what is inherited) |
 | `resources/css/app.css` | Tailwind v4 entrypoint and `@source` directives |
 
 ## Docker dev (fast)

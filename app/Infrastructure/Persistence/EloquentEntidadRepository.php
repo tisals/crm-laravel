@@ -49,7 +49,90 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
         $sortBy = $sortBy ?? 'created_at';
         $sortOrder = in_array($sortOrder, ['asc', 'desc']) ? $sortOrder : 'desc';
 
-        return $query->orderBy($sortBy, $sortOrder)->paginate($perPage);
+        $paginator = $query->orderBy($sortBy, $sortOrder)->paginate($perPage);
+
+        // Las duplicadas necesitan saber QUIEN es su gemela: sin eso, la
+        // pantalla no puede ofrecer la unificacion (ni decidir cual
+        // sobrevive).
+        if ($this->filtroMismoNit($filters)) {
+            $this->cargarDuplicados($paginator->items());
+        }
+
+        return $paginator;
+    }
+
+    /**
+     * Whether the duplicate filter is on.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function filtroMismoNit(array $filters): bool
+    {
+        return in_array(
+            strtolower((string) ($filters['mismo_nit'] ?? '')),
+            ['1', 'true', 'on', 'yes'],
+            true,
+        );
+    }
+
+    /**
+     * The OTHER entities that share the registry NIT with each entity of
+     * the page.
+     *
+     * It is ONE extra query for the whole page (not one per entity): the
+     * NITs of the page are gathered and their twins are fetched at once.
+     *
+     * @param  array<int, Model>  $items
+     */
+    private function cargarDuplicados(array $items): void
+    {
+        $nits = [];
+
+        foreach ($items as $model) {
+            $nit = $model->nit ?? null;
+
+            if (filled($nit)) {
+                $nits[$nit] = true;
+            }
+        }
+
+        if ($nits === []) {
+            return;
+        }
+
+        $gemelas = EloquentEntidad::query()
+            ->whereNull('deleted_at')
+            ->whereIn('nit', array_keys($nits))
+            ->withCount(['contactos', 'oportunidades'])
+            ->orderBy('id')
+            ->get()
+            ->groupBy('nit');
+
+        foreach ($items as $model) {
+            $pareja = $gemelas->get($model->nit, collect())
+                ->reject(fn (EloquentEntidad $e): bool => (int) $e->id === (int) $model->id)
+                ->values()
+                ->map(fn (EloquentEntidad $e): array => [
+                    'id' => $e->id,
+                    'nombre' => $e->nombre,
+                    'identificacion' => $e->identificacion,
+                    'estado' => $e->estado,
+                    'tipo_persona' => $e->tipo_persona,
+                    'enrichment_status' => $e->enrichment_status,
+                    'nit_verificado_at' => $e->nit_verificado_at?->toIso8601String(),
+                    'ciiu_codigo' => $e->ciiu_codigo,
+                    'clase_riesgo_ul_desc' => $e->clase_riesgo_ul_desc,
+                    'matricula' => $e->matricula,
+                    'camara_comercio' => $e->camara_comercio,
+                    'dominio' => $e->dominio,
+                    'red_social_url' => $e->red_social_url,
+                    'cantidad_empleados' => $e->cantidad_empleados,
+                    'contactos_count' => (int) ($e->contactos_count ?? 0),
+                    'oportunidades_count' => (int) ($e->oportunidades_count ?? 0),
+                ]);
+
+            $model->setAttribute('duplicados', $pareja);
+        }
     }
 
     /**
@@ -117,8 +200,48 @@ class EloquentEntidadRepository extends BaseRepository implements EntidadReposit
 
         unset($filters['tenant_id']);
 
+        // Las duplicadas YA REVISADAS: el par que un humano dijo que no
+        // son la misma empresa. Viven aparte (el filtro de abajo las
+        // excluye; este las muestra).
+        $verificadas = in_array(
+            strtolower((string) ($filters['verificadas'] ?? '')),
+            ['1', 'true', 'on', 'yes'],
+            true,
+        );
+
+        unset($filters['verificadas']);
+
         foreach ($filters as $field => $value) {
             if ($value === null || $value === '') {
+                continue;
+            }
+
+            // Los DUPLICADOS por NIT: dos fichas vivas de la misma
+            // empresa. El NIT que se repite es el del registro (`nit`):
+            // `identificacion` es UNIQUE, asi que solo una de las dos
+            // fichas puede tenerlo (la otra quedo sin el, esperando la
+            // fusion).
+            if ($field === 'mismo_nit' && in_array(strtolower((string) $value), ['1', 'true', 'on', 'yes'], true)) {
+                $query->where(function ($q) use ($verificadas): void {
+                    $q->whereIn('nit', function ($sub): void {
+                        $sub->select('nit')
+                            ->from('entidad')
+                            ->whereNull('deleted_at')
+                            ->whereNotNull('nit')
+                            ->where('nit', '<>', '')
+                            ->groupBy('nit')
+                            ->havingRaw('COUNT(*) > 1');
+                    });
+
+                    // La ficha que un humano ya revisó sale del filtro
+                    // (o entra, si lo que se pidió fueron las revisadas).
+                    if ($verificadas) {
+                        $q->whereNotNull('nit_verificado_at');
+                    } else {
+                        $q->whereNull('nit_verificado_at');
+                    }
+                });
+
                 continue;
             }
 

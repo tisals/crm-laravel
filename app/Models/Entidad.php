@@ -72,6 +72,8 @@ class Entidad extends Model
         'candidatos_json' => 'array',
         'clase_riesgo_ul_num' => 'integer',
         'enriquecido_at' => 'datetime',
+        // La revision humana de un NIT repetido (ver `MergeEntidadesService`).
+        'nit_verificado_at' => 'datetime',
     ];
 
     /**

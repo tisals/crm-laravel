@@ -45,6 +45,58 @@ class MergeEntidadesService
     ];
 
     /**
+     * Las columnas que la GANADORA hereda de la huérfana cuando no las
+     * tiene.
+     *
+     * El enriquecimiento (los datos públicos del registro) costó una
+     * consulta al registro: si la ganadora no lo tiene, toma el de la
+     * huérfana. Lo mismo con los datos de contacto (teléfono, correo,
+     * dirección): son escritos a mano y no hay segunda oportunidad de
+     * escribirlos.
+     *
+     * La regla es "gana la ganadora, la huérfana llena los huecos": un
+     * valor que la ganadora YA tiene no se sobreescribe nunca.
+     *
+     * @var array<int, string>
+     */
+    public const COLUMNAS_A_HEREDAR = [
+        // La identificación (el NIT con dígito de verificación). Es la
+        // ÚNICA que es UNIQUE: la huérfana la suelta antes de que la
+        // ganadora la tome.
+        'identificacion',
+        // El enriquecimiento del registro nacional.
+        'nit',
+        'ciiu_codigo',
+        'ciiu_codigos',
+        'clase_riesgo_ul_num',
+        'clase_riesgo_ul_desc',
+        'sector_economico',
+        'camara_comercio',
+        'matricula',
+        'estado_registro',
+        'area_tic',
+        'sgrst_url',
+        'sgrst_estandares',
+        'tamano_empresa',
+        'sigla',
+        'tipo_sociedad',
+        'organizacion_juridica',
+        // El dominio y la red social: buscarlos otra vez sale caro.
+        'dominio',
+        'red_social_url',
+        // Los datos de la ficha y de contacto.
+        'nombre_comercial',
+        'linea_negocio',
+        'logo',
+        'rut',
+        'email',
+        'telefono',
+        'direccion',
+        'ciudad_cod',
+        'cantidad_empleados',
+    ];
+
+    /**
      * Whether the entity exists AND is alive (not soft deleted).
      */
     public function existe(int $id): bool
@@ -197,27 +249,17 @@ class MergeEntidadesService
             $entidad = \App\Models\Entidad::find($loserId);
 
             if ($entidad !== null) {
-                // El dominio y la red social no se heredan solas: la
-                // huérfana se entierra y con ella su dominio (que es
-                // enrichment, y volver aarlo cuesta una consulta al
-                // registro). Si la ganadora no lo tiene, se le da.
-                $heredar = array_filter([
-                    'dominio' => blank($entidad->dominio) ? null : $entidad->dominio,
-                    'red_social_url' => blank($entidad->red_social_url) ? null : $entidad->red_social_url,
-                ], fn ($v) => $v !== null);
+                $heredar = $this->columnasAHeredar($winnerId, $loserId);
 
-                $completa = [];
-
-                foreach ($heredar as $columna => $valor) {
-                    $yaLoTiene = DB::table('entidad')->where('id', $winnerId)->whereNotNull($columna)->where($columna, '!=', '')->exists();
-
-                    if (! $yaLoTiene) {
-                        $completa[$columna] = $valor;
-                    }
+                // La identificación es UNIQUE: la huérfana la suelta
+                // ANTES de que la ganadora la tome (si no, MySQL
+                // rechaza el UPDATE por duplicado).
+                if (array_key_exists('identificacion', $heredar)) {
+                    DB::table('entidad')->where('id', $loserId)->update(['identificacion' => null]);
                 }
 
-                if ($completa !== []) {
-                    DB::table('entidad')->where('id', $winnerId)->update($completa);
+                if ($heredar !== []) {
+                    DB::table('entidad')->where('id', $winnerId)->update($heredar);
                 }
 
                 $entidad->delete();
@@ -225,6 +267,93 @@ class MergeEntidadesService
 
             return $resumen;
         });
+    }
+
+    /**
+     * Lo que la ganadora hereda de la huérfana: cada columna que la
+     * ganadora NO tiene y la huérfana SÍ.
+     *
+     * @return array<string, mixed>
+     */
+    private function columnasAHeredar(int $winnerId, int $loserId): array
+    {
+        $ganadora = DB::table('entidad')->where('id', $winnerId)->first();
+        $huérfana = DB::table('entidad')->where('id', $loserId)->first();
+
+        if ($ganadora === null || $huérfana === null) {
+            return [];
+        }
+
+        $heredar = [];
+
+        foreach (self::COLUMNAS_A_HEREDAR as $columna) {
+            $valor = $huérfana->{$columna};
+
+            if ($this->esVacio($columna, $valor)) {
+                continue;
+            }
+
+            // La ganadora manda: si ya tiene el dato, no se pisa.
+            if (! $this->esVacio($columna, $ganadora->{$columna})) {
+                continue;
+            }
+
+            $heredar[$columna] = $valor;
+        }
+
+        // El bloque del enriquecimiento viaja junto: el estado sin los
+        // datos (o los datos sin el estado) no dice nada. La ganadora
+        // sin enriquecimiento toma el de la huérfana.
+        if ($this->sinEnriquecimiento($ganadora->enrichment_status ?? null)
+            && in_array($huérfana->enrichment_status ?? null, ['enriched', 'needs_selection'], true)) {
+            $heredar['enrichment_status'] = $huérfana->enrichment_status;
+            $heredar['enriquecido_at'] = $huérfana->enriquecido_at;
+            $heredar['fuente_enriquecimiento'] = $huérfana->fuente_enriquecimiento;
+
+            // Los candidatos de homonimia solo se heredan si los tiene
+            // la huérfana: los de la ganadora no se pisan.
+            if (! $this->esVacio('candidatos_json', $huérfana->candidatos_json)) {
+                $heredar['candidatos_json'] = $huérfana->candidatos_json;
+            }
+        }
+
+        return $heredar;
+    }
+
+    /**
+     * Whether a column is EMPTY for the inheritance.
+     *
+     * "Vacío" is not the same as "null": a `ciiu_codigos` of "[]" is
+     * empty (there are no activities), and a `cantidad_empleados` of 0
+     * means "we do not know" (the registry does not always say).
+     */
+    private function esVacio(string $columna, mixed $valor): bool
+    {
+        if ($valor === null) {
+            return true;
+        }
+
+        if ($columna === 'ciiu_codigos') {
+            return in_array(trim((string) $valor), ['', '[]', 'null'], true);
+        }
+
+        if ($columna === 'cantidad_empleados') {
+            return (int) $valor === 0;
+        }
+
+        if (is_string($valor)) {
+            return trim($valor) === '';
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the enrichment status means "there is nothing to keep".
+     */
+    private function sinEnriquecimiento(?string $estado): bool
+    {
+        return in_array($estado, [null, '', 'pending', 'failed'], true);
     }
 
     /**
