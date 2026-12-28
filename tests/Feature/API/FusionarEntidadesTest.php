@@ -7,7 +7,9 @@ use App\Models\Entidad;
 use App\Models\Permiso;
 use App\Models\Rol;
 use App\Models\Usuario;
+use App\Infrastructure\Webhook\DispatchOutboundWebhookJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Modules\CRM\Models\Oportunidad;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -232,6 +234,39 @@ class FusionarEntidadesTest extends TestCase
 
         $this->assertTrue($ids->contains($una->id));
         $this->assertTrue($ids->contains($otra->id));
+    }
+
+    #[Test]
+    public function it_pushes_the_snapshot_of_the_two_entities(): void
+    {
+        // Las apps arman su allowlist con el NIT: si la fusion no empuja
+        // el snapshot, el NIT se queda apuntando a la ficha enterrada.
+        Queue::fake();
+
+        $token = $this->authenticate();
+
+        $ganadora = Entidad::factory()->create(['nombre' => 'FACCEL', 'identificacion' => null]);
+        $perdedora = Entidad::factory()->create(['nombre' => 'FACCEL INGENIERIA']);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/entidad/fusionar', [
+                'ganadora_id' => $ganadora->id,
+                'perdedora_id' => $perdedora->id,
+            ])
+            ->assertStatus(200);
+
+        Queue::assertPushed(DispatchOutboundWebhookJob::class, 2);
+
+        Queue::assertPushed(DispatchOutboundWebhookJob::class, function (DispatchOutboundWebhookJob $job) use ($ganadora, $perdedora): bool {
+            return $job->data['action'] === 'updated'
+                && $job->data['entidad_id'] === $ganadora->id
+                && $job->data['snapshot']['identificacion'] !== null;
+        });
+
+        Queue::assertPushed(DispatchOutboundWebhookJob::class, function (DispatchOutboundWebhookJob $job) use ($perdedora): bool {
+            return $job->data['action'] === 'deleted'
+                && $job->data['entidad_id'] === $perdedora->id;
+        });
     }
 
     #[Test]
