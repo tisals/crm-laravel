@@ -61,11 +61,19 @@
 - Tests: `tests/Feature/API/FusionarEntidadesTest.php` (7 verdes, base aislada `crm_testing_mine`).
 - **La unificacion empuja el snapshot**: el NIT de la ganadora es el que las apps cruzan en su allowlist, asi que la fusion tiene que empujar las dos fichas (la ganadora `updated`, la huérfana `deleted`). Mercury **descarta** la de la huérfana (su tenant no resuelve: el CRM le da 404) → es lo correcto: una ficha enterrada no puede quedar en la allowlist.
 - **14 pares unificados a mano el 28-dic** (los 15 que quedaban: 14 fusionados, el de la casa — Tecnoinnsoft ↔ Deseguridad.net — queda como está porque NO son la misma empresa). Las 14 ganadoras quedaron `enriched`, con su NIT y con los contactos y oportunidades movidos.
+- **El NIT con digito de verificacion, en todo el directorio** (28-dic): `crm:nit-con-dv --todas` puso 1.178 NITs completos (el directorio paso de 27 a 1.203 con 10 digitos), 1.077 sin NIT usable (personas naturales) y 1 conflicto (Deseguridad.net ↔ Tecnoinnsoft: la marca, correcto). El snapshot se empujó solo para los 11 tenants (los que leen las apps): los demas no son tenants y Mercury los descarta (fail-closed).
 
 ### El worker corria una imagen de noviembre (los pushes se perdian en silencio)
 - El `crm-worker` tiene su **propio `build:`** en el compose: `build crm` NO lo actualiza. El 28-dic el worker corria una imagen vieja sin el canal `entidades_snapshot` en su `config/webhook.php` → **todo push de snapshot encolado se perdia** (el job daba "DONE" y no pasaba nada).
 - Los pushes que si llegan (los que salen de un request, con la cola en `sync` de las pruebas) si llegaban: la diferencia era el worker, no el codigo.
 - **Regla**: `docker compose build crm-worker && docker compose up -d --no-deps crm-worker`. Y el `queue:work` es un proceso vivo: recrear la imagen no alcanza, hay que recrear el contenedor.
+
+### Actualizar el directorio desde los CSV, sin migraciones (28-dic)
+- **El problema**: los importadores de CSV son seeders, y `EntidadCsvSeeder` **borra** las entidades que el CSV menciona y las vuelve a crear (con ids nuevos). Sobre la base VIVA eso se lleva el enriquecimiento, las asignaciones, las fusiones y rompe los ids (las oportunidades y los contactos apuntan por id).
+- **El comando nuevo**: `crm:actualizar-csv` (`--dry-run`, `--solo=entidades|oportunidades`). Los clientes se emparejan por el **NIT base de 9 digitos** (el CSV trae la base; la base ya trae el NIT completo con el digito) → actualiza solo los datos de la ficha (nombre, direccion, comercial, ciudad, logo, tipo, estado, cliente_desde), nunca `identificacion`/`nit`/el id/las asignaciones, y el **enriquecimiento solo se rellena** (el dominio de la ficha manda). Las "Propia" no se tocan y un match ambiguo se reporta como conflicto.
+- **Las oportunidades** ya eran un UPSERT por codigo: el problema era el **mapa de entidades**, que incluía las fichas **enterradas** (ganaba la ultima): despues de las 14 fusiones, el import habria apuntado oportunidades a fichas muertas o creado duplicadas. Ahora el mapa resuelve contra las **vivas** y una enterrada resuelve a su sucesora por el `entidad.nit` (la fusion deja el mismo NIT en las dos).
+- **Trampa de Laravel**: `Command::call(Seeder::class)` NO le pasa el comando al seeder → los seeders que usan `$this->command->info()` se les cae el output. Hay que hacer `app($seeder)->setContainer(...)->setCommand($this)->__invoke()`.
+- El `--dry-run` de las oportunidades corre el import dentro de una transaccion que se deshace al final (el import no dispara nada fuera de la base).
 
 ### El `/me` incompleto (el NIT y el rol por tenant)
 - Mercury documento el contrato de los tenants: `[{id, nombre, tipo_relacion, rol, apps}]`. El CRM mandaba solo `{id, nombre, dominio, linea, apps}` → el `/me` llegaba con `tipo_relacion`, `rol` y el NIT en **null**.

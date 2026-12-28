@@ -2,12 +2,45 @@
 
 namespace Database\Seeders;
 
+use App\Application\Services\DigitoVerificacionNit;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 class EntidadCsvSeeder extends Seeder
 {
     use CsvSeederTrait;
+
+    /**
+     * Las columnas que el CSV ACTUALIZA (los datos de la ficha: son del
+     * cliente y el CSV es su fuente).
+     *
+     * `updated_at` NO esta: es metadata del CRM, no del cliente (el CSV
+     * es mas viejo que el ultimo toque de la ficha).
+     *
+     * @var array<int, string>
+     */
+    private const COLUMNAS_ACTUALIZABLES = [
+        'nombre',
+        'nombre_comercial',
+        'direccion',
+        'ciudad_cod',
+        'logo',
+        'tipo_persona',
+        'tipo_id',
+        'estado',
+        'cliente_desde',
+    ];
+
+    /**
+     * Las columnas del ENRIQUECIMIENTO que el CSV tambien trae: solo se
+     * RELLENAN los huecos. Lo que la ficha ya tiene no se pisa: la fuente
+     * mas autoritativa es el registro, y volver a consultarlo cuesta.
+     *
+     * @var array<int, string>
+     */
+    private const COLUMNAS_DEL_ENRIQUECIMIENTO = [
+        'dominio',
+    ];
 
     /**
      * Map estado from CSV numeric codes using maestros.csv reference:
@@ -176,7 +209,7 @@ class EntidadCsvSeeder extends Seeder
 
     public function run(): void
     {
-        $csvFile = $this->csvPath('Entidades.csv');
+        $csvFile = (string) config('crm.csv.rutas.entidades', $this->csvPath('Entidades.csv'));
 
         if (! file_exists($csvFile)) {
             $this->command->error("CSV file not found: {$csvFile}");
@@ -253,6 +286,12 @@ class EntidadCsvSeeder extends Seeder
             return;
         }
 
+        if (config('crm.csv.modo') === 'actualizar') {
+            $this->actualizar($rows, $skipped, $cityLookups);
+
+            return;
+        }
+
         DB::transaction(function () use ($rows) {
             $identificaciones = array_column($rows, 'identificacion');
 
@@ -276,5 +315,213 @@ class EntidadCsvSeeder extends Seeder
         });
 
         $this->command->info('Entidades seeded: '.count($rows)." rows ({$skipped} skipped, {$cityLookups} city lookups).");
+    }
+
+    /**
+     * Compara un valor del CSV con el de la ficha.
+     *
+     * Las fechas se comparan por DIA: el CSV trae '2016-02-16' y la base
+     * '2016-02-16 00:00:00' (son el mismo dato).
+     */
+    private function mismoValor(string $columna, mixed $csv, mixed $actual): bool
+    {
+        if ($columna === 'cliente_desde') {
+            return substr((string) $csv, 0, 10) === substr((string) $actual, 0, 10);
+        }
+
+        return (string) $csv === (string) $actual;
+    }
+
+    /**
+     * El modo ACTUALIZAR: en vez de borrar las entidades que el CSV
+     * menciona y volver a crearlas (que es lo que hace el seed, donde la
+     * base se arma desde cero), se ACTUALIZA la ficha que ya existe.
+     *
+     * Por que importa: borrar y recrear tiraria abajo el enriquecimiento
+     * (el NIT con digito, el CIIU, la clase de riesgo, el dominio), las
+     * asignaciones comerciales y los ids (las oportunidades y los
+     * contactos apuntan a la ficha por id).
+     *
+     * El match es por el NIT BASE (9 digitos): el CSV trae la base y la
+     * base ya trae el NIT completo (con el digito de verificacion).
+     *
+     * Lo que NO se toca: `identificacion` (el NIT con digito), `nit`, el
+     * id, las asignaciones, y las columnas del enriquecimiento (el
+     * registro manda: solo se rellenan los huecos). Las fichas "Propia"
+     * (la marca de la casa) tampoco se tocan.
+     */
+    private function actualizar(array $rows, int $skipped, int $cityLookups): void
+    {
+        $dryRun = (bool) config('crm.csv.dry_run', false);
+
+        $datos = $this->entidadesParaImportar();
+        $porBase = [];
+        $porNombre = [];
+
+        foreach ($datos['vivas'] as $ent) {
+            $base = $this->nitBase($ent->identificacion ?: $ent->nit);
+
+            if ($base !== '') {
+                $porBase[$base][] = $ent;
+            }
+
+            $porNombre[$this->normalizeEntityName($ent->nombre)][] = $ent;
+        }
+
+        $actualizadas = 0;
+        $creadas = 0;
+        $sinCambios = 0;
+        $propias = 0;
+        $conflictos = 0;
+        $viejas = 0;
+        $detalle = [];
+
+        // Los nombres de las fichas ENTERRADAS (fusionadas): el CSV es
+        // mas viejo que la fusion, asi que su fila puede ser la de la
+        // ficha que se entero (con su nombre viejo). Esa fila no se
+        // aplica: la fusion es mas nueva.
+        $nombresEnterrados = [];
+
+        foreach ($datos['enterradas'] as $ent) {
+            $nombresEnterrados[$this->normalizeEntityName($ent->nombre)] = true;
+        }
+
+        foreach ($rows as $row) {
+            $nombreNormalizado = $this->normalizeEntityName((string) ($row['nombre'] ?? ''));
+
+            if ($nombreNormalizado !== '' && isset($nombresEnterrados[$nombreNormalizado])) {
+                $viejas++;
+                $detalle[] = sprintf('VIEJA %s (el nombre es de una ficha que se fusiono: no se aplica)', $row['nombre'] ?? '?');
+
+                continue;
+            }
+
+            $match = null;
+            $base = $this->nitBase($row['identificacion'] ?? null);
+            $ambiguo = false;
+
+            if ($base !== '' && isset($porBase[$base])) {
+                if (count($porBase[$base]) === 1) {
+                    $match = $porBase[$base][0];
+                } else {
+                    // Varias fichas con el mismo NIT: no se adivina
+                    // (las resuelve la unificacion, no el import).
+                    $ambiguo = true;
+                }
+            } else {
+                $nombre = $this->normalizeEntityName((string) ($row['nombre'] ?? ''));
+
+                if ($nombre !== '' && isset($porNombre[$nombre])) {
+                    if (count($porNombre[$nombre]) === 1) {
+                        $match = $porNombre[$nombre][0];
+                    } else {
+                        $ambiguo = true;
+                    }
+                }
+            }
+
+            if ($ambiguo) {
+                $conflictos++;
+                $detalle[] = sprintf('CONFLICTO %s (el NIT o el nombre.matchea varias fichas)', $row['nombre'] ?? '?');
+
+                continue;
+            }
+
+            // No esta en la base: es un cliente NUEVO.
+            if ($match === null) {
+                $nueva = $row;
+
+                // El NIT con digito de verificacion: es la forma que
+                // tienen las demas fichas del directorio (y la que leen
+                // las apps).
+                $completo = DigitoVerificacionNit::nitCompleto($row['identificacion'] ?? null);
+
+                if ($completo !== null) {
+                    $nueva['identificacion'] = $completo;
+                }
+
+                if ($dryRun) {
+                    $creadas++;
+                    $detalle[] = sprintf('NUEVA %s (%s)', $row['nombre'] ?? '?', $nueva['identificacion'] ?? '?');
+
+                    continue;
+                }
+
+                DB::table('entidad')->insert([$nueva]);
+                $creadas++;
+
+                continue;
+            }
+
+            // La marca de la casa: no se toca.
+            if ($match->estado === 'Propia') {
+                $propias++;
+
+                continue;
+            }
+
+            $cambios = [];
+
+            foreach (self::COLUMNAS_ACTUALIZABLES as $columna) {
+                $valor = $row[$columna] ?? null;
+
+                if ($valor === null || $valor === '') {
+                    continue;
+                }
+
+                if (! $this->mismoValor($columna, $valor, $match->{$columna} ?? null)) {
+                    $cambios[$columna] = $valor;
+                }
+            }
+
+            // El enriquecimiento solo se RELLENA: lo que la ficha ya
+            // tiene no se pisa (el registro es la fuente).
+            foreach (self::COLUMNAS_DEL_ENRIQUECIMIENTO as $columna) {
+                $valor = $row[$columna] ?? null;
+
+                if ($valor === null || $valor === '') {
+                    continue;
+                }
+
+                if (($match->{$columna} ?? null) === null || (string) $match->{$columna} === '') {
+                    $cambios[$columna] = $valor;
+                }
+            }
+
+            if ($cambios === []) {
+                $sinCambios++;
+
+                continue;
+            }
+
+            $actualizadas++;
+            $detalle[] = sprintf('#%d %s -> %s', $match->id, substr((string) $match->nombre, 0, 26), implode(',', array_keys($cambios)));
+
+            if (! $dryRun) {
+                DB::table('entidad')->where('id', $match->id)->update($cambios);
+            }
+        }
+
+        $this->command->info('');
+        $this->command->info('ACTUALIZACION DE CLIENTES (sin borrar nada)');
+        $this->command->info('  Actualizados:   '.$actualizadas);
+        $this->command->info('  Nuevos:         '.$creadas);
+        $this->command->info('  Sin cambios:    '.$sinCambios);
+        $this->command->info('  "Propia" intactas: '.$propias);
+        $this->command->info('  Filas viejas (de fichas fusionadas): '.$viejas);
+        $this->command->info('  Conflictos:     '.$conflictos);
+        $this->command->info('  (filas del CSV: '.count($rows).", skipped: {$skipped}, ciudades: {$cityLookups})");
+
+        foreach (array_slice($detalle, 0, 40) as $linea) {
+            $this->command->line('  · '.$linea);
+        }
+
+        if (count($detalle) > 40) {
+            $this->command->line('  · ... y '.(count($detalle) - 40).' mas');
+        }
+
+        if ($dryRun) {
+            $this->command->warn('DRY-RUN: nada se modifico.');
+        }
     }
 }

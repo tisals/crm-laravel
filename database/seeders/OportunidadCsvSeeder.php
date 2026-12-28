@@ -15,7 +15,7 @@ class OportunidadCsvSeeder extends Seeder
 
     public function run(): void
     {
-        $csvFile = $this->csvPath('oportunidades.csv');
+        $csvFile = (string) config('crm.csv.rutas.oportunidades', $this->csvPath('oportunidades.csv'));
 
         if (! file_exists($csvFile)) {
             $this->command->error("CSV file not found: {$csvFile}");
@@ -124,9 +124,24 @@ class OportunidadCsvSeeder extends Seeder
         if (! empty($allErrors)) {
             $this->command->info('');
             $this->command->warn('Errors:');
+
+            // El motivo importa: las filas con sufijo de version
+            // ("GC-01-2023-017 v2") no son "mal formadas": el import
+            // rechaza cualquier codigo que no sea GC-{SS}-{YYYY}-{NNN}.
+            $porMotivo = [];
+
+            foreach ($allErrors as $err) {
+                $motivo = $err['error'] ?? ($err['reason'] ?? 'Unknown');
+                $porMotivo[$motivo] = ($porMotivo[$motivo] ?? 0) + 1;
+            }
+
+            foreach ($porMotivo as $motivo => $cuantas) {
+                $this->command->warn("  · {$motivo}: {$cuantas}");
+            }
+
             foreach (array_slice($allErrors, 0, 10) as $err) {
                 $cod = $err['codigo'] ?? 'N/A';
-                $msg = $err['error'] ?? 'Unknown';
+                $msg = $err['error'] ?? ($err['reason'] ?? 'Unknown');
                 $this->command->warn("  - [{$cod}] {$msg}");
             }
             if (count($allErrors) > 10) {
@@ -195,15 +210,19 @@ class OportunidadCsvSeeder extends Seeder
      * Build entity lookup map from existing DB records.
      * Mirrors ContactoCsvSeeder::buildEntidadMap logic.
      *
+     * Solo las fichas VIVAS, y las enterradas (fusionadas) resuelven a la
+     * que sobrevivio: sin eso, despues de una fusion el import moveria
+     * las oportunidades a una ficha muerta o crearia una duplicada.
+     *
      * @return array{map: array, count: int}
      */
-    private function buildEntityMap(): array
+    protected function buildEntityMap(): array
     {
-        $entidades = DB::table('entidad')->get(['id', 'nombre', 'identificacion', 'dominio', 'tipo_id']);
+        $datos = $this->entidadesParaImportar();
         $map = [];
         $count = 0;
 
-        foreach ($entidades as $ent) {
+        foreach ($datos['vivas'] as $ent) {
             $id = (int) $ent->id;
             $count++;
 
@@ -218,6 +237,13 @@ class OportunidadCsvSeeder extends Seeder
                 if ($nitClean !== $nit) {
                     $map[$nitClean] = $id;
                 }
+            }
+
+            // By the NIT base (9 digits): the CSV brings the base, the DB
+            // carries the full one (base + digito de verificacion).
+            $base = $this->nitBase($ent->identificacion ?: $ent->nit);
+            if ($base !== '') {
+                $map[$base] = $id;
             }
 
             // By domain
@@ -235,7 +261,44 @@ class OportunidadCsvSeeder extends Seeder
             $map[$normalized] = $id;
         }
 
+        // Las fichas ENTERRADAS (fusionadas) resuelven a la que sobrevivio.
+        // Las llaves que ya existen las gana la viva: la enterrada solo
+        // aporta los nombres viejos por los que todavia habla el CSV.
+        foreach ($datos['enterradas'] as $ent) {
+            $sucesor = $datos['sucesores'][(int) $ent->id] ?? null;
+
+            if ($sucesor === null) {
+                continue;
+            }
+
+            foreach ($this->llavesDeEntidad($ent) as $llave) {
+                if ($llave !== '' && ! isset($map[$llave])) {
+                    $map[$llave] = $sucesor;
+                }
+            }
+        }
+
         return ['map' => $map, 'count' => $count];
+    }
+
+    /**
+     * The keys by which an entity can be resolved (the ones that are
+     * NOT the id nor the NIT: the name and the domain).
+     *
+     * @return array<int, string>
+     */
+    private function llavesDeEntidad(object $ent): array
+    {
+        $llaves = [];
+
+        if ($ent->dominio) {
+            $llaves[] = strtolower(explode('.', $ent->dominio)[0]);
+        }
+
+        $llaves[] = strtolower(trim($ent->nombre));
+        $llaves[] = $this->normalizeEntityName($ent->nombre);
+
+        return $llaves;
     }
 
     /**

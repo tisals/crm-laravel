@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -169,5 +170,68 @@ trait CsvSeederTrait
     protected function csvPath(string $filename): string
     {
         return database_path("csv/{$filename}");
+    }
+
+    /**
+     * Las entidades que el import puede resolver.
+     *
+     * Solo las fichas **vivas**: una ficha enterrada (fusionada) no puede
+     * recibir una oportunidad. Si el mapa la incluyera, el import apuntaria
+     * a una ficha que ya no existe (o, peor, crearia una duplicada de la
+     * que sobrevivio).
+     *
+     * La ficha enterrada se resuelve a su **sucesora**: la fusion deja el
+     * NIT del registro (`entidad.nit`) igual en las dos, asi que el NIT es
+     * el hilo que las une. El CSV sigue hablando de la empresa con su
+     * nombre viejo ("ALTYCOM"), asi que ese nombre tiene que seguir
+     * resolviendo a la ficha viva ("ALTYCOM BPO S.A.S").
+     *
+     * @return array{vivas: \Illuminate\Support\Collection, enterradas: \Illuminate\Support\Collection, sucesores: array<int, int>}
+     */
+    protected function entidadesParaImportar(): array
+    {
+        $todas = DB::table('entidad')->get([
+            'id', 'nombre', 'nombre_comercial', 'identificacion', 'dominio', 'logo',
+            'direccion', 'ciudad_cod', 'tipo_persona', 'tipo_id', 'nit', 'estado',
+            'cliente_desde', 'deleted_at',
+        ]);
+
+        $vivas = $todas->whereNull('deleted_at');
+        $enterradas = $todas->whereNotNull('deleted_at');
+
+        $porNit = [];
+
+        foreach ($vivas as $ent) {
+            $base = $this->nitBase($ent->identificacion ?: $ent->nit);
+
+            if ($base !== '') {
+                $porNit[$base] = (int) $ent->id;
+            }
+        }
+
+        $sucesores = [];
+
+        foreach ($enterradas as $ent) {
+            $base = $this->nitBase($ent->nit);
+
+            if ($base !== '' && isset($porNit[$base])) {
+                $sucesores[(int) $ent->id] = $porNit[$base];
+            }
+        }
+
+        return ['vivas' => $vivas, 'enterradas' => $enterradas, 'sucesores' => $sucesores];
+    }
+
+    /**
+     * El NIT de 9 digitos (la base, sin el digito de verificacion).
+     *
+     * El CSV trae el NIT de 9 digitos y la base ya trae el completo (10,
+     * con el digito): sin la base, no se cruzarian.
+     */
+    protected function nitBase(?string $valor): string
+    {
+        $digits = preg_replace('/[^0-9]/', '', (string) $valor);
+
+        return strlen($digits) >= 9 ? substr($digits, 0, 9) : $digits;
     }
 }
