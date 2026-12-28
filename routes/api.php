@@ -20,6 +20,7 @@ use App\Http\Controllers\API\EntidadUsuarioController;
 use App\Http\Controllers\API\EtiquetaController;
 use App\Http\Controllers\API\FrioCampaniaController;
 use App\Http\Controllers\API\FrioCuentaCorreoController;
+use App\Http\Controllers\API\FusionarEntidadController;
 use App\Http\Controllers\API\FrioFunnelWebhookController;
 use App\Http\Controllers\API\FrioPasoController;
 use App\Http\Controllers\API\FrioTrackingController;
@@ -247,6 +248,13 @@ Route::prefix('v1')->group(function () {
                 ->name('entidad.enriquecer.varias');
             Route::post('/entidad/{id}/enriquecer/seleccionar', [EmpresasEnrichmentController::class, 'seleccionar'])
                 ->name('entidad.enriquecer.seleccionar');
+            // La unificacion de dos fichas que son la misma empresa (el
+            // par con el mismo NIT del registro) y el "no son la misma"
+            // que un humano deja escrito.
+            Route::post('/entidad/fusionar', [FusionarEntidadController::class, 'fusionar'])
+                ->name('entidad.fusionar');
+            Route::post('/entidad/ignorar-duplicado', [FusionarEntidadController::class, 'ignorarDuplicado'])
+                ->name('entidad.ignorar-duplicado');
         });
 
         // Contacto (Moved to Modules/CRM)

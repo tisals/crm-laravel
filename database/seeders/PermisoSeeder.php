@@ -26,6 +26,12 @@ class PermisoSeeder extends Seeder
             'ciudades' => ['index', 'show'],
             'productos' => ['index', 'store', 'show', 'update', 'destroy'],
             'etiquetas' => ['index', 'store', 'show', 'update', 'destroy'],
+            // La unificacion de dos fichas que son la misma empresa NO
+            // entra en la lista: es tarea de la administracion (el
+            // comercial puede ver sus clientes, pero unificar fichas
+            // mueve los contactos y las oportunidades de la cartera de
+            // otro). Vive con el permiso comodin ('*') del SuperAdmin
+            // y del Admin.
             'entidad' => ['index', 'store', 'show', 'update', 'destroy'],
             'contacto' => ['index', 'store', 'show', 'update', 'destroy', 'acciones'],
             'personas' => ['index', 'store', 'show', 'update', 'destroy'],
