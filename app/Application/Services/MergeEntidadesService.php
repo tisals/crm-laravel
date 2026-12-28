@@ -2,6 +2,7 @@
 
 namespace App\Application\Services;
 
+use App\Infrastructure\Webhook\EntidadesSnapshotEmitter;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -26,6 +27,10 @@ use Illuminate\Support\Facades\DB;
  */
 class MergeEntidadesService
 {
+    public function __construct(
+        private EntidadesSnapshotEmitter $snapshot,
+    ) {}
+
     /**
      * Las tablas que llevan `entidad_id` y hay que MOVER (no borrar).
      *
@@ -146,7 +151,7 @@ class MergeEntidadesService
      */
     public function aplicar(int $winnerId, int $loserId): array
     {
-        return DB::transaction(function () use ($winnerId, $loserId): array {
+        $resumen = DB::transaction(function () use ($winnerId, $loserId): array {
             $resumen = [];
 
             // 1. Lo que se mueve tal cual.
@@ -267,6 +272,19 @@ class MergeEntidadesService
 
             return $resumen;
         });
+
+        // El snapshot: las apps arman su allowlist con el NIT, y despues
+        // de la fusion el NIT vive en la ganadora. Hay que empujar LAS
+        // DOS (la ganadora con el NIT, la huerfana como eliminada), o el
+        // NIT se queda apuntando a una ficha que ya no existe.
+        //
+        // Se empuja FUERA de la transaccion: el cuerpo del webhook tiene
+        // que ver el estado final, y el fallo de un webhook nunca puede
+        // dar al traste una fusion ya hecha.
+        $this->snapshot->emit($winnerId, 'updated');
+        $this->snapshot->emit($loserId, 'deleted');
+
+        return $resumen;
     }
 
     /**

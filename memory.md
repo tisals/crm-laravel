@@ -58,7 +58,14 @@
 - Dos acciones por par: **Unificar** (modal: se elige cuál queda; la que sobrevive se queda con los contactos, las oportunidades y el enriquecimiento que le falte) y **No son la misma empresa** (el par queda marcado con `entidad.nit_verificado_at` y sale de la lista).
 - `MergeEntidadesService` heredó **todo** el enriquecimiento (NIT con DV, CIIU, clase de riesgo, cámara, matrícula, dominio, sector, forma jurídica…): gana la ganadora, la huérfana llena los huecos. `identificacion` es UNIQUE → la huérfana la suelta antes de que la ganadora la tome.
 - **Es de la administración**: el permiso vive en el comodín `*` del SuperAdmin y del Admin (el `PermisoSeeder` NO lo crea para los demás roles), y un comercial, aunque se lo concedan, solo unifica lo que tiene asignado. Sin eso, un comercial se quedaba con los contactos de la cartera de otro.
-- Tests: `tests/Feature/API/FusionarEntidadesTest.php` (6 verdes, base aislada `crm_testing_mine`).
+- Tests: `tests/Feature/API/FusionarEntidadesTest.php` (7 verdes, base aislada `crm_testing_mine`).
+- **La unificacion empuja el snapshot**: el NIT de la ganadora es el que las apps cruzan en su allowlist, asi que la fusion tiene que empujar las dos fichas (la ganadora `updated`, la huérfana `deleted`). Mercury **descarta** la de la huérfana (su tenant no resuelve: el CRM le da 404) → es lo correcto: una ficha enterrada no puede quedar en la allowlist.
+- **14 pares unificados a mano el 28-dic** (los 15 que quedaban: 14 fusionados, el de la casa — Tecnoinnsoft ↔ Deseguridad.net — queda como está porque NO son la misma empresa). Las 14 ganadoras quedaron `enriched`, con su NIT y con los contactos y oportunidades movidos.
+
+### El worker corria una imagen de noviembre (los pushes se perdian en silencio)
+- El `crm-worker` tiene su **propio `build:`** en el compose: `build crm` NO lo actualiza. El 28-dic el worker corria una imagen vieja sin el canal `entidades_snapshot` en su `config/webhook.php` → **todo push de snapshot encolado se perdia** (el job daba "DONE" y no pasaba nada).
+- Los pushes que si llegan (los que salen de un request, con la cola en `sync` de las pruebas) si llegaban: la diferencia era el worker, no el codigo.
+- **Regla**: `docker compose build crm-worker && docker compose up -d --no-deps crm-worker`. Y el `queue:work` es un proceso vivo: recrear la imagen no alcanza, hay que recrear el contenedor.
 
 ### El `/me` incompleto (el NIT y el rol por tenant)
 - Mercury documento el contrato de los tenants: `[{id, nombre, tipo_relacion, rol, apps}]`. El CRM mandaba solo `{id, nombre, dominio, linea, apps}` → el `/me` llegaba con `tipo_relacion`, `rol` y el NIT en **null**.

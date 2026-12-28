@@ -53,6 +53,26 @@ Ojo: lo que **si** se monta y se cambia en vivo es `docker-entrypoint.sh` y
 `docker/` (la lógica de arranque), el `.env` (las credenciales) y `storage/`
 (el log y las caches).
 
+### ⚠️ EL WORKER SE RECREA CON SU PROPIA IMAGEN (y no la hereda)
+
+El `crm-worker` tiene su propio `build:` (no una `image:` compartida), asi que
+`build crm` **no** lo actualiza: sigue con la imagen que se construyo la
+ultima vez que se toco ese servicio. El 28-dic el worker corria una imagen de
+noviembre: no existia el canal `entidades_snapshot` en su
+`config/webhook.php`, asi que **todo push de snapshot encolado se perdia en
+silencio** (el job daba "DONE" y no pasaba nada). Las apps seguian con el
+NIT viejo.
+
+```bash
+docker compose -f docker-compose.dev.yml build crm-worker
+docker compose -f docker-compose.dev.yml up -d --no-deps crm-worker
+```
+
+Ademas, el `queue:work` es un proceso **vivo**: aunque la imagen cambie, el
+proceso viejo sigue con el codigo viejo hasta que se recrea el contenedor.
+Recrear el `crm` y olvidar el `crm-worker` deja la mitad del sistema (el
+que manda los webhooks) en el codigo de hace meses.
+
 ## ⛔ `minerva` ES LA BASE DE PRODUCCIÓN — no se toca
 
 `minerva` es la base de PRODUCCIÓN (mientras no haya VPS). **Nunca** se corre
