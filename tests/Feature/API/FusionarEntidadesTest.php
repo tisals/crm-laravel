@@ -216,6 +216,22 @@ class FusionarEntidadesTest extends TestCase
 
         $this->assertTrue($idsRevisadas->contains($una->id));
         $this->assertTrue($idsRevisadas->contains($otra->id));
+
+        // Y la decision se puede deshacer: el par vuelve a la lista.
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/entidad/ignorar-duplicado', [
+                'nit' => '900935453',
+                'revisar' => false,
+            ])
+            ->assertStatus(200);
+
+        $deVuelta = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/entidad?mismo_nit=1');
+
+        $ids = collect($deVuelta->json('data.data'))->pluck('id');
+
+        $this->assertTrue($ids->contains($una->id));
+        $this->assertTrue($ids->contains($otra->id));
     }
 
     #[Test]

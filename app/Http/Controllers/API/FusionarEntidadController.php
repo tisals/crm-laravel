@@ -111,24 +111,30 @@ class FusionarEntidadController extends Controller
      * comparten el NIT de la sociedad).
      *
      * El par queda marcado en las dos fichas y sale del filtro de
-     * duplicadas: no vuelve a pedir la misma decision.
+     * duplicadas: no vuelve a pedir la misma decision. Con
+     * `revisar: false` se deshace (el dueño se arrepiente).
      */
     public function ignorarDuplicado(Request $request): JsonResponse
     {
         $data = $request->validate([
             'nit' => ['required', 'string', 'max:32'],
+            'revisar' => ['nullable', 'boolean'],
         ]);
 
         $nit = trim($data['nit']);
+        $revisar = $data['revisar'] ?? true;
 
         $afectadas = DB::table('entidad')
             ->whereNull('deleted_at')
             ->where('nit', $nit)
-            ->update(['nit_verificado_at' => now()]);
+            ->update(['nit_verificado_at' => $revisar ? now() : null]);
 
         return $this->successResponse([
             'nit' => $nit,
+            'revisar' => $revisar,
             'entidades' => $afectadas,
-        ], 200, 'El par de fichas quedo marcado como revisado.');
+        ], 200, $revisar
+            ? 'El par de fichas quedo marcado como revisado.'
+            : 'El par de fichas volvio a la lista de duplicadas.');
     }
 }

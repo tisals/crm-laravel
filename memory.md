@@ -50,8 +50,15 @@
 - NIT público (`identificacion`): **188 → 1.233** (de 2.285). `crm:llenar-nit` no tuvo nada que mover (el enriquecimiento ya escribe las dos columnas) y reportó 20 homonimías.
 - El enriquecimiento creó **1.138 contactos** de tipo "Representante Legal" (sin correo): el representante legal del registro entra como contacto de la empresa.
 - Con los NITs ya en la base, el plan de duplicados se regenera y queda en **29 filas** (16 seguras): 9 son nuevas y las aplicó `crm:apply-merge-plan` (30 registros movidos, 0 varados). El dominio de las empresas pasó de 1.540 a **1.701** (las fusiones lo heredan).
-- Quedan **13 parejas con el mismo NIT, ambas vivas** (`storage/app/parejas_mismo_nit.csv`): el plan las marca "A REVISAR" (decisión del dueño). El plan nuevo quedó en `storage/app/plan_merge_nit.csv`.
+- Quedan **13 parejas con el mismo NIT, ambas vivas** (`storage/app/parejas_mismo_nit.csv`): el plan las marca "A REVISAR" (decisión del dueño). El plan nuevo quedó en `storage/app/plan_merge_nit.csv`. **Ya hay pantalla para resolverlas** (ver "La unificación, en la pantalla").
 - **Cierre en lote (23-dic)**: `crm:dejar-como-esta` cerró 27 de las 33 con NIT (enriquecidas por su NIT) y las 858 "no encontradas" (quedan `skipped`: el registro no las tiene). Estado final: 1.215 enriquecidas · 196 con homonimia (sin NIT: hay que elegir la razón social) · **0 fallidas** · 864 cerradas.
+
+### La unificación, en la pantalla (28-dic)
+- El Directorio tiene un filtro **"Con el mismo NIT (duplicadas)"** (y otro, "Duplicadas ya revisadas"). Cada par es **una** ficha que trae a su gemela (`duplicados`), así que no se ve la misma empresa dos veces.
+- Dos acciones por par: **Unificar** (modal: se elige cuál queda; la que sobrevive se queda con los contactos, las oportunidades y el enriquecimiento que le falte) y **No son la misma empresa** (el par queda marcado con `entidad.nit_verificado_at` y sale de la lista).
+- `MergeEntidadesService` heredó **todo** el enriquecimiento (NIT con DV, CIIU, clase de riesgo, cámara, matrícula, dominio, sector, forma jurídica…): gana la ganadora, la huérfana llena los huecos. `identificacion` es UNIQUE → la huérfana la suelta antes de que la ganadora la tome.
+- **Es de la administración**: el permiso vive en el comodín `*` del SuperAdmin y del Admin (el `PermisoSeeder` NO lo crea para los demás roles), y un comercial, aunque se lo concedan, solo unifica lo que tiene asignado. Sin eso, un comercial se quedaba con los contactos de la cartera de otro.
+- Tests: `tests/Feature/API/FusionarEntidadesTest.php` (6 verdes, base aislada `crm_testing_mine`).
 
 ### El `/me` incompleto (el NIT y el rol por tenant)
 - Mercury documento el contrato de los tenants: `[{id, nombre, tipo_relacion, rol, apps}]`. El CRM mandaba solo `{id, nombre, dominio, linea, apps}` → el `/me` llegaba con `tipo_relacion`, `rol` y el NIT en **null**.
@@ -99,11 +106,11 @@
 
 ### Dónde se revisa cada cosa (en la pantalla)- Las que no están en el registro: Directorio → filtro **"Enriquecimiento: No encontradas en el registro"** (861; el botón "Reenriquecer las no encontradas" las reintenta en lote).
 - Las que el registro devolvió con candidatos: filtro **"Con homonimia (eligen la razón social)"** (229) → la ficha abre el modal de homonimia para elegir la razón social.
-- Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **hoy no hay pantalla**; están en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
+- Las 13 parejas con el mismo NIT (dos fichas de la misma empresa): **Directorio → filtro "Con el mismo NIT (duplicadas)"** → cada par ofrece "Unificar" o "No son la misma empresa". Antes solo estaban en `storage/app/parejas_mismo_nit.csv` y en el plan (`seguro=0`).
 
 ### Base, despliegue y ramas
-- `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar.
-- PR #30 mergeado; #24 sigue abierto; #28 es la rama de roles. Front en `feat/enriquecimiento-directorio`.
+- `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar. La migración de `nit_verificado_at` (aditiva, una columna) sí la aplicó el entrypoint al recrear el contenedor.
+- PR #30 mergeado; #24 sigue abierto; #28 es la rama de roles. Front en `feat/enriquecimiento-directorio`. CRM en `feat/unificar-entidades-duplicadas` (la unificación de duplicadas).
 
 ### Campaña de frío (resumen)
 - Motor de campañas, multi-buzón con cuotas por minuto, tracking (pixel/apertura), boletin, rebotes y DMARC: implementado y probado. El piloto TIS-200 cerró.
@@ -129,8 +136,8 @@
 - **El `rol_id: 1` del front**: el front inventa el rol de todo el mundo.
 
 ## Files Created
-- CRM: `app/Application/Services/{IdentidadTenantService,MultiAppRbacService,TelefonoNormalizador}.php`, `app/Application/UseCases/Me/GetMyIdentityUseCase.php`, `app/Application/UseCases/Usuario/AsignarRolEnAppUseCase.php`, `app/Infrastructure/Webhook/IdentitySnapshotEmitter.php`, `app/Infrastructure/Persistence/Concerns/ScopeCarteraComercial.php`, `database/seeders/PermisoSeeder.php`, `tests/Feature/API/EntidadBusquedaAdminTest.php`.
-- Front: `src/pages/{RolesPorAppPage,UsuariosPage,LoginPage}.tsx`, `src/api/{crmApi,mercuryApi}.ts`.
+- CRM: `app/Application/Services/{IdentidadTenantService,MultiAppRbacService,TelefonoNormalizador,MergeEntidadesService}.php`, `app/Application/UseCases/Me/GetMyIdentityUseCase.php`, `app/Application/UseCases/Usuario/AsignarRolEnAppUseCase.php`, `app/Infrastructure/Webhook/IdentitySnapshotEmitter.php`, `app/Infrastructure/Persistence/Concerns/ScopeCarteraComercial.php`, `app/Http/Controllers/API/FusionarEntidadController.php`, `database/seeders/PermisoSeeder.php`, `database/migrations/2026_12_28_090000_add_nit_verificado_at_to_entidad_table.php`, `tests/Feature/API/{EntidadBusquedaAdminTest,FusionarEntidadesTest}.php`.
+- Front: `src/pages/{RolesPorAppPage,UsuariosPage,LoginPage,DirectorioPage}.tsx`, `src/components/UnificarEntidadesModal.tsx`, `src/api/{crmApi,mercuryApi}.ts`.
 - Mercury: `fastapi-backend/routers/crm_auth.py`, `fastapi-backend/auth/token_broker.py`, `fastapi-backend/models/LoginRequest.py`, `fastapi-backend/crm_client.py`.
 
 ## How to Proceed
