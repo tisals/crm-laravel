@@ -110,7 +110,9 @@
 
 ### Base, despliegue y ramas
 - `minerva` es PRODUCCIÓN: no se corren migraciones ni seeds ahí (solo la base aislada de tests). El `PermisoSeeder` con las rutas nuevas **ya corrió en `minerva`**; falta correrlo en los demás ambientes al desplegar. La migración de `nit_verificado_at` (aditiva, una columna) sí la aplicó el entrypoint al recrear el contenedor.
-- PR #30 mergeado; #24 sigue abierto; #28 es la rama de roles. Front en `feat/enriquecimiento-directorio`. CRM en `feat/unificar-entidades-duplicadas` (la unificación de duplicadas).
+- PR #30 mergeado; #24 sigue abierto; **#33 mergeado** (la unificación de duplicadas, `7978691`). Front: **PR #8 mergeado** (`93e8d3b`).
+- El `main` local estaba 275 commits atrasado (nadie lo actualizaba): `git branch -f main origin/main` lo deja en su lugar sin tocar el árbol.
+- La CI del CRM sigue roja por cosas previas (MariaDB del runner que no levanta + `DashboardTest`): no es señal. La del front (`build`) pasa en 21 s.
 
 ### Campaña de frío (resumen)
 - Motor de campañas, multi-buzón con cuotas por minuto, tracking (pixel/apertura), boletin, rebotes y DMARC: implementado y probado. El piloto TIS-200 cerró.
@@ -145,7 +147,7 @@
 2. **Decisión de producto del dueño**: menú del front derivado de los permisos reales del CRM, no del `rol_id: 1` hardcodeado.
 3. **Al desplegar**: correr `db:seed --class=PermisoSeeder` en los demás ambientes (en `minerva` ya corrió).
 4. **Vesta**: el fuente y `deploy/dist/vesta` ya leen `apps[].rol`, pero sus constantes de fallback (5/6/7) no existen en el CRM (hoy Cliente=5, Psicólogo líder=6, Psicólogo=7, Administrador de app=8, Sin acceso=9).
-5. **Unificación**: las 194 parejas seguras YA se aplicaron. Quedan las 31 "A REVISAR" (`--incluir-inseguras` a propósito), las 3 huérfanas con dos ganadoras (CONSTRUCTORA SARA, INTERGRAFICAS, CAIMED: se aplicó la que alimenta la cadena) y 17 parejas cuyo plan quedó viejo (entidades que ya no existen).
+5. **Unificación**: las 194 parejas seguras YA se aplicaron. Las 14 parejas con el mismo NIT que quedan vivas se resuelven AHORA desde la pantalla (Directorio → "Con el mismo NIT (duplicadas)"). Ojo con la pareja de la casa (Tecnoinnsoft ↔ Deseguridad.net): sale de la vista "Propia", pero si se cambia el filtro de estado a "Todos" aparece → esa se IGNORA (no son la misma empresa: la marca tiene su propia ficha, relacionada por `empresa_id`).
 6. **Esperando al dueño**: 20 clientes del CSV ausentes, rampa de DMARC (`pct=25 → 50 → 100`), y la decisión del menú del front.
 7. **Credenciales**: `minerva_app` (app) y `minerva_test` (suite) quedaron creadas en MariaDB; las claves están en el `.env` del host (`D:\desarrollo\crm-laravel\.env`) y en `phpunit.local.xml` (dentro del contenedor, con una copia en `storage/app/phpunit.local.xml`, ignorado por git), **fuera de git**. Respaldo de `minerva` antes de la unificación: `%TEMP%\opencode\minerva_backup_2026-12-22.sql` (9,4 MB). Si el contenedor se recrea, `phpunit.local.xml` se pierde: está la copia.
 8. **Tests**: base aislada `crm_testing_mine` vía `docker exec -u www-data minerva-backend vendor/bin/phpunit -c /var/www/html/phpunit.local.xml <archivos>`; el config va DENTRO del contenedor y sin BOM. Mercury: 32 verdes con 11 rojos preexistentes (falta el claim `tenants` en el JWT slim). La CI del CRM está roja desde el 16-oct por causas preexistentes → no sirve de señal.
