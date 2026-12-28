@@ -192,6 +192,34 @@ solo cabe en una de las dos: la otra queda sin él, esperando la fusión.
   `PermisoSeeder` no lo crea para los demás). Y un comercial, aunque se lo
   concedan, solo unifica lo que tiene asignado (`entidad_usuario`).
 
+## Actualizar el directorio desde los CSV (sin migraciones)
+
+Los importadores de CSV son seeders, y el de clientes (`EntidadCsvSeeder`) **borra** las
+entidades que el CSV menciona y las vuelve a crear (con ids nuevos). Eso tiene sentido
+cuando la base se arma desde cero (`crm:reset` = `migrate:fresh --seed`), pero sobre la
+base VIVA se lleva por delante el enriquecimiento, las asignaciones comerciales y las
+fusiones ya resueltas.
+
+Para actualizar sin migraciones y sin borrar nada:
+
+```bash
+php artisan crm:actualizar-csv --dry-run              # informa, no escribe
+php artisan crm:actualizar-csv --solo=entidades        # solo los clientes
+php artisan crm:actualizar-csv --solo=oportunidades    # solo las oportunidades
+```
+
+- **Clientes**: cada fila actualiza la ficha que ya existe, emparejada por el **NIT base**
+  (9 dígitos: el CSV trae la base y la base ya trae el NIT completo, con el dígito de
+  verificación). No se tocan `identificacion`, `nit`, el id, las asignaciones ni las
+  columnas del enriquecimiento (el dominio solo se rellena si está vacío). Las fichas
+  "Propia" (la marca) no se tocan, y un NIT o un nombre que matchea varias fichas se
+  reporta como conflicto (no se adivina).
+- **Oportunidades**: el import ya es un UPSERT por código. Su mapa de entidades resuelve
+  contra las fichas **vivas**; una ficha enterrada (fusionada) resuelve a la que sobrevivió,
+  que se reconoce por el NIT del registro (`entidad.nit`), que la fusión deja igual en las dos.
+- El `--dry-run` de las oportunidades corre el import dentro de una transacción que se
+  deshace al final.
+
 ## Exact commands
 
 ### One-shot setup (new machine)
