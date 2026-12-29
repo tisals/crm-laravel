@@ -38,6 +38,14 @@ class OportunidadCsvImportUseCase
     /** @var array{nits: array, names: array} Clientes from billing sheet */
     private array $clientesFacturacion = ['nits' => [], 'names' => []];
 
+    /**
+     * El formato de la fecha del CSV: 'd/m/Y' (el del repo) o 'm/d/Y' (el
+     * de los exports del cliente).
+     *
+     * @var string
+     */
+    private string $formatoFecha = 'd/m/Y';
+
     private ?Producto $fallbackProduct = null;
 
     private int $defaultUserId = 1;
@@ -111,6 +119,16 @@ class OportunidadCsvImportUseCase
     public function setClientesFacturacion(array $list): static
     {
         $this->clientesFacturacion = $list;
+
+        return $this;
+    }
+
+    /**
+     * El formato de la fecha del CSV ('d/m/Y' o 'm/d/Y').
+     */
+    public function setFormatoFecha(string $formato): static
+    {
+        $this->formatoFecha = $formato;
 
         return $this;
     }
@@ -773,27 +791,45 @@ class OportunidadCsvImportUseCase
         };
     }
 
+    /**
+     * El dia y el mes, segun el formato del archivo.
+     *
+     * Los exports del cliente vienen en MES/DIA ("11/13/2026" = 13 de
+     * noviembre) y los del repo en DIA/MES ("13/01/2021" = 13 de enero).
+     *
+     * @return array{0: string, 1: string} [dia, mes]
+     */
+    private function diaYMes(string $primero, string $segundo): array
+    {
+        if ($this->formatoFecha === 'm/d/Y') {
+            return [$segundo, $primero];
+        }
+
+        return [$primero, $segundo];
+    }
+
     private function parseFecha(?string $value): ?string
     {
         if (! $value) {
             return null;
-        }
-        if (is_numeric($value)) {
+        }        if (is_numeric($value)) {
             // Excel serial date (Windows 1900 format)
             $unixDate = ($value - 25569) * 86400;
 
             return gmdate('Y-m-d', (int) $unixDate);
         }
         if (preg_match('/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/', $value, $m)) {
-            $d = str_pad($m[1], 2, '0', STR_PAD_LEFT);
-            $mo = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+            [$d, $mo] = $this->diaYMes($m[1], $m[2]);
+            $d = str_pad($d, 2, '0', STR_PAD_LEFT);
+            $mo = str_pad($mo, 2, '0', STR_PAD_LEFT);
             $h = str_pad($m[4], 2, '0', STR_PAD_LEFT);
 
             return "{$m[3]}-{$mo}-{$d} {$h}:{$m[5]}:{$m[6]}";
         }
         if (preg_match('/(\d{1,2})\/(\d{1,2})\/(\d{4})/', $value, $m)) {
-            $d = str_pad($m[1], 2, '0', STR_PAD_LEFT);
-            $mo = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+            [$d, $mo] = $this->diaYMes($m[1], $m[2]);
+            $d = str_pad($d, 2, '0', STR_PAD_LEFT);
+            $mo = str_pad($mo, 2, '0', STR_PAD_LEFT);
 
             return "{$m[3]}-{$mo}-{$d}";
         }
