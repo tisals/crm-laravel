@@ -70,7 +70,10 @@ class OportunidadCsvSeeder extends Seeder
             ->setFallbackProduct($fallbackProduct)
             ->setDefaultUserId(1)
             ->setEstadoMap($maestrosEstado)
-            ->setClientesFacturacion($clientesFacturacion);
+            ->setClientesFacturacion($clientesFacturacion)
+            // El formato de la fecha depende del archivo: los exports
+            // del cliente vienen en mes/dia y los del repo en dia/mes.
+            ->setFormatoFecha($this->detectarFormatoFecha($csvFile));
 
         // --- Process in chunks ---
         $totalCreated = 0;

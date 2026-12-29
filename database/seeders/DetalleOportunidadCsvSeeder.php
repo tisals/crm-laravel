@@ -21,7 +21,7 @@ class DetalleOportunidadCsvSeeder extends Seeder
 
     public function run(): void
     {
-        $csvFile = $this->csvPath('detalle_oportunidad.csv');
+        $csvFile = (string) config('crm.csv.rutas.detalles', $this->csvPath('detalle_oportunidad.csv'));
 
         if (! file_exists($csvFile)) {
             $this->command->error("CSV not found: {$csvFile}");
