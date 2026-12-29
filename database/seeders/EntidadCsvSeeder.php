@@ -111,45 +111,6 @@ class EntidadCsvSeeder extends Seeder
     }
 
     /**
-     * Build a lookup map of city name → cod_municipio in one query.
-     */
-    protected function buildCityMap(): array
-    {
-        $cities = DB::table('ciudades')->get(['nombre', 'cod_municipio']);
-        $map = [];
-        foreach ($cities as $city) {
-            $map[strtolower(trim($city->nombre))] = $city->cod_municipio;
-        }
-
-        return $map;
-    }
-
-    protected function findCiudadCod(?string $cityName, array $cityMap): ?string
-    {
-        if (! $cityName) {
-            return null;
-        }
-
-        $normalized = strtolower(trim($cityName));
-        $normalized = str_replace(['dc', 'd.c.', 'd.c', 'bogotá dc', 'bogotá d.c.'], 'bogotá', $normalized);
-        $normalized = preg_replace('/\s+/', ' ', $normalized);
-
-        // Exact match
-        if (isset($cityMap[$normalized])) {
-            return $cityMap[$normalized];
-        }
-
-        // Partial match — iterate (fast enough for ~1100 cities)
-        foreach ($cityMap as $name => $code) {
-            if (str_contains($name, $normalized) || str_contains($normalized, $name)) {
-                return $code;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * Aggressive entity name normalization: removes ALL variations of legal suffixes
      * (SAS, S.A.S., S. A. S., s a s, LTDA, L T D A, SA, E.U., S. en C., Inc, Corp, etc.),
      * punctuation, stop words — returns only the identifying core of the name.

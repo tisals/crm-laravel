@@ -30,8 +30,17 @@ return [
         // De donde se leen los CSV (por defecto, los del repo). Permite
         // apuntar a otro archivo sin tocar codigo.
         'rutas' => [
+            // Los del repo (los que lee el seed).
             'entidades' => env('CRM_CSV_ENTIDADES', database_path('csv/Entidades.csv')),
             'oportunidades' => env('CRM_CSV_OPORTUNIDADES', database_path('csv/oportunidades.csv')),
+            'detalles' => env('CRM_CSV_DETALLES', database_path('csv/detalle_oportunidad.csv')),
+
+            // Las exportaciones DEL CLIENTE (las frescas, en
+            // storage/app/import). Sin valor: se toma la mas reciente que
+            // matchee el patron (el nombre cambia con cada version).
+            'oportunidades_cliente' => env('CRM_CSV_OPORTUNIDADES_CLIENTE'),
+            'items_cliente' => env('CRM_CSV_ITEMS_CLIENTE'),
+            'facturacion_clientes' => env('CRM_CSV_FACTURACION_CLIENTES'),
         ],
     ],
 

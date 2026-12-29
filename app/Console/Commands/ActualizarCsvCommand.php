@@ -2,6 +2,9 @@
 
 namespace App\Console\Commands;
 
+use Database\Seeders\ClientesFacturacionCsvSeeder;
+use Database\Seeders\CsvSeederTrait;
+use Database\Seeders\DetalleOportunidadCsvSeeder;
 use Database\Seeders\EntidadCsvSeeder;
 use Database\Seeders\OportunidadCsvSeeder;
 use Illuminate\Console\Command;
@@ -25,15 +28,22 @@ use Illuminate\Support\Facades\DB;
  * el mapa de entidades que conoce las fusiones (una ficha enterrada
  * resuelve a la que sobrevivio).
  *
+ * Por defecto se usan los exports DEL CLIENTE (los de
+ * `storage/app/import/`, que son los frescos); con `--solo=entidades` se
+ * usa el `Entidades.csv` del repo.
+ *
  * Uso:
  *   php artisan crm:actualizar-csv --dry-run
  *   php artisan crm:actualizar-csv --solo=entidades
+ *   php artisan crm:actualizar-csv --solo=facturacion
  *   php artisan crm:actualizar-csv --solo=oportunidades
  */
 class ActualizarCsvCommand extends Command
 {
+    use CsvSeederTrait;
+
     protected $signature = 'crm:actualizar-csv
-        {--solo= : Solo "entidades" o "oportunidades" (por defecto: las dos)}
+        {--solo= : "entidades", "facturacion" u "oportunidades" (por defecto: los exports del cliente)}
         {--dry-run : Solo informar: no escribe nada}';
 
     protected $description = 'Actualiza los clientes y las oportunidades desde los CSV, sin migraciones y sin borrar nada';
@@ -43,8 +53,8 @@ class ActualizarCsvCommand extends Command
         $solo = strtolower(trim((string) $this->option('solo')));
         $dryRun = (bool) $this->option('dry-run');
 
-        if ($solo !== '' && ! in_array($solo, ['entidades', 'oportunidades'], true)) {
-            $this->error('--solo tiene que ser "entidades" u "oportunidades".');
+        if ($solo !== '' && ! in_array($solo, ['entidades', 'facturacion', 'oportunidades'], true)) {
+            $this->error('--solo tiene que ser "entidades", "facturacion" u "oportunidades".');
 
             return self::FAILURE;
         }
@@ -53,34 +63,42 @@ class ActualizarCsvCommand extends Command
         // ("reemplazar") es el del seed y no cambia.
         config(['crm.csv.modo' => 'actualizar', 'crm.csv.dry_run' => $dryRun]);
 
+        // Las rutas frescas: el export del cliente (el mas reciente que
+        // matchea el patron: el nombre cambia con cada version).
+        $oportunidades = config('crm.csv.rutas.oportunidades_cliente')
+            ?: $this->exportMasReciente('Cotizaciones*__Base.csv');
+        $items = config('crm.csv.rutas.items_cliente')
+            ?: $this->exportMasReciente('Cotizaciones*__Item.csv');
+
         if ($dryRun) {
             $this->warn('DRY-RUN: se informa lo que se haria, no se escribe nada.');
             $this->newLine();
         }
 
-        if ($solo !== 'oportunidades') {
-            $this->line('── CLIENTES (Entidades.csv) ──');
+        if ($solo === 'entidades') {
+            $this->line('-- CLIENTES (Entidades.csv del repo) --');
             $this->correrSeeder(EntidadCsvSeeder::class);
+        }
+
+        if ($solo === '' || $solo === 'facturacion') {
+            $this->line('-- CLIENTES (export de facturacion) --');
+            $this->correrSeeder(ClientesFacturacionCsvSeeder::class);
             $this->newLine();
         }
 
-        if ($solo !== 'entidades') {
-            $this->line('── OPORTUNIDADES (oportunidades.csv) ──');
-
-            if ($dryRun) {
-                // El import de oportunidades es un UPSERT por codigo (no
-                // borra nada), pero para el dry-run corre dentro de una
-                // transaccion que se deshace al final: informa con las
-                // cuentas reales y no deja rastro.
-                DB::beginTransaction();
-
-                try {
-                    $this->correrSeeder(OportunidadCsvSeeder::class);
-                } finally {
-                    DB::rollBack();
-                }
+        if ($solo === '' || $solo === 'oportunidades') {
+            if ($oportunidades === null || ! file_exists($oportunidades)) {
+                $this->error('No se encontro el export de cotizaciones del cliente (mira storage/app/import/).');
             } else {
-                $this->correrSeeder(OportunidadCsvSeeder::class);
+                config(['crm.csv.rutas.oportunidades' => $oportunidades]);
+                $this->line('-- OPORTUNIDADES ('.basename($oportunidades).') --');
+                $this->enTransaccion($dryRun, fn () => $this->correrSeeder(OportunidadCsvSeeder::class));
+
+                if ($items !== null && file_exists($items)) {
+                    config(['crm.csv.rutas.detalles' => $items]);
+                    $this->line('-- DETALLE ('.basename($items).') --');
+                    $this->enTransaccion($dryRun, fn () => $this->correrSeeder(DetalleOportunidadCsvSeeder::class));
+                }
             }
         }
 
@@ -109,5 +127,26 @@ class ActualizarCsvCommand extends Command
         $seeder->setContainer($this->laravel);
         $seeder->setCommand($this);
         $seeder->__invoke();
+    }
+
+    /**
+     * Corre el import dentro de una transaccion que se deshace (el
+     * dry-run): informa con las cuentas reales y no deja rastro.
+     */
+    private function enTransaccion(bool $dryRun, callable $que): void
+    {
+        if (! $dryRun) {
+            $que();
+
+            return;
+        }
+
+        DB::beginTransaction();
+
+        try {
+            $que();
+        } finally {
+            DB::rollBack();
+        }
     }
 }

@@ -204,16 +204,31 @@ Para actualizar sin migraciones y sin borrar nada:
 
 ```bash
 php artisan crm:actualizar-csv --dry-run              # informa, no escribe
-php artisan crm:actualizar-csv --solo=entidades        # solo los clientes
-php artisan crm:actualizar-csv --solo=oportunidades    # solo las oportunidades
+php artisan crm:actualizar-csv --solo=facturacion     # solo los clientes del export
+php artisan crm:actualizar-csv --solo=entidades       # solo los del Entidades.csv del repo
+php artisan crm:actualizar-csv --solo=oportunidades   # solo las oportunidades
 ```
 
+**De dónde salen los CSV**: hay dos fuentes y no son la misma.
+
+- `storage/app/import/` — los exports **del cliente** (los frescos): las
+  cotizaciones (`Cotizaciones 2026 (3)__Base.csv` + `__Item.csv`) y la
+  facturación (`facturacion_2026 (Reparado)__Clientes.csv`). Vienen en
+  **Windows-1252** y separados por **coma** (el parser deduce el separador y
+  arregla la codificación). Son los que se usan por defecto.
+- `database/csv/` — los del **repo** (los del seed): `Entidades.csv` (junio),
+  `oportunidades.csv` y `detalle_oportunidad.csv` (julio). Con
+  `--solo=entidades` y `--solo=oportunidades` se puede apuntar a ellos
+  (`config('crm.csv.rutas.*')` o las variables `CRM_CSV_*`).
+
 - **Clientes**: cada fila actualiza la ficha que ya existe, emparejada por el **NIT base**
-  (9 dígitos: el CSV trae la base y la base ya trae el NIT completo, con el dígito de
+  (9 dígitos: el export trae la base y la base ya trae el NIT completo, con el dígito de
   verificación). No se tocan `identificacion`, `nit`, el id, las asignaciones ni las
   columnas del enriquecimiento (el dominio solo se rellena si está vacío). Las fichas
   "Propia" (la marca) no se tocan, y un NIT o un nombre que matchea varias fichas se
   reporta como conflicto (no se adivina).
+- **El export de facturación** trae además el **contacto** (nombre, número y correo):
+  se crea si no está, y se completa si ya existe.
 - **Oportunidades**: el import ya es un UPSERT por código. Su mapa de entidades resuelve
   contra las fichas **vivas**; una ficha enterrada (fusionada) resuelve a la que sobrevivió,
   que se reconoce por el NIT del registro (`entidad.nit`), que la fusión deja igual en las dos.

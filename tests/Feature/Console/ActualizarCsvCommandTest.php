@@ -130,6 +130,94 @@ class ActualizarCsvCommandTest extends TestCase
         ]);
     }
 
+    /**
+     * Escribe un CSV de clientes de FACTURACION (el export del cliente:
+     * separado por coma, con el NIT de 9 digitos y con el contacto).
+     *
+     * @param  array<int, array<string, string>>  $filas
+     */
+    private function csvFacturacion(array $filas): void
+    {
+        $this->csvPath = tempnam(sys_get_temp_dir(), 'facturacion_').'.csv';
+
+        $encabezado = 'NIT,Nombre,Tipo cliente,Direccion,Nombre Comercial,Departamento,Correo,Telefono,Tipo Identificacion,,,Nombre del contacto,Numero,Correo';
+        $lineas = [$encabezado];
+
+        foreach ($filas as $fila) {
+            $lineas[] = implode(',', [
+                $fila['nit'] ?? '',
+                $fila['nombre'] ?? '',
+                $fila['tipo_cliente'] ?? 'PJ',
+                $fila['direccion'] ?? '',
+                $fila['nombre_comercial'] ?? '',
+                $fila['departamento'] ?? 'Bogotá',
+                $fila['correo'] ?? '',
+                $fila['telefono'] ?? '',
+                $fila['tipo_identificacion'] ?? 'NIT',
+                '',
+                '',
+                $fila['nombre_del_contacto'] ?? '',
+                $fila['numero'] ?? '',
+                $fila['correo_contacto'] ?? '',
+            ]);
+        }
+
+        file_put_contents($this->csvPath, implode("\n", $lineas));
+
+        config(['crm.csv.rutas.facturacion_clientes' => $this->csvPath]);
+    }
+
+    #[Test]
+    public function it_updates_the_client_and_its_contact_from_the_billing_export(): void
+    {
+        // La ficha viva: tiene el NIT COMPLETO (con digito).
+        $entidad = Entidad::factory()->create([
+            'nombre' => 'ww pack SAS',
+            'identificacion' => '9001531325',
+            'nit' => '900153132',
+            'email' => 'viejo@wwpack.com',
+            'telefono' => '111',
+            'estado' => 'Cliente',
+        ]);
+
+        // El export trae el NIT de 9 digitos (la base) y los datos
+        // nuevos, mas el contacto.
+        $this->csvFacturacion([[
+            'nit' => '900153132',
+            'nombre' => 'ww pack SAS',
+            'direccion' => 'CL 31 7 12 BRR SANTA ISABEL',
+            'nombre_comercial' => 'WW PACK',
+            'correo' => 'nuevo@wwpack.com',
+            'telefono' => '312 704 4597',
+            'tipo_identificacion' => 'NIT',
+            'nombre_del_contacto' => 'Juan Perez Lopez',
+            'numero' => '3001234567',
+            'correo_contacto' => 'jperez@wwpack.com',
+        ]]);
+
+        $this->artisan('crm:actualizar-csv', ['--solo' => 'facturacion'])->assertSuccessful();
+
+        $entidad->refresh();
+
+        // Los datos del export se aplican.
+        $this->assertSame('CL 31 7 12 BRR SANTA ISABEL', $entidad->direccion);
+        $this->assertSame('nuevo@wwpack.com', $entidad->email);
+        $this->assertSame('312 704 4597', $entidad->telefono);
+
+        // El NIT con digito NO se toca (el export trae la base).
+        $this->assertSame('9001531325', $entidad->identificacion);
+        $this->assertSame('900153132', $entidad->nit);
+
+        // Y el contacto se crea.
+        $this->assertDatabaseHas('contacto', [
+            'entidad_id' => $entidad->id,
+            'email_contacto' => 'jperez@wwpack.com',
+            'nombres' => 'Juan',
+            'apellidos' => 'Perez Lopez',
+            'tel_contacto' => '3001234567',
+        ]);
+    }
+
     #[Test]
     public function it_does_not_touch_the_brand_of_the_house(): void
     {
