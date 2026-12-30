@@ -188,7 +188,7 @@ class FrioFunnelWebhookTest extends TestCase
                 'email' => 'ana@comercialnueva.co',
                 'telefono' => '3001234567',
             ],
-            'datos' => ['score' => 62, 'ruta' => 'C', 'cuadrante' => 'Delegativo-Resultados'],
+            'datos' => ['score' => 62, 'ruta' => 'C', 'cuadrante' => 'Delegativo-Resultados', 'origen' => 'test-liderazgo'],
         ]));
 
         $response->assertStatus(200)
@@ -221,7 +221,7 @@ class FrioFunnelWebhookTest extends TestCase
                 'empresa' => 'COMERCIAL NUEVA S.A.S.',
                 'email' => 'ana@comercialnueva.co',
             ],
-            'datos' => ['score' => 62, 'ruta' => 'C'],
+            'datos' => ['score' => 62, 'ruta' => 'C', 'origen' => 'test-liderazgo'],
         ]))->assertStatus(200);
 
         $contacto = Contacto::whereRaw('LOWER(email_contacto) = ?', ['ana@comercialnueva.co'])->first();
@@ -251,7 +251,7 @@ class FrioFunnelWebhookTest extends TestCase
                 'email' => 'sst@industriasnorte.com',
                 'telefono' => '3109876543',
             ],
-            'datos' => ['score' => 40],
+            'datos' => ['score' => 40, 'origen' => 'test-liderazgo'],
         ]))->assertStatus(200)
             ->assertJsonPath('data.contacto', 'actualizado');
 
