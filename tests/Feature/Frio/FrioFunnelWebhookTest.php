@@ -177,4 +177,109 @@ class FrioFunnelWebhookTest extends TestCase
             'lead' => ['nit' => '900999888'],
         ]))->assertStatus(401);
     }
+
+    #[Test]
+    public function una_empresa_desconocida_se_crea_con_su_contacto(): void
+    {
+        $response = $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => [
+                'nombre' => 'Ana Restrepo',
+                'empresa' => 'COMERCIAL NUEVA S.A.S.',
+                'email' => 'ana@comercialnueva.co',
+                'telefono' => '3001234567',
+            ],
+            'datos' => ['score' => 62, 'ruta' => 'C', 'cuadrante' => 'Delegativo-Resultados'],
+        ]));
+
+        $response->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.procesado', true)
+            ->assertJsonPath('data.empresa', 'creada')
+            ->assertJsonPath('data.contacto', 'creado')
+            ->assertJsonPath('data.campania', false);
+
+        $entidad = Entidad::where('nombre', 'COMERCIAL NUEVA S.A.S.')->first();
+        $this->assertNotNull($entidad);
+        $this->assertSame('Prospecto', $entidad->estado);
+        $this->assertSame('Deseguridad', $entidad->linea_negocio);
+        $this->assertSame('comercialnueva.co', $entidad->dominio);
+
+        $contacto = Contacto::whereRaw('LOWER(email_contacto) = ?', ['ana@comercialnueva.co'])->first();
+        $this->assertNotNull($contacto);
+        $this->assertSame($entidad->id, (int) $contacto->entidad_id);
+        $this->assertSame('Ana', $contacto->nombres);
+        $this->assertSame('Restrepo', $contacto->apellidos);
+        $this->assertSame('3001234567', $contacto->tel_contacto);
+    }
+
+    #[Test]
+    public function el_contacto_queda_marcado_con_el_test_y_la_ruta(): void
+    {
+        $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => [
+                'nombre' => 'Ana Restrepo',
+                'empresa' => 'COMERCIAL NUEVA S.A.S.',
+                'email' => 'ana@comercialnueva.co',
+            ],
+            'datos' => ['score' => 62, 'ruta' => 'C'],
+        ]))->assertStatus(200);
+
+        $contacto = Contacto::whereRaw('LOWER(email_contacto) = ?', ['ana@comercialnueva.co'])->first();
+        $this->assertNotNull($contacto);
+
+        $this->assertSame('test-liderazgo', $contacto->fuente);
+        $this->assertSame(62, (int) $contacto->score);
+
+        $datos = (array) $contacto->diagnostico_data;
+        $this->assertSame('C', $datos['ruta']);
+        $this->assertSame(62, (int) $datos['score']);
+
+        $nombres = $contacto->etiquetas()->pluck('nombre')->all();
+        $this->assertContains('Test de Liderazgo', $nombres);
+        $this->assertContains('Ruta C', $nombres);
+    }
+
+    #[Test]
+    public function un_contacto_que_ya_existe_se_actualiza_y_no_se_duplica(): void
+    {
+        [$campania, $entidad, $contacto] = $this->escenario();
+
+        $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => [
+                'nombre' => 'Carlos Mendoza',
+                'empresa' => 'INDUSTRIAS DEL NORTE S.A.S.',
+                'email' => 'sst@industriasnorte.com',
+                'telefono' => '3109876543',
+            ],
+            'datos' => ['score' => 40],
+        ]))->assertStatus(200)
+            ->assertJsonPath('data.contacto', 'actualizado');
+
+        $this->assertSame(1, Contacto::whereRaw('LOWER(email_contacto) = ?', ['sst@industriasnorte.com'])->count());
+
+        $contacto->refresh();
+        $this->assertSame($entidad->id, (int) $contacto->entidad_id);
+        $this->assertSame('Carlos', $contacto->nombres);
+        $this->assertSame('3109876543', $contacto->tel_contacto);
+    }
+
+    #[Test]
+    public function una_empresa_fuera_de_la_campana_tambien_se_registra(): void
+    {
+        // La empresa no esta en ninguna campana: el evento no se descarta, se marca.
+        $this->postJson('/api/v1/frio/funnel', $this->payload([
+            'lead' => [
+                'nombre' => 'Luis tanks',
+                'empresa' => 'SIN CAMPANA S.A.S.',
+                'email' => 'luis@sincampana.co',
+            ],
+            'datos' => ['score' => 55],
+        ]))->assertStatus(200)
+            ->assertJsonPath('data.procesado', true)
+            ->assertJsonPath('data.campania', false)
+            ->assertJsonPath('data.empresa', 'creada');
+
+        $this->assertNotNull(Entidad::where('nombre', 'SIN CAMPANA S.A.S.')->first());
+        $this->assertNotNull(Contacto::whereRaw('LOWER(email_contacto) = ?', ['luis@sincampana.co'])->first());
+    }
 }

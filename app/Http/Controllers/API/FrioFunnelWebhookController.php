@@ -47,6 +47,16 @@ class FrioFunnelWebhookController extends Controller
      * Verifies the HMAC-SHA256 signature of the payload.
      *
      * The secret is shared with the plugin (`crm_webhook_secreto`).
+     *
+     * The plugin signs the payload with `wp_json_encode` (which does NOT escape the
+     * slashes) and this side re-encodes the received array with `json_encode` (which
+     * DOES escape them). When the payload has a URL in it (it always has: the site id),
+     * the two strings differ and the signature never matched: every event was rejected
+     * with 401 and dropped by the sender's queue.
+     *
+     * So the two valid encodings of the SAME payload are accepted. That is not a hole
+     * in the signature: both strings are the HMAC of the same data with the shared
+     * secret; it only tolerates how the slashes were written.
      */
     private function firmaValida(array $payload): bool
     {
@@ -67,8 +77,19 @@ class FrioFunnelWebhookController extends Controller
         $sinFirma = $payload;
         unset($sinFirma['firma']);
 
-        $esperada = hash_hmac('sha256', (string) json_encode($sinFirma), $secreto);
+        $codificaciones = [
+            (string) json_encode($sinFirma),
+            (string) json_encode($sinFirma, JSON_UNESCAPED_SLASHES),
+        ];
 
-        return hash_equals($esperada, $firma);
+        foreach ($codificaciones as $codificacion) {
+            $esperada = hash_hmac('sha256', $codificacion, $secreto);
+
+            if (hash_equals($esperada, $firma)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
