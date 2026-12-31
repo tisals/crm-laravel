@@ -41,8 +41,24 @@ class ProcesarEventoFunnelService
      */
     public const ETAPA_REGISTRO = 'Se registro al diagnostico';
 
-    /** The tag that says "this person registered for the test". */
+    /**
+     * The tag that says "this person registered for the test".
+     */
     public const ETIQUETA_TEST = 'Test de Liderazgo';
+
+    /**
+     * The tag that says "this person is in the program but has not reserved yet".
+     *
+     * It is the PRIORITY tag: of the people who registered, this is the list to call
+     * first. When the reservation lands, the CRM adds ETIQUETA_RESERVA and removes this
+     * one: the priority moves instead of being recomputed by hand.
+     */
+    public const ETIQUETA_HIZO_TEST = 'Hizo el test';
+
+    /**
+     * The tag that says "this person reserved a place".
+     */
+    public const ETIQUETA_RESERVA = 'Reservó el lugar';
 
     /**
      * Handles an event of the funnel.
@@ -317,8 +333,8 @@ class ProcesarEventoFunnelService
         $contacto->fill($cambios);
         $contacto->save();
 
-        // Las etiquetas: el test y la ruta que le tocó.
-        $etiquetas = [self::ETIQUETA_TEST];
+        // Las etiquetas: el programa (segmento) y el estado (prioridad).
+        $etiquetas = [self::ETIQUETA_TEST, self::ETIQUETA_HIZO_TEST];
         if ($ruta !== '') {
             $etiquetas[] = 'Ruta ' . strtoupper($ruta);
         }

@@ -236,6 +236,7 @@ class FrioFunnelWebhookTest extends TestCase
 
         $nombres = $contacto->etiquetas()->pluck('nombre')->all();
         $this->assertContains('Test de Liderazgo', $nombres);
+        $this->assertContains('Hizo el test', $nombres);
         $this->assertContains('Ruta C', $nombres);
     }
 
