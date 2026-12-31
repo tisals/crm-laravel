@@ -40,10 +40,15 @@
    - `etiquetas`: el contacto tiene **todas** estas etiquetas.
    - `excluir_etiquetas`: el contacto **no** tiene ninguna (así sale quien ya reservó).
    - `solo_cotizaciones`: la persona que pidió la cotización más reciente de su empresa, solo
-     de la línea de la campaña (`marca`), una por empresa.
+     de la línea de la campaña (`marca`), una por empresa y **un correo = un destinatario**
+     (si el mismo correo cotizó para varias empresas, se queda con la cotización más
+     reciente: el preflight marca los correos repetidos como falla).
    - `area_tic` y `excluir_personas_naturales`: los criterios viejos de TIS.
-   Se proyecta con `php artisan frio:audiencia <campaña>` (`--preview` solo cuenta). La base
-   legal de cada suscriptor sale de **por qué lo tenemos**: el registro en el test es el
+   Se proyecta con `php artisan frio:audiencia <campaña>` (`--preview` solo cuenta;
+   `--purgar` saca de la campaña a quien ya no está en la audiencia, solo si no tiene envíos).
+   Un **buzón que ya rebotó** (`email_rebote`) nace excluido al proyectar: un rebote es del correo,
+   no de la campaña.
+   La base legal de cada suscriptor sale de **por qué lo tenemos**: el registro en el test es el
    consentimiento (`registro_test_liderazgo`), la cotización es `b2b_institucional` y el
    registro público queda con autorización pendiente.
 3. **No hay notificaciones por etiqueta.** Es el segundo uso que justificaba el sistema.

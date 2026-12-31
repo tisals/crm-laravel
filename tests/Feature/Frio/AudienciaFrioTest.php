@@ -130,4 +130,104 @@ class AudienciaFrioTest extends TestCase
 
         $this->assertCount(0, $servicio->contactos($campania));
     }
+
+    #[Test]
+    public function el_mismo_correo_en_dos_empresas_es_un_solo_destinatario(): void
+    {
+        $empresaA = $this->empresa('EMPRESA A S.A.S.');
+        $empresaB = $this->empresa('EMPRESA B S.A.S.');
+
+        $contactoA = $this->persona($empresaA, 'consultor@riesgos.co', '');
+        $contactoB = $this->persona($empresaB, 'consultor@riesgos.co', '');
+
+        $this->cotizacion($empresaA, $contactoA, now()->subDays(10)->toDateString());
+        $this->cotizacion($empresaB, $contactoB, now()->subDay()->toDateString());
+
+        $campania = $this->campana(['solo_cotizaciones' => true]);
+        $servicio = new AudienciaFrioService();
+
+        $contactos = $servicio->contactos($campania);
+
+        $this->assertCount(1, $contactos);
+        $this->assertSame($contactoB->id, $contactos[0]['contacto_id']);
+    }
+
+    #[Test]
+    public function la_purga_saca_a_quien_ya_no_esta_en_la_audiencia(): void
+    {
+        $entidad = $this->empresa('COMERCIAL NUEVA S.A.S.');
+        $hizo = $this->persona($entidad, 'hizo@empresa.co', 'Hizo el test');
+        $this->persona($entidad, 'reservo@empresa.co', 'Hizo el test, Reservó el lugar');
+
+        $campania = $this->campana(['etiquetas' => ['Hizo el test']]);
+        $servicio = new AudienciaFrioService();
+
+        $servicio->proyectar($campania);
+        $this->assertSame(2, \App\Frio\Models\FrioSuscriptor::where('campania_id', $campania->id)->count());
+
+        // Ahora la audiencia excluye a quien reservo: la purga lo saca de la campana.
+        $campania->criterios = json_encode([
+            'etiquetas' => ['Hizo el test'],
+            'excluir_etiquetas' => ['Reservó el lugar'],
+        ]);
+        $campania->save();
+
+        $resultado = $servicio->proyectar($campania, true);
+
+        $this->assertSame(1, $resultado['eliminados']);
+        $this->assertSame(1, \App\Frio\Models\FrioSuscriptor::where('campania_id', $campania->id)->count());
+        $this->assertSame(
+            $hizo->id,
+            (int) \App\Frio\Models\FrioSuscriptor::where('campania_id', $campania->id)->value('contacto_id')
+        );
+    }
+
+    #[Test]
+    public function un_correo_que_ya_reboto_nace_excluido(): void
+    {
+        $entidad = $this->empresa('COMERCIAL NUEVA S.A.S.');
+        $vivo = $this->persona($entidad, 'vivo@empresa.co', 'Hizo el test');
+        $muerto = $this->persona($entidad, 'muerto@empresa.co', 'Hizo el test');
+
+        \App\Frio\Models\EmailRebote::create([
+            'email' => 'muerto@empresa.co',
+            'codigo' => '550',
+            'motivo' => 'Mailbox not found',
+            'veces' => 1,
+            'marcado_at' => now(),
+        ]);
+
+        $campania = $this->campana(['etiquetas' => ['Hizo el test']]);
+        $servicio = new AudienciaFrioService();
+        $servicio->proyectar($campania);
+
+        $suscriptorVivo = \App\Frio\Models\FrioSuscriptor::where('campania_id', $campania->id)
+            ->where('contacto_id', $vivo->id)->first();
+        $suscriptorMuerto = \App\Frio\Models\FrioSuscriptor::where('campania_id', $campania->id)
+            ->where('contacto_id', $muerto->id)->first();
+
+        $this->assertNotNull($suscriptorVivo);
+        $this->assertNotNull($suscriptorMuerto);
+        $this->assertFalse((bool) $suscriptorVivo->excluido);
+        $this->assertTrue((bool) $suscriptorMuerto->excluido);
+        $this->assertStringContainsString('550', (string) $suscriptorMuerto->excluido_motivo);
+    }
+
+    /**
+     * Una cotizacion de la linea de la campana para esa empresa y ese contacto.
+     */
+    private function cotizacion(Entidad $empresa, Contacto $contacto, string $fecha): void
+    {
+        \Illuminate\Support\Facades\DB::table('oportunidad')->insert([
+            'entidad_id' => $empresa->id,
+            'contacto_id' => $contacto->id,
+            'codigo' => 'COT-' . uniqid(),
+            'fecha' => $fecha,
+            'estado' => 'Activa',
+            'linea_negocio' => 'Deseguridad',
+            'fuente_canal' => 'Frio',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
 }

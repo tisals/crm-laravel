@@ -2,6 +2,7 @@
 
 namespace App\Frio\Services;
 
+use App\Frio\Models\EmailRebote;
 use App\Frio\Models\FrioCampania;
 use App\Frio\Models\FrioSuscriptor;
 use Illuminate\Support\Facades\DB;
@@ -81,7 +82,7 @@ class AudienciaFrioService
         if ($soloCotizaciones) {
             $linea = trim((string) $campania->marca);
 
-            $contactoIds = DB::table('oportunidad as o')
+            $filas = DB::table('oportunidad as o')
                 ->join('contacto as c', 'c.id', '=', 'o.contacto_id')
                 ->whereNull('o.deleted_at')
                 ->whereNull('c.deleted_at')
@@ -93,8 +94,34 @@ class AudienciaFrioService
                     . 'and o2.deleted_at is null and o2.linea_negocio = o.linea_negocio '
                     . 'order by o2.fecha desc, o2.id desc limit 1)'
                 )
-                ->pluck('c.id')
-                ->all();
+                ->get(['c.id as contacto_id', 'c.email_contacto', 'o.id as oportunidad_id', 'o.fecha']);
+
+            // Un correo = un destinatario: el mismo correo puede cotizar para varias
+            // empresas (el consultor que pide por varios clientes). Se queda con la
+            // cotizacion MAS RECIENTE: una empresa, una persona, un correo.
+            $porCorreo = [];
+
+            foreach ($filas as $fila) {
+                $clave = mb_strtolower(trim((string) $fila->email_contacto));
+                if ($clave === '') {
+                    continue;
+                }
+
+                $actual = $porCorreo[$clave] ?? null;
+
+                if ($actual === null
+                    || (string) $fila->fecha > (string) $actual->fecha
+                    || ((string) $fila->fecha === (string) $actual->fecha
+                        && (int) $fila->oportunidad_id > (int) $actual->oportunidad_id)
+                ) {
+                    $porCorreo[$clave] = $fila;
+                }
+            }
+
+            $contactoIds = array_values(array_map(
+                static fn ($fila) => (int) $fila->contacto_id,
+                $porCorreo
+            ));
         }
 
         if ($etiquetas !== []) {
@@ -213,38 +240,72 @@ class AudienciaFrioService
     /**
      * Proyecta la audiencia: deja un suscriptor por contacto (idempotente).
      *
+     * Con `$purgar` ademas saca de la campana a los suscriptores que ya no estan en la
+     * audiencia (solo los que no han recibido nada: jamas se borra a quien ya se le escribio).
+     *
      * @return array<string, int>
      */
-    public function proyectar(FrioCampania $campania): array
+    public function proyectar(FrioCampania $campania, bool $purgar = false): array
     {
         $nuevos     = 0;
         $existentes = 0;
 
-        foreach ($this->contactos($campania) as $contacto) {
+        $audiencia = $this->contactos($campania);
+
+        // Un buzon que ya reboto no se vuelve a escribir: el suscriptor nace (o queda)
+        // excluido en la campana. El rebote es del correo, no de la campana.
+        $correos = DB::table('contacto')
+            ->whereIn('id', array_column($audiencia, 'contacto_id'))
+            ->pluck('email_contacto', 'id');
+
+        $rebotados = EmailRebote::query()
+            ->whereIn('email', $correos->map(fn ($e) => EmailRebote::normalizar((string) $e))->unique()->values()->all())
+            ->get(['email', 'codigo'])
+            ->keyBy('email');
+
+        foreach ($audiencia as $contacto) {
+            $correo = EmailRebote::normalizar((string) ($correos->get($contacto['contacto_id']) ?? ''));
+            $rebote = $correo !== '' ? $rebotados->get($correo) : null;
+
+            $exclusion = $rebote !== null
+                ? ['excluido' => true, 'excluido_motivo' => 'El buzon no existe (' . ($rebote->codigo ?: 'rebote') . ')']
+                : [];
+
             $suscriptor = FrioSuscriptor::where('campania_id', $campania->id)
                 ->where('contacto_id', $contacto['contacto_id'])
                 ->first();
 
             if ($suscriptor !== null) {
-                $suscriptor->fill([
+                $suscriptor->fill(array_merge([
                     'entidad_id'          => $contacto['entidad_id'],
                     'tipo_destinatario'   => $contacto['tipo_destinatario'],
                     'base_legal'          => $contacto['base_legal'],
                     'autorizacion_estado' => $contacto['autorizacion_estado'],
                     'motivo_clasificacion' => $contacto['motivo_clasificacion'],
-                    'updated_at'          => now(),
-                ])->save();
+                ], $exclusion, ['updated_at' => now()]))->save();
                 $existentes++;
                 continue;
             }
 
-            FrioSuscriptor::create(array_merge($contacto, [
+            FrioSuscriptor::create(array_merge($contacto, $exclusion, [
                 'campania_id' => $campania->id,
                 'estado'      => FrioSuscriptor::ESTADO_ACTIVO,
             ]));
             $nuevos++;
         }
 
-        return ['nuevos' => $nuevos, 'existentes' => $existentes];
+        $eliminados = 0;
+
+        if ($purgar && $this->criterios($campania) !== []) {
+            $enAudiencia = array_column($audiencia, 'contacto_id');
+
+            $eliminados = FrioSuscriptor::where('campania_id', $campania->id)
+                ->where('envios_total', 0)
+                ->whereNull('ultimo_envio_at')
+                ->when($enAudiencia !== [], fn ($q) => $q->whereNotIn('contacto_id', $enAudiencia))
+                ->delete();
+        }
+
+        return ['nuevos' => $nuevos, 'existentes' => $existentes, 'eliminados' => $eliminados];
     }
 }

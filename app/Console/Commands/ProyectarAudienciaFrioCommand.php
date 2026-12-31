@@ -18,7 +18,8 @@ class ProyectarAudienciaFrioCommand extends Command
 {
     protected $signature = 'frio:audiencia
         {campania : codigo o id de la campana}
-        {--preview : solo cuenta, no escribe}';
+        {--preview : solo cuenta, no escribe}
+        {--purgar : saca de la campana a quien ya no esta en la audiencia (solo sin envios)}';
 
     protected $description = 'Proyecta la audiencia de una campana en frio por sus criterios (incluidas las etiquetas)';
 
@@ -54,8 +55,12 @@ class ProyectarAudienciaFrioCommand extends Command
             return 0;
         }
 
-        $resultado = $servicio->proyectar($campania);
-        $this->info('Suscriptores nuevos: ' . $resultado['nuevos'] . ' | actualizados: ' . $resultado['existentes']);
+        $resultado = $servicio->proyectar($campania, (bool) $this->option('purgar'));
+        $this->info(
+            'Suscriptores nuevos: ' . $resultado['nuevos']
+            . ' | actualizados: ' . $resultado['existentes']
+            . ' | sacados: ' . $resultado['eliminados']
+        );
 
         return 0;
     }
