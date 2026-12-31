@@ -26,13 +26,26 @@
 
 ## Lo que hoy no funciona (y hay que cerrar)
 
-1. **La reserva no marca.** Hoy solo el test (formulario 21) dispara el evento. El formulario de
-   reserva (22) no marca nada, así que `Reservó el lugar` no existe todavía. La salida es
-   **paramétrica**: un ajuste en el panel del funnel con los **formularios que marcan el CRM**
-   (por defecto 21; se le añade 22 cuando la reserva esté lista).
-2. **La audiencia de una campaña no se puede filtrar por etiqueta.** Hoy es una lista
-   materializada (`frio_suscriptor`). Con las etiquetas, "los que hicieron el test y no han
-   reservado" tiene que ser una audiencia seleccionable, no una lista que alguien arma a mano.
+1. ~~**La reserva no marca**~~ → **cerrado**: el plugin publica `funnel.reserva_creada` desde el
+   formulario de reserva y el CRM mueve la prioridad (`Reservó el lugar` entra, `Hizo el test`
+   sale; `Test de Liderazgo` y `Ruta X` se quedan) y mueve la empresa a la etapa
+   `Reservó el lugar`. Es **paramétrico**: el formulario del test sale del producto
+   (`TIS_Liderazgo_GF::formulario_id()`) y el de reserva del ajuste
+   `reserva_formulario_id` (panel del funnel → Pasarelas → Eventos; 0 = ninguno). La lectura
+   del lead va por la **etiqueta visible** del campo (no por el id), así que el mismo código
+   sirve en dev y en producción.
+2. ~~**La audiencia de una campaña no se puede filtrar por etiqueta**~~ → **cerrado**: la
+   audiencia se calcula con `AudienciaFrioService` a partir de los `criterios` de la campaña
+   (que existían desde el principio pero nadie leía) y ahora entiende etiquetas:
+   - `etiquetas`: el contacto tiene **todas** estas etiquetas.
+   - `excluir_etiquetas`: el contacto **no** tiene ninguna (así sale quien ya reservó).
+   - `solo_cotizaciones`: la persona que pidió la cotización más reciente de su empresa, solo
+     de la línea de la campaña (`marca`), una por empresa.
+   - `area_tic` y `excluir_personas_naturales`: los criterios viejos de TIS.
+   Se proyecta con `php artisan frio:audiencia <campaña>` (`--preview` solo cuenta). La base
+   legal de cada suscriptor sale de **por qué lo tenemos**: el registro en el test es el
+   consentimiento (`registro_test_liderazgo`), la cotización es `b2b_institucional` y el
+   registro público queda con autorización pendiente.
 3. **No hay notificaciones por etiqueta.** Es el segundo uso que justificaba el sistema.
 
 ## Las etiquetas heredadas (TIS)

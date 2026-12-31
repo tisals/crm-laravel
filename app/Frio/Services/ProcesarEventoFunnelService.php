@@ -42,6 +42,11 @@ class ProcesarEventoFunnelService
     public const ETAPA_REGISTRO = 'Se registro al diagnostico';
 
     /**
+     * The stage the company lands on when it reserves a place.
+     */
+    public const ETAPA_RESERVA = 'Reservó el lugar';
+
+    /**
      * The tag that says "this person registered for the test".
      */
     public const ETIQUETA_TEST = 'Test de Liderazgo';
@@ -68,10 +73,25 @@ class ProcesarEventoFunnelService
      */
     public function procesar(string $evento, array $datos): array
     {
-        if ($evento !== 'funnel.test_completado') {
-            return ['procesado' => false, 'motivo' => 'evento sin efecto en las campañas'];
+        if ($evento === 'funnel.test_completado') {
+            return $this->procesarTest($datos);
         }
 
+        if ($evento === 'funnel.reserva_creada') {
+            return $this->procesarReserva($datos);
+        }
+
+        return ['procesado' => false, 'motivo' => 'evento sin efecto en las campañas'];
+    }
+
+    /**
+     * The registration for the test: the person enters the program.
+     *
+     * @param  array<string, mixed>  $datos
+     * @return array<string, mixed>
+     */
+    private function procesarTest(array $datos): array
+    {
         $lead  = (array) ($datos['lead'] ?? []);
         $extra = (array) ($datos['datos'] ?? []);
 
@@ -161,6 +181,142 @@ class ProcesarEventoFunnelService
             'contacto' => $contactoCreado ? 'creado' : 'actualizado',
             'marcas' => $marcas,
             'campania' => true,
+        ];
+    }
+
+    /**
+     * The reservation: the person reserved a place in the program.
+     *
+     * The mark moves: the reservation adds ETIQUETA_RESERVA and takes ETIQUETA_HIZO_TEST
+     * away (the priority follows the person, it is not recomputed by hand). The segment
+     * (Test de Liderazgo, Ruta X) stays: it is a fact that does not change.
+     *
+     * @param  array<string, mixed>  $datos
+     * @return array<string, mixed>
+     */
+    private function procesarReserva(array $datos): array
+    {
+        $lead  = (array) ($datos['lead'] ?? []);
+        $extra = (array) ($datos['datos'] ?? []);
+
+        $email         = mb_strtolower(trim((string) ($lead['email'] ?? '')));
+        $nit           = $this->soloDigitos((string) ($lead['nit'] ?? ''));
+        $nombreEmpresa = trim((string) ($lead['empresa'] ?? ''));
+        $nombre        = trim((string) ($lead['nombre'] ?? ''));
+        $telefono      = trim((string) ($lead['telefono'] ?? ''));
+        $cargo         = trim((string) ($lead['cargo'] ?? ''));
+        $origen        = trim((string) ($extra['origen'] ?? '')) ?: 'reserva-test-liderazgo';
+
+        if ($email === '' && $nombreEmpresa === '') {
+            return ['procesado' => false, 'motivo' => 'el evento no trae ni correo ni empresa'];
+        }
+
+        [$entidad, $empresaCreada] = $this->resolverOCrearEntidad($nit, $email, $nombreEmpresa);
+        [$contacto, $contactoCreado] = $this->resolverOCrearContacto(
+            $entidad,
+            $email,
+            $nombre,
+            $telefono,
+            $cargo
+        );
+
+        if ($contacto === null) {
+            return [
+                'procesado' => false,
+                'motivo' => 'el evento no trae correo para identificar a la persona',
+                'entidad_id' => $entidad->id,
+            ];
+        }
+
+        $marcas = $this->marcarReserva($contacto, $extra, $origen);
+
+        $suscriptor = $this->resolverSuscriptor($entidad, $email);
+
+        if ($suscriptor === null) {
+            return [
+                'procesado' => true,
+                'entidad_id' => $entidad->id,
+                'contacto_id' => $contacto->id,
+                'empresa' => $empresaCreada ? 'creada' : 'actualizada',
+                'contacto_estado' => $contactoCreado ? 'creado' : 'actualizado',
+                'marcas' => $marcas,
+                'campania' => false,
+            ];
+        }
+
+        if ($suscriptor->autorizacion_estado === FrioSuscriptor::AUTORIZACION_PENDIENTE) {
+            $suscriptor->autorizacion_estado = FrioSuscriptor::AUTORIZACION_AUTORIZADO;
+        }
+
+        $suscriptor->estado = FrioSuscriptor::ESTADO_ACTIVO;
+        $suscriptor->save();
+
+        FrioEvento::create([
+            'campania_id' => $suscriptor->campania_id,
+            'suscriptor_id' => $suscriptor->id,
+            'entidad_id' => $entidad->id,
+            'evento' => FrioEvento::AGENDA,
+            'ts' => now(),
+            'meta' => [
+                'origen' => 'funnel.reserva_creada',
+                'entry_id' => $extra['entry_id'] ?? null,
+            ],
+        ]);
+
+        $this->moverEtapa($suscriptor, self::ETAPA_RESERVA);
+
+        return [
+            'procesado' => true,
+            'entidad_id' => $entidad->id,
+            'contacto_id' => $contacto->id,
+            'suscriptor_id' => $suscriptor->id,
+            'empresa' => $empresaCreada ? 'creada' : 'actualizada',
+            'contacto_estado' => $contactoCreado ? 'creado' : 'actualizado',
+            'marcas' => $marcas,
+            'campania' => true,
+        ];
+    }
+
+    /**
+     * The mark of the reservation: the reservation tag goes in, the priority tag goes out.
+     *
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function marcarReserva(Contacto $contacto, array $extra, string $origen): array
+    {
+        $cambios = [];
+
+        if ((string) ($contacto->fuente ?? '') === '') {
+            $cambios['fuente'] = $origen;
+        }
+
+        $datos = (array) ($contacto->diagnostico_data ?? []);
+        $reserva = (array) ($datos['reserva'] ?? []);
+        $reserva['entry_id'] = $extra['entry_id'] ?? ($reserva['entry_id'] ?? null);
+        $reserva['que_quiere_resolver'] = trim((string) ($extra['que_quiere_resolver'] ?? ($reserva['que_quiere_resolver'] ?? '')));
+        $reserva['acepta_contacto'] = (bool) ($extra['acepta_contacto'] ?? ($reserva['acepta_contacto'] ?? false));
+        $reserva['fecha'] = now()->toIso8601String();
+        $datos['reserva'] = $reserva;
+        $cambios['diagnostico_data'] = $datos;
+
+        $contacto->fill($cambios);
+        $contacto->save();
+
+        $etiqueta = Etiqueta::firstOrCreate(
+            ['nombre' => self::ETIQUETA_RESERVA],
+            ['estado' => 'Activo']
+        );
+        $contacto->etiquetas()->syncWithoutDetaching([$etiqueta->id]);
+
+        $hizoTest = Etiqueta::where('nombre', self::ETIQUETA_HIZO_TEST)->first();
+        if ($hizoTest !== null) {
+            $contacto->etiquetas()->detach($hizoTest->id);
+        }
+
+        return [
+            'etiquetas' => [self::ETIQUETA_RESERVA],
+            'quitadas' => [self::ETIQUETA_HIZO_TEST],
         ];
     }
 
@@ -454,9 +610,9 @@ class ProcesarEventoFunnelService
     }
 
     /**
-     * Moves the company to the stage of the registration.
+     * Moves the company to the stage of the registration or of the reservation.
      */
-    private function moverEtapa(FrioSuscriptor $suscriptor): void
+    private function moverEtapa(FrioSuscriptor $suscriptor, string $nombreEtapa = self::ETAPA_REGISTRO): void
     {
         $campania = FrioCampania::find($suscriptor->campania_id);
 
@@ -465,7 +621,7 @@ class ProcesarEventoFunnelService
         }
 
         $etapa = PipelineEtapa::where('pipeline_id', $campania->pipeline_id)
-            ->where('nombre', self::ETAPA_REGISTRO)
+            ->where('nombre', $nombreEtapa)
             ->first();
 
         if ($etapa === null) {
